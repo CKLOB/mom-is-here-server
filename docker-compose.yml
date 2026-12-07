@@ -1,0 +1,20 @@
+# 로컬 개발용 PostgreSQL. 앱은 ./gradlew bootRun 으로 실행한다.
+# 5432 포트가 이미 쓰이면 DB_PORT와 DB_URL을 함께 바꾼다.
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: momishere
+      POSTGRES_PASSWORD: momishere
+      POSTGRES_DB: momishere
+    ports:
+      - "${DB_PORT:-5432}:5432"
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U momishere"]
+      interval: 10s
+      retries: 5
+
+volumes:
+  db-data:
