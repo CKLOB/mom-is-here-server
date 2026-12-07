@@ -4,10 +4,11 @@ import org.slf4j.LoggerFactory
 import org.springframework.http.HttpStatus
 import org.springframework.http.HttpStatusCode
 import org.springframework.http.ResponseEntity
+import org.springframework.validation.BindException
 import org.springframework.web.ErrorResponse
-import org.springframework.web.bind.MethodArgumentNotValidException
 import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.RestControllerAdvice
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException
 
 @RestControllerAdvice
 class GlobalExceptionHandler {
@@ -16,14 +17,23 @@ class GlobalExceptionHandler {
     @ExceptionHandler(ExpectedException::class)
     fun handleExpected(e: ExpectedException): ResponseEntity<ErrorResDto> = respond(e.status, e.message)
 
-    @ExceptionHandler(MethodArgumentNotValidException::class)
-    fun handleValidation(e: MethodArgumentNotValidException): ResponseEntity<ErrorResDto> {
+    // MethodArgumentNotValidException(@RequestBody, @ModelAttribute)도 BindException이다.
+    @ExceptionHandler(BindException::class)
+    fun handleValidation(e: BindException): ResponseEntity<ErrorResDto> {
+        val error = e.bindingResult.fieldErrors.firstOrNull()
         val message =
-            e.bindingResult.fieldErrors
-                .firstOrNull()
-                ?.defaultMessage ?: "요청 값이 올바르지 않습니다."
+            when {
+                error == null -> "요청 값이 올바르지 않습니다."
+                // 형변환 실패의 기본 메시지에는 내부 타입 이름이 들어 있어 노출하지 않는다.
+                error.isBindingFailure -> invalidFormat(error.field)
+                else -> error.defaultMessage ?: "요청 값이 올바르지 않습니다."
+            }
         return respond(HttpStatus.BAD_REQUEST, message)
     }
+
+    @ExceptionHandler(MethodArgumentTypeMismatchException::class)
+    fun handleTypeMismatch(e: MethodArgumentTypeMismatchException): ResponseEntity<ErrorResDto> =
+        respond(HttpStatus.BAD_REQUEST, invalidFormat(e.name))
 
     @ExceptionHandler(Exception::class)
     fun handleUnexpected(e: Exception): ResponseEntity<ErrorResDto> {
@@ -34,6 +44,8 @@ class GlobalExceptionHandler {
         log.error("Unexpected exception", e)
         return respond(HttpStatus.INTERNAL_SERVER_ERROR, "서버 오류가 발생했습니다.")
     }
+
+    private fun invalidFormat(field: String) = "$field 값의 형식이 올바르지 않습니다."
 
     private fun respond(
         status: HttpStatusCode,

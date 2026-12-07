@@ -6,6 +6,7 @@ import org.springframework.http.HttpStatus
 import org.springframework.validation.BeanPropertyBindingResult
 import org.springframework.validation.FieldError
 import org.springframework.web.bind.MethodArgumentNotValidException
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException
 import org.springframework.web.servlet.resource.NoResourceFoundException
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -31,6 +32,39 @@ class GlobalExceptionHandlerTest {
 
         assertEquals(HttpStatus.BAD_REQUEST, response.statusCode)
         assertEquals(ErrorResDto(400, "이름은 필수입니다."), response.body)
+    }
+
+    @Test
+    fun `형변환 실패는 내부 타입 이름 없이 필드 형식 오류로 응답한다`() {
+        val bindingResult = BeanPropertyBindingResult(Any(), "reqDto")
+        bindingResult.addError(
+            FieldError(
+                "reqDto",
+                "category",
+                "FOO",
+                true,
+                arrayOf("typeMismatch"),
+                null,
+                "Failed to convert property value of type 'java.lang.String' to required type 'com.example.Category'",
+            ),
+        )
+        val parameter = MethodParameter(Any::class.java.getMethod("equals", Any::class.java), 0)
+
+        val response = handler.handleValidation(MethodArgumentNotValidException(parameter, bindingResult))
+
+        assertEquals(HttpStatus.BAD_REQUEST, response.statusCode)
+        assertEquals(ErrorResDto(400, "category 값의 형식이 올바르지 않습니다."), response.body)
+    }
+
+    @Test
+    fun `경로나 쿼리 파라미터 형변환 실패는 400과 형식 오류 메시지로 응답한다`() {
+        val parameter = MethodParameter(Any::class.java.getMethod("equals", Any::class.java), 0)
+        val exception = MethodArgumentTypeMismatchException("abc", Long::class.java, "id", parameter, NumberFormatException())
+
+        val response = handler.handleTypeMismatch(exception)
+
+        assertEquals(HttpStatus.BAD_REQUEST, response.statusCode)
+        assertEquals(ErrorResDto(400, "id 값의 형식이 올바르지 않습니다."), response.body)
     }
 
     @Test
