@@ -3,6 +3,8 @@ package com.cklob.momishere.global.exception
 import org.springframework.core.MethodParameter
 import org.springframework.http.HttpMethod
 import org.springframework.http.HttpStatus
+import org.springframework.http.converter.HttpMessageNotReadableException
+import org.springframework.mock.http.MockHttpInputMessage
 import org.springframework.validation.BeanPropertyBindingResult
 import org.springframework.validation.FieldError
 import org.springframework.web.bind.MethodArgumentNotValidException
@@ -65,6 +67,20 @@ class GlobalExceptionHandlerTest {
 
         assertEquals(HttpStatus.BAD_REQUEST, response.statusCode)
         assertEquals(ErrorResDto(400, "id 값의 형식이 올바르지 않습니다."), response.body)
+    }
+
+    @Test
+    fun `읽을 수 없는 요청 본문은 파서 정보 없이 400으로 응답한다`() {
+        val exception =
+            HttpMessageNotReadableException(
+                "JSON parse error: Unexpected character ('}' (code 125))",
+                MockHttpInputMessage(ByteArray(0)),
+            )
+
+        val response = handler.handleNotReadable(exception)
+
+        assertEquals(HttpStatus.BAD_REQUEST, response.statusCode)
+        assertEquals(ErrorResDto(400, "요청 본문의 형식이 올바르지 않습니다."), response.body)
     }
 
     @Test
