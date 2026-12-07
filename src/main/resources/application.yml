@@ -1,0 +1,17 @@
+spring:
+  application:
+    name: mom-is-here-server
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/momishere}
+    username: ${DB_USERNAME:momishere}
+    password: ${DB_PASSWORD:momishere}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
