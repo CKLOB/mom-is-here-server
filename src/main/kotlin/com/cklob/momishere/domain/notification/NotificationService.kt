@@ -1,0 +1,27 @@
+package com.cklob.momishere.domain.notification
+
+interface NotificationService {
+    fun getSetting(memberId: Long): NotificationSettingResDto
+
+    fun updateSetting(
+        memberId: Long,
+        reqDto: UpdateNotificationSettingReqDto,
+    ): NotificationSettingResDto
+
+    /** now부터 minutes분 동안 알림을 미룬다. */
+    fun snooze(
+        memberId: Long,
+        minutes: Int,
+    ): NotificationSettingResDto
+
+    fun registerDeviceToken(
+        memberId: Long,
+        reqDto: RegisterDeviceTokenReqDto,
+    )
+
+    /** 끄기·미루기·조용한 시간·중복·일일 한도를 모두 통과해야 실제로 보낸다. */
+    fun sendNagging(
+        memberId: Long,
+        activityKey: String,
+    )
+}
