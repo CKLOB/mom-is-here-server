@@ -9,9 +9,22 @@ spring:
     open-in-view: false
     hibernate:
       ddl-auto: validate
+  servlet:
+    multipart:
+      # AudioUpload.MAX_AUDIO_BYTES와 맞춘다.
+      max-file-size: 10MB
+      max-request-size: 11MB
 
 management:
   endpoints:
     web:
       exposure:
         include: health
+
+ai:
+  openai:
+    # 키는 환경 변수로만 넣는다. 비어 있으면 음성 API가 503으로 응답한다.
+    api-key: ${OPENAI_API_KEY:}
+    stt-model: ${OPENAI_STT_MODEL:gpt-4o-mini-transcribe}
+    tts-model: ${OPENAI_TTS_MODEL:gpt-4o-mini-tts}
+    voice: ${OPENAI_TTS_VOICE:coral}
