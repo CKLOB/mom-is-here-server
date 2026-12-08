@@ -26,7 +26,7 @@ OpenAI 오디오 API를 음성 공급자로 쓴다.
 - TTS: `POST /v1/audio/speech`, 기본 모델 `gpt-4o-mini-tts`, 기본 음성 `coral`, mp3 출력.
 - 모델과 음성은 환경 변수(`OPENAI_STT_MODEL`, `OPENAI_TTS_MODEL`, `OPENAI_TTS_VOICE`)로 바꾼다. 키는 `OPENAI_API_KEY`로만 넣는다. 키가 없으면 음성 API가 503으로 응답한다.
 - 공식 Java SDK 대신 Spring `RestClient`로 HTTP API를 부른다. 새 의존성이 없다.
-- #20은 같은 키로 Realtime API를 쓴다.
+- #20의 실시간 통화 설계는 아직 정하지 않았다(Consequences의 미결 질문 참고).
 
 ### 검토한 공급자
 
@@ -45,7 +45,7 @@ OpenAI 오디오 API를 음성 공급자로 쓴다.
 
 고른 이유:
 
-- 키 하나와 REST 호출로 STT·TTS·실시간 음성을 모두 쓴다. 연동 비용이 가장 작다.
+- 키 하나와 REST 호출로 STT·TTS를 모두 쓴다. 연동 비용이 가장 작다.
 - 확인한 STT 단가가 세 후보 중 가장 낮다.
 - 전사 엔드포인트의 공급자 쪽 보관이 짧다(표 확인 필요).
 
@@ -56,8 +56,9 @@ OpenAI 오디오 API를 음성 공급자로 쓴다.
 
 ## Consequences
 
-- 쉬워지는 것: #20에서 Realtime API로 같은 공급자, 같은 키를 쓴다. 음성 공급자가 LLM과 따로라서 Claude 답변 흐름은 바뀌지 않는다.
+- 쉬워지는 것: 음성 공급자가 LLM과 따로라서 Claude 답변 흐름은 바뀌지 않는다.
 - 어려워지는 것: LLM(Anthropic)과 음성(OpenAI) 두 공급자의 키, 요금, 장애를 따로 관리한다.
 - 확인 필요: 한국어 TTS 억양 품질을 실제 음성으로 듣고 판단한다. 부족하면 TTS 공급자를 바꾸는 새 ADR을 쓴다.
 - 확인 필요: 제3자 요약에 따르면 `gpt-4o-mini-tts`와 `gpt-4o-mini-transcribe`의 지원 종료 일정이 잡혀 있다. OpenAI 공식 페이지에서 확인하지 못했다. 종료되면 환경 변수로 모델을 바꾼다.
-- 음성 파일은 서버에 저장하지 않는다. 변환한 텍스트만 `voice_transcript`에 남기고, 사용자는 한 건 또는 전체를 삭제할 수 있다.
+- 서버는 음성 파일과 전사 결과를 저장하지 않는다. 녹음·보관 기본 비활성화([08-screens.md](../plan/08-screens.md) 04)를 따른다. 사용자가 보낸 질문 텍스트는 AI 대화(#8)가 저장하므로 전사 결과를 따로 저장하면 같은 데이터가 두 곳에 생긴다. 공급자 쪽 보관은 위 표의 데이터 보관 행을 따른다.
+- 미결 질문(#20): OpenAI Realtime API를 쓰면 대화를 Claude(ADR 0002)가 아니라 OpenAI 모델이 맡는다. #20은 Realtime API와 스트리밍 STT → Claude → TTS 파이프라인 중 하나를 골라야 한다. 이 ADR은 둘 중 무엇도 정하지 않는다.
