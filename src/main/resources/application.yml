@@ -15,3 +15,8 @@ management:
     web:
       exposure:
         include: health
+
+jwt:
+  secret: ${JWT_SECRET:local-development-only-secret-key-please-rotate-before-production-32bytes}
+  access-token-expiration-minutes: ${JWT_ACCESS_EXPIRATION_MINUTES:30}
+  refresh-token-expiration-days: ${JWT_REFRESH_EXPIRATION_DAYS:14}
