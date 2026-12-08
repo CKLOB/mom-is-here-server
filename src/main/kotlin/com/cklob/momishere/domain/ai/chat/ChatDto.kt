@@ -1,0 +1,54 @@
+package com.cklob.momishere.domain.ai.chat
+
+import io.swagger.v3.oas.annotations.media.Schema
+import jakarta.validation.constraints.NotBlank
+import jakarta.validation.constraints.Size
+import java.time.Instant
+
+data class SendChatMessageReqDto(
+    @Schema(description = "생활 질문입니다.", example = "흰옷에 묻은 김치 국물은 어떻게 빼요?")
+    @field:NotBlank(message = "질문을 입력해 주세요.")
+    @field:Size(max = 1000, message = "질문은 1000자 이하여야 합니다.")
+    val question: String,
+) {
+    fun toServiceReqDto(
+        userId: Long,
+        conversationId: Long?,
+    ) = SendChatQuestionReqDto(userId = userId, conversationId = conversationId, question = question.trim())
+}
+
+/** 서비스가 받는 질문. conversationId가 없으면 새 대화를 만든다. */
+data class SendChatQuestionReqDto(
+    val userId: Long,
+    val conversationId: Long?,
+    val question: String,
+)
+
+data class QueryChatMessagesReqDto(
+    val userId: Long,
+    val conversationId: Long,
+)
+
+data class ChatMessageResDto(
+    val id: Long,
+    val conversationId: Long,
+    @Schema(description = "USER는 사용자 질문, ASSISTANT는 AI 답변입니다.")
+    val role: ChatRole,
+    val content: String,
+    @Schema(description = "답변 근거로 쓴 생활 지식 출처입니다. 일반 지식으로 답했으면 비어 있습니다.")
+    val sources: List<ChatSource>,
+    @Schema(description = "답변에서 제안한 집안일입니다. 저장되지 않습니다.")
+    val suggestedTasks: List<SuggestedTask>,
+    val createdAt: Instant,
+)
+
+fun AiMessage.toResDto() =
+    ChatMessageResDto(
+        id = requireNotNull(id),
+        conversationId = conversationId,
+        role = role,
+        content = content,
+        sources = sources,
+        suggestedTasks = suggestedTasks,
+        createdAt = createdAt,
+    )

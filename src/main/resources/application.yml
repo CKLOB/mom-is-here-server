@@ -15,3 +15,9 @@ management:
     web:
       exposure:
         include: health
+
+ai:
+  anthropic:
+    # 키는 환경 변수로만 넣는다. 비어 있으면 AI 답변 API가 503으로 응답한다.
+    api-key: ${ANTHROPIC_API_KEY:}
+    model: ${ANTHROPIC_MODEL:claude-sonnet-5-5}
