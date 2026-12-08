@@ -9,7 +9,7 @@
 
 ## Decision
 
-- 공급자는 Anthropic Claude API, 기본 모델은 `claude-sonnet-5-5`로 한다. 모델 ID는 `ANTHROPIC_MODEL` 환경 변수(`ai.anthropic.model`)로 바꾼다.
+- 공급자는 Anthropic Claude API, 기본 모델은 `claude-opus-5-5`로 한다. 모델 ID는 `ANTHROPIC_MODEL` 환경 변수(`ai.anthropic.model`)로 바꾼다.
 - 공식 Java SDK `com.anthropic:anthropic-java`로 메시지 API를 호출한다. Kotlin은 Java SDK를 쓴다. SDK가 `anthropic-version` 헤더, 타입별 예외, 일시 오류 재시도(기본 2번)를 맡는다. `fallbacks`가 베타라서 베타 메시지 엔드포인트 `client.beta().messages()`를 쓴다.
 - API 키는 `ANTHROPIC_API_KEY` 환경 변수로만 받고 저장소에 커밋하지 않는다. 키가 없으면 앱은 뜨고 AI API만 503으로 응답한다.
 - 응답은 스트리밍하지 않는다. 생활 질문 답변은 짧고, 앱에서 한 번에 보여 줘도 된다. 스트리밍은 체감 지연이 문제가 될 때 별도로 정한다.

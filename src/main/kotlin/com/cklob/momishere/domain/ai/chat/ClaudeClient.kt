@@ -24,7 +24,7 @@ import java.time.Duration
 @ConfigurationProperties("ai.anthropic")
 data class AnthropicProperties(
     val apiKey: String = "",
-    val model: String = "claude-sonnet-5-5",
+    val model: String = "claude-opus-5-5",
     val maxTokens: Long = 16000,
     val timeout: Duration = Duration.ofSeconds(120),
 )
