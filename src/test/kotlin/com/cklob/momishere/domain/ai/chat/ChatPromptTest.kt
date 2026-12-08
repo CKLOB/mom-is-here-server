@@ -1,5 +1,7 @@
 package com.cklob.momishere.domain.ai.chat
 
+import com.anthropic.core.jsonMapper
+import com.anthropic.models.beta.AnthropicBeta
 import com.cklob.momishere.domain.knowhow.KnowledgeCategory
 import com.cklob.momishere.domain.knowhow.KnowledgeResDto
 import com.cklob.momishere.global.exception.ExpectedException
@@ -43,28 +45,25 @@ class ChatPromptTest {
     }
 
     @Test
-    fun `요청 본문에 모델과 대화 이력과 구조화 출력 스키마를 담는다`() {
+    fun `요청 본문에 모델과 대화 이력과 구조화 출력과 대체 모델 설정을 담는다`() {
         val history = listOf(LlmMessage("user", "이전 질문"), LlmMessage("assistant", "이전 답변"))
 
-        val body = buildMessagesRequest("claude-sonnet-5-5", 16000, "시스템", history, "새 질문")
+        val params = buildMessagesRequest("claude-opus-5-5", 16000, "시스템", history, "새 질문")
+        val body = objectMapper.readTree(jsonMapper().writeValueAsString(params._body()))
 
-        assertEquals("claude-sonnet-5-5", body["model"])
-        assertEquals(16000, body["max_tokens"])
-        assertEquals("시스템", body["system"])
-        assertEquals(
-            listOf(
-                mapOf("role" to "user", "content" to "이전 질문"),
-                mapOf("role" to "assistant", "content" to "이전 답변"),
-                mapOf("role" to "user", "content" to "새 질문"),
-            ),
-            body["messages"],
-        )
-        val format = objectMapper.valueToTree<com.fasterxml.jackson.databind.JsonNode>(body["output_config"])["format"]
-        assertEquals("json_schema", format["type"].asText())
+        assertEquals("claude-opus-5-5", body["model"].asText())
+        assertEquals(16000, body["max_tokens"].asInt())
+        assertEquals("시스템", body["system"].asText())
+        assertEquals(listOf("user", "assistant", "user"), body["messages"].map { it["role"].asText() })
+        assertEquals("새 질문", body["messages"][2]["content"].asText())
+        assertEquals("low", body["output_config"]["effort"].asText())
+        assertEquals("json_schema", body["output_config"]["format"]["type"].asText())
         assertEquals(
             listOf("answer", "usedSourceIds", "suggestedTasks"),
-            format["schema"]["required"].map { it.asText() },
+            body["output_config"]["format"]["schema"]["required"].map { it.asText() },
         )
+        assertEquals("default", body["fallbacks"].asText())
+        assertEquals(listOf(AnthropicBeta.SERVER_SIDE_FALLBACK_2026_07_01), params.betas().get())
     }
 
     @Test
@@ -84,20 +83,16 @@ class ChatPromptTest {
 
     @Test
     fun `응답의 텍스트 블록에서 답변과 근거 번호와 추천 작업을 읽는다`() {
-        val response =
-            response(
-                stopReason = "end_turn",
-                text = """{"answer":"찬물에 불리세요.","usedSourceIds":[7],"suggestedTasks":[{"title":"흰옷 애벌빨래"}]}""",
-            )
+        val text = """{"answer":"찬물에 불리세요.","usedSourceIds":[7],"suggestedTasks":[{"title":"흰옷 애벌빨래"}]}"""
 
-        val answer = parseMessagesResponse(response, objectMapper)
+        val answer = parseMessagesResponse("end_turn", text, objectMapper)
 
         assertEquals(LlmAnswer("찬물에 불리세요.", listOf(7L), listOf(SuggestedTask("흰옷 애벌빨래"))), answer)
     }
 
     @Test
     fun `답변 거절은 422와 안전한 메시지로 바꾼다`() {
-        val e = assertFailsWith<ExpectedException> { parseMessagesResponse(response("refusal", null), objectMapper) }
+        val e = assertFailsWith<ExpectedException> { parseMessagesResponse("refusal", null, objectMapper) }
 
         assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, e.status)
     }
@@ -106,11 +101,11 @@ class ChatPromptTest {
     fun `잘린 응답이나 JSON이 아닌 응답은 502로 바꾼다`() {
         val truncated =
             assertFailsWith<ExpectedException> {
-                parseMessagesResponse(response("max_tokens", """{"answer":"찬"""), objectMapper)
+                parseMessagesResponse("max_tokens", """{"answer":"찬""", objectMapper)
             }
         val broken =
             assertFailsWith<ExpectedException> {
-                parseMessagesResponse(response("end_turn", "그냥 문장"), objectMapper)
+                parseMessagesResponse("end_turn", "그냥 문장", objectMapper)
             }
 
         assertEquals(HttpStatus.BAD_GATEWAY, truncated.status)
@@ -123,22 +118,6 @@ class ChatPromptTest {
 
         assertEquals(listOf("B"), citedSources(documents, listOf(2, 99)).map { it.title })
     }
-
-    private fun response(
-        stopReason: String,
-        text: String?,
-    ) = objectMapper.readTree(
-        objectMapper.writeValueAsString(
-            mapOf(
-                "stop_reason" to stopReason,
-                "content" to
-                    listOfNotNull(
-                        mapOf("type" to "thinking", "thinking" to ""),
-                        text?.let { mapOf("type" to "text", "text" to it) },
-                    ),
-            ),
-        ),
-    )
 
     private fun message(
         role: ChatRole,

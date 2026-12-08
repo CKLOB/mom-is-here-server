@@ -1,8 +1,12 @@
 package com.cklob.momishere.domain.ai.chat
 
+import com.anthropic.core.JsonValue
+import com.anthropic.models.beta.AnthropicBeta
+import com.anthropic.models.beta.messages.BetaJsonOutputFormat
+import com.anthropic.models.beta.messages.BetaOutputConfig
+import com.anthropic.models.beta.messages.MessageCreateParams
 import com.cklob.momishere.domain.knowhow.KnowledgeResDto
 import com.cklob.momishere.global.exception.ExpectedException
-import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
 import org.springframework.http.HttpStatus
 
@@ -58,7 +62,7 @@ fun buildUserTurn(
 }
 
 // strict 구조화 출력은 모든 속성이 required이고 additionalProperties가 false여야 한다.
-private val ANSWER_SCHEMA =
+private val ANSWER_SCHEMA_MAP =
     mapOf(
         "type" to "object",
         "properties" to
@@ -81,23 +85,41 @@ private val ANSWER_SCHEMA =
         "additionalProperties" to false,
     )
 
+private val ANSWER_SCHEMA =
+    BetaJsonOutputFormat.Schema
+        .builder()
+        .apply { ANSWER_SCHEMA_MAP.forEach { (key, value) -> putAdditionalProperty(key, JsonValue.from(value)) } }
+        .build()
+
 fun buildMessagesRequest(
     model: String,
-    maxTokens: Int,
+    maxTokens: Long,
     system: String,
     history: List<LlmMessage>,
     userTurn: String,
-): Map<String, Any> =
-    mapOf(
-        "model" to model,
-        "max_tokens" to maxTokens,
-        "system" to system,
-        "messages" to (history + LlmMessage("user", userTurn)).map { mapOf("role" to it.role, "content" to it.content) },
-        // 생활 질문은 짧은 대화라 effort를 낮춰 응답 시간을 줄인다.
-        "output_config" to mapOf("effort" to "low", "format" to mapOf("type" to "json_schema", "schema" to ANSWER_SCHEMA)),
-        // 안전 분류기가 거절하면 서버가 대체 모델로 다시 답한다. anthropic-beta 헤더와 짝이다.
-        "fallbacks" to "default",
-    )
+): MessageCreateParams {
+    val builder =
+        MessageCreateParams
+            .builder()
+            .model(model)
+            .maxTokens(maxTokens)
+            .system(system)
+            .outputConfig(
+                BetaOutputConfig
+                    .builder()
+                    // 생활 질문은 짧은 대화라 effort를 낮춰 응답 시간을 줄인다.
+                    .effort(BetaOutputConfig.Effort.LOW)
+                    .format(BetaJsonOutputFormat.builder().schema(ANSWER_SCHEMA).build())
+                    .build(),
+            )
+            // 안전 분류기가 거절하면 서버가 대체 모델로 다시 답한다. fallbacks를 지원하지 않는 모델로 바꾸면 이 두 줄을 뺀다.
+            .fallbacksDefault()
+            .addBeta(AnthropicBeta.SERVER_SIDE_FALLBACK_2026_07_01)
+    (history + LlmMessage("user", userTurn)).forEach {
+        if (it.role == "user") builder.addUserMessage(it.content) else builder.addAssistantMessage(it.content)
+    }
+    return builder.build()
+}
 
 /** 최신순 메시지를 오래된 순 LLM 이력으로 바꾼다. 이력은 사용자 질문으로 시작해야 하므로 맨 앞의 AI 답변은 뺀다. */
 fun toLlmHistory(newestFirst: List<AiMessage>): List<LlmMessage> =
@@ -108,21 +130,17 @@ fun toLlmHistory(newestFirst: List<AiMessage>): List<LlmMessage> =
 
 private val INVALID_RESPONSE = { ExpectedException("AI 답변을 받지 못했습니다. 잠시 후 다시 시도해 주세요.", HttpStatus.BAD_GATEWAY) }
 
+/** stopReason과 첫 텍스트 블록에서 답변을 읽는다. 구조화 출력이라 텍스트는 스키마에 맞는 JSON이다. */
 fun parseMessagesResponse(
-    response: JsonNode,
+    stopReason: String?,
+    text: String?,
     objectMapper: ObjectMapper,
 ): LlmAnswer {
-    when (response.path("stop_reason").asText()) {
+    when (stopReason) {
         "refusal" -> throw ExpectedException("이 질문에는 답변할 수 없습니다. 다른 생활 질문을 해 주세요.", HttpStatus.UNPROCESSABLE_ENTITY)
         "end_turn" -> Unit
         else -> throw INVALID_RESPONSE()
     }
-    val text =
-        response
-            .path("content")
-            .firstOrNull { it.path("type").asText() == "text" }
-            ?.path("text")
-            ?.asText()
     val json = runCatching { objectMapper.readTree(text ?: throw INVALID_RESPONSE()) }.getOrElse { throw INVALID_RESPONSE() }
     val answer = json.path("answer").asText().takeIf { it.isNotBlank() } ?: throw INVALID_RESPONSE()
     return LlmAnswer(

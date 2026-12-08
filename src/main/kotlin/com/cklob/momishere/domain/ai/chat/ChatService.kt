@@ -20,7 +20,7 @@ class ChatServiceImpl(
     private val aiConversationRepository: AiConversationRepository,
     private val aiMessageRepository: AiMessageRepository,
     private val knowledgeService: KnowledgeService,
-    private val anthropicClient: AnthropicClient,
+    private val claudeClient: ClaudeClient,
     private val transactionTemplate: TransactionTemplate,
 ) : ChatService {
     // LLM 호출은 수십 초 걸릴 수 있어 트랜잭션 밖에서 하고, 저장만 트랜잭션으로 묶는다.
@@ -32,7 +32,7 @@ class ChatServiceImpl(
             } ?: emptyList()
         val documents = knowledgeService.findGrounding(FindKnowledgeGroundingReqDto(question = reqDto.question))
         val answer =
-            anthropicClient.ask(buildSystemPrompt(), history + LlmMessage("user", buildUserTurn(reqDto.question, documents)))
+            claudeClient.ask(buildSystemPrompt(), history + LlmMessage("user", buildUserTurn(reqDto.question, documents)))
 
         return requireNotNull(
             transactionTemplate.execute {
