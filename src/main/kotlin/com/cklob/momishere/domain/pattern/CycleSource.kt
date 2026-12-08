@@ -1,0 +1,9 @@
+package com.cklob.momishere.domain.pattern
+
+enum class CycleSource {
+    /** 완료 이력에서 통계로 추정한 주기 */
+    ESTIMATED,
+
+    /** 사용자가 직접 정한 주기. 새 완료 기록이 쌓여도 덮어쓰지 않는다. */
+    OBSERVED,
+}
