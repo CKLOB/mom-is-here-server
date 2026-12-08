@@ -15,3 +15,8 @@ management:
     web:
       exposure:
         include: health
+
+knowhow:
+  tip:
+    # 운영자 팁 검토 API(/v1/admin/tips). 인증이 없으므로 기본은 꺼 둔다. #6에서 운영자 권한으로 바꾼다.
+    review-api-enabled: ${TIP_REVIEW_API_ENABLED:false}
