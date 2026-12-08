@@ -47,6 +47,8 @@ class PatternServiceImpl(
         val pattern = findOrCreatePattern(memberId, activityKey)
         pattern.source = CycleSource.OBSERVED
         pattern.cycleDays = cycleDays
+        // 처음 주기를 정하는 시점이면 지금을 기준으로 다음 예정일을 바로 계산한다.
+        if (pattern.lastCompletedAt == null) pattern.lastCompletedAt = Instant.now()
         pattern.nextDueAt = pattern.lastCompletedAt?.let { nextDueAt(it, cycleDays) }
         pattern.updatedAt = Instant.now()
         return activityPatternRepository.save(pattern).toResDto()
@@ -58,6 +60,27 @@ class PatternServiceImpl(
     ): PatternResDto =
         (activityPatternRepository.findByMemberIdAndActivityKey(memberId, activityKey) ?: ActivityPattern(memberId, activityKey))
             .toResDto()
+
+    @Transactional
+    override fun postpone(
+        memberId: Long,
+        activityKey: String,
+        days: Int,
+    ): PatternResDto {
+        val pattern = findOrCreatePattern(memberId, activityKey)
+        val base = pattern.nextDueAt ?: pattern.lastCompletedAt ?: Instant.now()
+        pattern.nextDueAt = nextDueAt(base, days)
+        pattern.updatedAt = Instant.now()
+        return activityPatternRepository.save(pattern).toResDto()
+    }
+
+    @Transactional
+    override fun deletePattern(
+        memberId: Long,
+        activityKey: String,
+    ) {
+        activityPatternRepository.findByMemberIdAndActivityKey(memberId, activityKey)?.let { activityPatternRepository.delete(it) }
+    }
 
     private fun findOrCreatePattern(
         memberId: Long,
