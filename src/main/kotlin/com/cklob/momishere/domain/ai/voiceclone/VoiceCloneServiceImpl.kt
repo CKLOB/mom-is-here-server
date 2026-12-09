@@ -15,9 +15,11 @@ import org.springframework.context.event.EventListener
 import org.springframework.http.HttpStatus
 import org.springframework.security.crypto.password.PasswordEncoder
 import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
 import org.springframework.transaction.support.TransactionSynchronization
 import org.springframework.transaction.support.TransactionSynchronizationManager
+import org.springframework.transaction.support.TransactionTemplate
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
@@ -36,6 +38,7 @@ class VoiceCloneServiceImpl(
     private val chatService: ChatService,
     private val voiceCloneSynthesisRepository: VoiceCloneSynthesisRepository,
     private val rateLimit: VoiceCloneRateLimitProperties,
+    private val transactionTemplate: TransactionTemplate,
 ) : VoiceCloneService {
     private val log = LoggerFactory.getLogger(javaClass)
 
@@ -75,7 +78,8 @@ class VoiceCloneServiceImpl(
     @Transactional
     fun onMemberWithdrawn(event: MemberWithdrawnEvent) = delete(event.memberId)
 
-    @Transactional
+    // 공급자 호출(최대 60초) 동안 DB 트랜잭션을 잡지 않는다. 횟수 기록은 recordCloneSynthesis가 먼저 커밋한다.
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     override fun synthesize(reqDto: SynthesizeClonedSpeechReqDto): SynthesizedSpeechResDto {
         val clone = voiceCloneRepository.findByMemberId(reqDto.ownerId)
         val source =
@@ -103,19 +107,25 @@ class VoiceCloneServiceImpl(
         return SynthesizedSpeechResDto(audio, source)
     }
 
-    // ponytail: 세기와 저장 사이에 락이 없어 동시 요청은 한도를 몇 번 넘을 수 있다. 문제가 되면 소유자 행 비관적 락을 건다.
-    // 공급자 합성이 실패하면 트랜잭션 롤백으로 기록도 지워진다. 기록은 지우지 않는다(감사용). 쌓이면 보관 기간을 정해 정리한다.
+    /**
+     * 소유자 음색 행을 잠그고 최근 24시간 횟수를 센 뒤 기록을 커밋한다. 같은 음색에 대한 동시 요청은 여기서 줄을 선다.
+     * 공급자 합성이 뒤에서 실패해도 기록은 남아 한도에 센다(보수적으로 막는다).
+     * ponytail: 요청자 한도는 소유자 행만 잠가서, 한 요청자가 서로 다른 소유자에게 동시에 보내면 연결된 소유자 수만큼 넘을 수 있다. 문제가 되면 요청자 행도 잠근다.
+     */
     private fun recordCloneSynthesis(
         requesterId: Long,
         ownerId: Long,
     ) {
-        val since = Instant.now().minus(Duration.ofDays(1))
-        requireWithinCloneSynthesisLimit(
-            requesterCount = voiceCloneSynthesisRepository.countByRequesterIdAndCreatedAtAfter(requesterId, since),
-            ownerCount = voiceCloneSynthesisRepository.countByOwnerIdAndCreatedAtAfter(ownerId, since),
-            limits = rateLimit,
-        )
-        voiceCloneSynthesisRepository.save(VoiceCloneSynthesis(requesterId = requesterId, ownerId = ownerId))
+        transactionTemplate.executeWithoutResult {
+            voiceCloneRepository.findLockedByMemberId(ownerId)
+            val since = Instant.now().minus(Duration.ofDays(1))
+            requireWithinCloneSynthesisLimit(
+                requesterCount = voiceCloneSynthesisRepository.countByRequesterIdAndCreatedAtAfter(requesterId, since),
+                ownerCount = voiceCloneSynthesisRepository.countByOwnerIdAndCreatedAtAfter(ownerId, since),
+                limits = rateLimit,
+            )
+            voiceCloneSynthesisRepository.save(VoiceCloneSynthesis(requesterId = requesterId, ownerId = ownerId))
+        }
     }
 
     // ponytail: 공급자 삭제가 실패해도 DB 행은 지워 다시 쓰이지 않게 한다. 남은 음색은 로그로 찾아 지운다. 잦으면 삭제 대기 테이블과 재시도를 붙인다.
