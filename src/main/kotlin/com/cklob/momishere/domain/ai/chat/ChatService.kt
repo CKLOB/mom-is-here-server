@@ -1,0 +1,71 @@
+package com.cklob.momishere.domain.ai.chat
+
+import com.cklob.momishere.domain.knowhow.FindKnowledgeGroundingReqDto
+import com.cklob.momishere.domain.knowhow.KnowledgeService
+import com.cklob.momishere.global.exception.ExpectedException
+import org.springframework.http.HttpStatus
+import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Transactional
+import org.springframework.transaction.support.TransactionTemplate
+
+interface ChatService {
+    /** 질문에 대한 AI 답변을 받아 질문과 답변을 함께 저장하고 답변 메시지를 돌려준다. */
+    fun send(reqDto: SendChatQuestionReqDto): ChatMessageResDto
+
+    fun queryMessages(reqDto: QueryChatMessagesReqDto): List<ChatMessageResDto>
+}
+
+@Service
+class ChatServiceImpl(
+    private val aiConversationRepository: AiConversationRepository,
+    private val aiMessageRepository: AiMessageRepository,
+    private val knowledgeService: KnowledgeService,
+    private val claudeClient: ClaudeClient,
+    private val transactionTemplate: TransactionTemplate,
+) : ChatService {
+    // LLM 호출은 수십 초 걸릴 수 있어 트랜잭션 밖에서 하고, 저장만 트랜잭션으로 묶는다.
+    override fun send(reqDto: SendChatQuestionReqDto): ChatMessageResDto {
+        val history =
+            reqDto.conversationId?.let {
+                checkOwner(it, reqDto.memberId)
+                toLlmHistory(aiMessageRepository.findTop20ByConversationIdOrderByIdDesc(it))
+            } ?: emptyList()
+        val documents = knowledgeService.findGrounding(FindKnowledgeGroundingReqDto(question = reqDto.question))
+        val answer =
+            claudeClient.ask(buildSystemPrompt(), history + LlmMessage("user", buildUserTurn(reqDto.question, documents)))
+
+        return requireNotNull(
+            transactionTemplate.execute {
+                val conversationId =
+                    reqDto.conversationId ?: requireNotNull(aiConversationRepository.save(AiConversation(memberId = reqDto.memberId)).id)
+                aiMessageRepository.save(AiMessage(conversationId = conversationId, role = ChatRole.USER, content = reqDto.question))
+                aiMessageRepository
+                    .save(
+                        AiMessage(
+                            conversationId = conversationId,
+                            role = ChatRole.ASSISTANT,
+                            content = answer.answer,
+                            sources = citedSources(documents, answer.usedSourceIds),
+                            suggestedTasks = answer.suggestedTasks,
+                        ),
+                    ).toResDto()
+            },
+        )
+    }
+
+    @Transactional(readOnly = true)
+    override fun queryMessages(reqDto: QueryChatMessagesReqDto): List<ChatMessageResDto> {
+        checkOwner(reqDto.conversationId, reqDto.memberId)
+        return aiMessageRepository.findAllByConversationIdOrderByIdAsc(reqDto.conversationId).map { it.toResDto() }
+    }
+
+    // 다른 사용자의 대화는 있는지도 드러내지 않도록 404로 응답한다.
+    private fun checkOwner(
+        conversationId: Long,
+        memberId: Long,
+    ) {
+        if (!aiConversationRepository.existsByIdAndMemberId(conversationId, memberId)) {
+            throw ExpectedException("대화를 찾을 수 없습니다.", HttpStatus.NOT_FOUND)
+        }
+    }
+}

@@ -16,7 +16,18 @@ management:
       exposure:
         include: health
 
+ai:
+  anthropic:
+    # 키는 환경 변수로만 넣는다. 비어 있으면 AI 답변 API가 503으로 응답한다.
+    api-key: ${ANTHROPIC_API_KEY:}
+    model: ${ANTHROPIC_MODEL:claude-opus-5-5}
+
 jwt:
   secret: ${JWT_SECRET:local-development-only-secret-key-please-rotate-before-production-32bytes}
   access-token-expiration-minutes: ${JWT_ACCESS_EXPIRATION_MINUTES:30}
   refresh-token-expiration-days: ${JWT_REFRESH_EXPIRATION_DAYS:14}
+
+knowhow:
+  tip:
+    # 운영자 팁 검토 API(/v1/admin/tips). 운영자 권한이 아직 없어 기본은 꺼 둔다. 켜면 로그인한 모든 회원이 호출할 수 있다.
+    review-api-enabled: ${TIP_REVIEW_API_ENABLED:false}

@@ -5,7 +5,6 @@ import jakarta.persistence.Entity
 import jakarta.persistence.GeneratedValue
 import jakarta.persistence.GenerationType
 import jakarta.persistence.Id
-import jakarta.persistence.Lob
 import jakarta.persistence.Table
 import java.time.Instant
 
@@ -17,7 +16,6 @@ class SharedPost(
     val authorMemberId: Long,
     @Column(nullable = false, length = 500)
     val caption: String,
-    @Lob
     @Column
     var imageData: ByteArray? = null,
     @Column(length = 50)
