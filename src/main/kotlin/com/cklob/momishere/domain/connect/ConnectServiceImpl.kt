@@ -51,7 +51,12 @@ class ConnectServiceImpl(
         val connection =
             connectionRepository.findByMemberLowIdAndMemberHighId(lowId, highId)
                 ?: connectionRepository.save(
-                    Connection(memberLowId = lowId, memberHighId = highId, relationType = invite.relationType),
+                    Connection(
+                        memberLowId = lowId,
+                        memberHighId = highId,
+                        relationType = invite.relationType,
+                        parentMemberId = parentMemberIdOnAccept(invite.relationType, memberId),
+                    ),
                 )
         return connection.toResDto(memberId)
     }
@@ -133,4 +138,5 @@ private fun Connection.toResDto(viewerId: Long) =
         counterpartMemberId = if (memberLowId == viewerId) memberHighId else memberLowId,
         relationType = relationType,
         canShareDaily = canShareDaily,
+        parentMemberId = parentMemberId,
     )

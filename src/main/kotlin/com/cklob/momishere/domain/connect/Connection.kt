@@ -21,6 +21,9 @@ class Connection(
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     val relationType: RelationType,
+    /** PARENT 연결에서 부모 쪽 회원. 다른 관계는 null이다. */
+    @Column
+    val parentMemberId: Long? = null,
     @Column(nullable = false)
     var canShareDaily: Boolean = true,
     @Column(nullable = false)
