@@ -5,12 +5,18 @@ import org.springframework.http.HttpStatus
 
 private const val FAMILY_TIP_TITLE_MAX = 200
 
-/** 부모(PARENT)로 연결된 사람에게만 질문할 수 있다. 부모가 아무도 없으면 공통 가이드를 쓰도록 안내한다. */
+/** 자녀만 부모(PARENT)로 연결된 사람에게 질문할 수 있다. 부모가 아무도 없으면 공통 가이드를 쓰도록 안내한다. */
 fun requireAskable(
     parentMemberId: Long,
     connections: List<ConnectionResDto>,
 ) {
-    val parentIds = connections.filter { it.relationType == RelationType.PARENT }.map { it.counterpartMemberId }
+    if (connections.any {
+            it.counterpartMemberId == parentMemberId && it.relationType == RelationType.PARENT && !it.isCounterpartParent()
+        }
+    ) {
+        throw ExpectedException("자녀에게는 부모 질문을 보낼 수 없습니다.", HttpStatus.BAD_REQUEST)
+    }
+    val parentIds = connections.filter { it.isCounterpartParent() }.map { it.counterpartMemberId }
     if (parentIds.isEmpty()) {
         throw ExpectedException("등록된 부모가 없습니다. AI 엄빠의 공통 가이드를 참고해 주세요.", HttpStatus.CONFLICT)
     }

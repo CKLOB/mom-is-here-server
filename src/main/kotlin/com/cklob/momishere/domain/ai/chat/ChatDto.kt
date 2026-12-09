@@ -53,14 +53,15 @@ data class ChatMessageResDto(
     val createdAt: Instant,
 )
 
-fun AiMessage.toResDto() =
+/** usableCloneIds는 지금 쓸 수 있는 클론 ID다. 그 밖의 클론을 근거로 한 가족 출처는 가린다. */
+fun AiMessage.toResDto(usableCloneIds: Set<Long>) =
     ChatMessageResDto(
         id = requireNotNull(id),
         conversationId = conversationId,
         role = role,
         content = content,
         sources = sources,
-        familySources = familySources,
+        familySources = visibleFamilySources(cloneId, familySources, usableCloneIds),
         suggestedTasks = suggestedTasks,
         createdAt = createdAt,
     )

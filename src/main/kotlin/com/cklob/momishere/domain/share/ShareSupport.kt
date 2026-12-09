@@ -25,6 +25,18 @@ fun findUnconnectedTargets(
     connectedMemberIds: Collection<Long>,
 ): List<Long> = targetMemberIds.filterNot { it in connectedMemberIds }
 
+/** 한 사람이 쓴 글에서 다른 사람이 공개 대상인 행만 고른다. 방향은 양쪽 모두 본다. */
+fun targetsBetween(
+    targets: Collection<SharedPostTarget>,
+    authorIdByPostId: Map<Long, Long>,
+    memberA: Long,
+    memberB: Long,
+): List<SharedPostTarget> =
+    targets.filter {
+        val authorId = authorIdByPostId[it.postId]
+        (authorId == memberA && it.targetMemberId == memberB) || (authorId == memberB && it.targetMemberId == memberA)
+    }
+
 fun isImageTooLarge(sizeBytes: Int): Boolean = sizeBytes > MAX_IMAGE_BYTES
 
 /** svg처럼 스크립트를 담을 수 있는 타입은 넣지 않는다. 응답 Content-Type이 그대로 이 값이 된다. */

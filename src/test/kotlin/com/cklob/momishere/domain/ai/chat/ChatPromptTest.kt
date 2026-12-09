@@ -147,6 +147,27 @@ class ChatPromptTest {
     }
 
     @Test
+    fun `지금 쓸 수 있는 클론을 근거로 한 메시지만 가족 출처를 보여 준다`() {
+        val sources = listOf(FamilySource(ProfileCategory.ADVICE, "밥은 꼭 챙겨 먹어"))
+
+        assertEquals(sources, visibleFamilySources(cloneId = 3, familySources = sources, usableCloneIds = setOf(3)))
+    }
+
+    @Test
+    fun `클론을 해제했거나 동의를 철회해 쓸 수 없는 클론이면 지난 메시지의 가족 출처를 가린다`() {
+        val sources = listOf(FamilySource(ProfileCategory.ADVICE, "밥은 꼭 챙겨 먹어"))
+
+        assertEquals(emptyList<FamilySource>(), visibleFamilySources(cloneId = 3, familySources = sources, usableCloneIds = emptySet()))
+    }
+
+    @Test
+    fun `어느 클론을 근거로 했는지 모르는 메시지는 가족 출처를 가린다`() {
+        val sources = listOf(FamilySource(ProfileCategory.ADVICE, "밥은 꼭 챙겨 먹어"))
+
+        assertEquals(emptyList<FamilySource>(), visibleFamilySources(cloneId = null, familySources = sources, usableCloneIds = setOf(3)))
+    }
+
+    @Test
     fun `응답에서 사용한 가족 지식 번호를 읽는다`() {
         val text = """{"answer":"뒤집어 빠세요.","usedSourceIds":[],"usedProfileItemIds":[2],"suggestedTasks":[]}"""
 
