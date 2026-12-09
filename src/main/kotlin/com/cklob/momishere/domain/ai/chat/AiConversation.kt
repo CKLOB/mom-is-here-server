@@ -1,5 +1,6 @@
 package com.cklob.momishere.domain.ai.chat
 
+import com.cklob.momishere.domain.ai.clone.ProfileCategory
 import jakarta.persistence.Column
 import jakarta.persistence.Entity
 import jakarta.persistence.EnumType
@@ -46,6 +47,9 @@ class AiMessage(
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(nullable = false, columnDefinition = "jsonb")
     val suggestedTasks: List<SuggestedTask> = emptyList(),
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(nullable = false, columnDefinition = "jsonb")
+    val familySources: List<FamilySource> = emptyList(),
     @Column(nullable = false)
     val createdAt: Instant = Instant.now(),
     @Id
@@ -59,6 +63,12 @@ data class ChatSource(
     val name: String,
     val url: String,
     val lastVerifiedAt: LocalDate,
+)
+
+/** AI 답변의 근거로 쓴 가족 지식. quote는 부모가 인터뷰에서 직접 하고 승인한 말이다. */
+data class FamilySource(
+    val category: ProfileCategory,
+    val quote: String,
 )
 
 // ponytail: 제안만 돌려주고 저장하지 않는다. 작업 저장은 #14에서 다룬다.

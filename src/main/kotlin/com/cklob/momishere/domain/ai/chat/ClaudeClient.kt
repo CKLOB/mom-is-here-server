@@ -10,8 +10,10 @@ import com.anthropic.errors.GatewayTimeoutException
 import com.anthropic.errors.OverloadedException
 import com.anthropic.errors.RateLimitException
 import com.anthropic.errors.ServiceUnavailableException
+import com.anthropic.models.beta.messages.BetaJsonOutputFormat
 import com.anthropic.models.beta.messages.BetaMessage
 import com.cklob.momishere.global.exception.ExpectedException
+import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
 import org.slf4j.LoggerFactory
 import org.springframework.boot.context.properties.ConfigurationProperties
@@ -53,12 +55,20 @@ class ClaudeClient(
     fun ask(
         system: String,
         messages: List<LlmMessage>,
-    ): LlmAnswer {
+    ): LlmAnswer = parseAnswer(askJson(system, messages, ANSWER_SCHEMA))
+
+    /** 주어진 스키마로 구조화 출력을 받아 JSON으로 돌려준다. */
+    fun askJson(
+        system: String,
+        messages: List<LlmMessage>,
+        schema: BetaJsonOutputFormat.Schema,
+    ): JsonNode {
         if (properties.apiKey.isBlank()) {
             log.warn("ANTHROPIC_API_KEY is not set")
             throw unavailable()
         }
-        val params = buildMessagesRequest(properties.model, properties.maxTokens, system, messages.dropLast(1), messages.last().content)
+        val params =
+            buildMessagesRequest(properties.model, properties.maxTokens, system, messages.dropLast(1), messages.last().content, schema)
         val message =
             try {
                 client.beta().messages().create(params)
@@ -66,17 +76,22 @@ class ClaudeClient(
                 log.warn("Anthropic API call failed", e)
                 throw toExpectedException(e)
             }
-        return parseMessage(message, objectMapper)
+        return readMessageJson(message, objectMapper)
     }
+}
+
+fun readMessageJson(
+    message: BetaMessage,
+    objectMapper: ObjectMapper,
+): JsonNode {
+    val text = message.content().firstNotNullOfOrNull { it.text().orElse(null) }?.text()
+    return readStructuredJson(message.stopReason().orElse(null)?.asString(), text, objectMapper)
 }
 
 fun parseMessage(
     message: BetaMessage,
     objectMapper: ObjectMapper,
-): LlmAnswer {
-    val text = message.content().firstNotNullOfOrNull { it.text().orElse(null) }?.text()
-    return parseMessagesResponse(message.stopReason().orElse(null)?.asString(), text, objectMapper)
-}
+): LlmAnswer = parseAnswer(readMessageJson(message, objectMapper))
 
 /** SDK 예외를 내부 내용을 숨긴 ExpectedException으로 바꾼다. 하위 클래스부터 검사한다. */
 fun toExpectedException(e: AnthropicException): ExpectedException =

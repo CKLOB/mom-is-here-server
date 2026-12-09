@@ -1,0 +1,84 @@
+package com.cklob.momishere.domain.ai.clone
+
+import com.cklob.momishere.global.exception.ExpectedException
+import org.springframework.http.HttpStatus
+
+enum class CloneAction(
+    val allowedFrom: Set<CloneStatus>,
+    val to: CloneStatus,
+) {
+    CONSENT(setOf(CloneStatus.INVITED), CloneStatus.CONSENTED),
+
+    // 검토 중에 답변을 고치면 초안을 다시 만들어야 하므로 인터뷰로 돌아간다.
+    ANSWER(setOf(CloneStatus.CONSENTED, CloneStatus.INTERVIEWING, CloneStatus.REVIEWING), CloneStatus.INTERVIEWING),
+    GENERATE_PROFILE(setOf(CloneStatus.INTERVIEWING, CloneStatus.REVIEWING), CloneStatus.REVIEWING),
+    APPROVE(setOf(CloneStatus.REVIEWING), CloneStatus.ACTIVE),
+    RELEASE(CloneStatus.entries.toSet() - CloneStatus.RELEASED, CloneStatus.RELEASED),
+}
+
+fun nextStatus(
+    current: CloneStatus,
+    action: CloneAction,
+): CloneStatus {
+    if (current !in action.allowedFrom) {
+        throw ExpectedException("클론이 ${current.name} 단계라 이 작업을 할 수 없습니다.", HttpStatus.CONFLICT)
+    }
+    return action.to
+}
+
+data class InterviewQuestion(
+    val no: Int,
+    val category: ProfileCategory,
+    val text: String,
+)
+
+// ponytail: AI 인터뷰 질문은 고정 목록이다. 답변에 따른 꼬리 질문이 필요해지면 LLM으로 만든다.
+val INTERVIEW_QUESTIONS =
+    listOf(
+        InterviewQuestion(1, ProfileCategory.LIFESTYLE, "집안일(빨래, 청소, 정리)을 할 때 꼭 지키는 방법이 있나요?"),
+        InterviewQuestion(2, ProfileCategory.LIFESTYLE, "장보기나 식사를 챙길 때 어떤 원칙이 있나요?"),
+        InterviewQuestion(3, ProfileCategory.ADVICE, "자녀가 혼자 살면서 꼭 알았으면 하는 생활 지식은 무엇인가요?"),
+        InterviewQuestion(4, ProfileCategory.ADVICE, "자녀가 아프거나 힘들 때 해 주고 싶은 조언은 무엇인가요?"),
+        InterviewQuestion(5, ProfileCategory.EXPRESSION, "자녀에게 자주 하는 말이나 잔소리가 있나요?"),
+        InterviewQuestion(6, ProfileCategory.EXPRESSION, "자녀를 칭찬하거나 응원할 때 어떻게 말하나요?"),
+    )
+
+fun findInterviewQuestion(no: Int): InterviewQuestion =
+    INTERVIEW_QUESTIONS.find { it.no == no } ?: throw ExpectedException("존재하지 않는 인터뷰 질문입니다.", HttpStatus.NOT_FOUND)
+
+/** LLM이 인터뷰 답변에서 뽑은 프로필 항목 후보. 아직 부모 답변과 대조하지 않았다. */
+data class DraftProfileItem(
+    val category: ProfileCategory,
+    val summary: String,
+    val quote: String,
+    val questionNo: Int,
+)
+
+/**
+ * 부모 답변에 그대로 있는 구절을 인용한 후보만 프로필 항목으로 남기고 1부터 번호를 매긴다.
+ * 부모가 하지 않은 말이 부모 발언으로 남지 않도록 서버가 직접 대조한다.
+ */
+fun groundProfileItems(
+    drafts: List<DraftProfileItem>,
+    answers: Map<Int, String>,
+): List<CloneProfileItem> =
+    drafts
+        .map { it.copy(summary = it.summary.trim(), quote = it.quote.trim()) }
+        .filter { it.summary.isNotEmpty() && it.quote.isNotEmpty() && answers[it.questionNo]?.contains(it.quote) == true }
+        .mapIndexed { index, it ->
+            CloneProfileItem(id = index + 1, category = it.category, summary = it.summary, quote = it.quote, questionNo = it.questionNo)
+        }
+
+/** 부모가 검토에서 고른 항목만 남긴다. */
+fun selectApprovedItems(
+    draft: List<CloneProfileItem>,
+    itemIds: List<Int>,
+): List<CloneProfileItem> {
+    if (itemIds.isEmpty()) {
+        throw ExpectedException("승인할 항목을 하나 이상 골라 주세요.", HttpStatus.BAD_REQUEST)
+    }
+    if (!draft.map { it.id }.containsAll(itemIds)) {
+        throw ExpectedException("프로필 초안에 없는 항목입니다.", HttpStatus.BAD_REQUEST)
+    }
+    return draft.filter { it.id in itemIds }
+}
