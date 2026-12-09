@@ -3,6 +3,8 @@ package com.cklob.momishere.domain.ai.call
 import com.cklob.momishere.domain.routine.RoutineCategory
 import com.cklob.momishere.global.exception.ExpectedException
 import org.springframework.http.HttpStatus
+import java.time.Duration
+import java.time.Instant
 import kotlin.math.ceil
 
 enum class CallPersona(
@@ -20,6 +22,21 @@ const val PROPOSE_TASK_TOOL = "propose_task"
 
 // 앱이 보고하는 턴 하나의 응답 지연(사용자 발화 끝 → AI 첫 음성) 상한이다. 이보다 크면 측정 오류로 본다.
 const val MAX_LATENCY_MS = 60_000
+
+// 앱이 임시 키를 받고 연결해야 하는 시간이다. 연결한 세션은 키가 만료돼도 이어진다.
+val CLIENT_SECRET_TTL: Duration = Duration.ofSeconds(60)
+
+/** 통화가 늦어도 끝났어야 하는 시각: 임시 키로 연결할 수 있는 마지막 순간에 최대 통화 시간을 더한다. */
+fun latestCallEnd(
+    startedAt: Instant,
+    maxCallDuration: Duration,
+): Instant = startedAt + CLIENT_SECRET_TTL + maxCallDuration
+
+/** 이 시각보다 먼저 시작한 열린 통화는 이미 끝났어야 하므로 자동 종료 대상이다. */
+fun staleCallCutoff(
+    now: Instant,
+    maxCallDuration: Duration,
+): Instant = now - CLIENT_SECRET_TTL - maxCallDuration
 
 fun buildCallInstructions(
     persona: CallPersona,
@@ -63,7 +80,7 @@ fun buildClientSecretRequest(
 ): Map<String, Any?> =
     mapOf(
         // 앱이 키를 받고 곧바로 연결한다. 연결된 세션은 키가 만료돼도 이어진다.
-        "expires_after" to mapOf("anchor" to "created_at", "seconds" to 60),
+        "expires_after" to mapOf("anchor" to "created_at", "seconds" to CLIENT_SECRET_TTL.seconds),
         "session" to
             mapOf(
                 "type" to "realtime",

@@ -11,6 +11,7 @@ import org.slf4j.LoggerFactory
 import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
+import java.time.Instant
 
 @Service
 class AiCallServiceImpl(
@@ -69,6 +70,15 @@ class AiCallServiceImpl(
     override fun registerTask(reqDto: RegisterCallTaskReqDto): RoutineResDto {
         findOwnedCall(reqDto.callId, reqDto.memberId)
         return routineService.createRoutine(reqDto.memberId, reqDto.routine)
+    }
+
+    @Transactional
+    override fun endStaleCalls(): Int {
+        val maxCallDuration = properties.realtimeMaxCallDuration
+        val calls = aiCallRepository.findAllByEndedAtIsNullAndStartedAtBefore(staleCallCutoff(Instant.now(), maxCallDuration))
+        calls.forEach { it.autoEnd(maxCallDuration) }
+        if (calls.isNotEmpty()) log.info("AI calls auto-ended count={}", calls.size)
+        return calls.size
     }
 
     // 다른 사용자의 통화는 있는지도 드러내지 않도록 404로 응답한다.
