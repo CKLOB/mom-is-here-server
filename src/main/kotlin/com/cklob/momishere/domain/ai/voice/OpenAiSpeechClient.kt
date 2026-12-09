@@ -19,6 +19,7 @@ import org.springframework.web.client.RestClient
 import org.springframework.web.client.RestClientException
 import org.springframework.web.client.RestClientResponseException
 import java.time.Duration
+import java.time.Instant
 
 @ConfigurationProperties("ai.openai")
 data class OpenAiSpeechProperties(
@@ -27,6 +28,10 @@ data class OpenAiSpeechProperties(
     val sttModel: String = "gpt-4o-mini-transcribe",
     val ttsModel: String = "gpt-4o-mini-tts",
     val voice: String = "coral",
+    // AI 엄빠 통화(#20). Realtime API 모델과 엄마·아빠 음성이다.
+    val realtimeModel: String = "gpt-realtime-2.1",
+    val momVoice: String = "marin",
+    val dadVoice: String = "cedar",
     val timeout: Duration = Duration.ofSeconds(60),
 )
 
@@ -51,7 +56,13 @@ class AudioFile(
     val contentType: String,
 )
 
-/** OpenAI 오디오 API로 한국어 STT·TTS를 한다. 오류는 내부 내용을 숨긴 ExpectedException으로 바꾼다. */
+/** 앱이 OpenAI Realtime API에 WebRTC로 직접 붙을 때 쓰는 임시 키. */
+class RealtimeClientSecret(
+    val value: String,
+    val expiresAt: Instant,
+)
+
+/** OpenAI 오디오 API로 한국어 STT·TTS를 하고, 실시간 통화용 임시 키를 만든다. 오류는 내부 내용을 숨긴 ExpectedException으로 바꾼다. */
 @Component
 class OpenAiSpeechClient(
     private val openAiSpeechRestClient: RestClient,
@@ -114,6 +125,24 @@ class OpenAiSpeechClient(
         }?.takeIf { it.isNotEmpty() } ?: throw failed()
     }
 
+    /** 세션 설정을 담은 임시 키를 만든다. 서버의 API 키는 앱에 주지 않는다. */
+    fun createRealtimeClientSecret(body: Map<String, Any?>): RealtimeClientSecret {
+        requireApiKey()
+        val response =
+            call {
+                openAiSpeechRestClient
+                    .post()
+                    .uri("/v1/realtime/client_secrets")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(body)
+                    .retrieve()
+                    .body(JsonNode::class.java)
+            } ?: throw failed()
+        val value = response.path("value").asText().takeIf { it.isNotBlank() } ?: throw failed()
+        val expiresAt = response.path("expires_at").takeIf { it.canConvertToLong() } ?: throw failed()
+        return RealtimeClientSecret(value, Instant.ofEpochSecond(expiresAt.asLong()))
+    }
+
     private fun requireApiKey() {
         if (properties.apiKey.isBlank()) {
             log.warn("OPENAI_API_KEY is not set")
@@ -133,9 +162,9 @@ class OpenAiSpeechClient(
             throw unavailable()
         }
 
-    private fun unavailable() = ExpectedException("음성 변환이 잠시 지연되고 있습니다. 잠시 후 다시 시도해 주세요.", HttpStatus.SERVICE_UNAVAILABLE)
+    private fun unavailable() = ExpectedException("음성 서비스가 잠시 지연되고 있습니다. 잠시 후 다시 시도해 주세요.", HttpStatus.SERVICE_UNAVAILABLE)
 
-    private fun failed() = ExpectedException("음성 변환에 실패했습니다. 잠시 후 다시 시도해 주세요.", HttpStatus.BAD_GATEWAY)
+    private fun failed() = ExpectedException("음성 서비스 요청에 실패했습니다. 잠시 후 다시 시도해 주세요.", HttpStatus.BAD_GATEWAY)
 
     private companion object {
         // 429 요청 한도 초과, 500·503 일시 장애
