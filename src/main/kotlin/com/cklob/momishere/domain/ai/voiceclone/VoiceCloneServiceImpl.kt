@@ -18,6 +18,8 @@ import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import org.springframework.transaction.support.TransactionSynchronization
 import org.springframework.transaction.support.TransactionSynchronizationManager
+import java.time.Duration
+import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 
@@ -32,6 +34,8 @@ class VoiceCloneServiceImpl(
     private val connectionRepository: ConnectionRepository,
     private val passwordEncoder: PasswordEncoder,
     private val chatService: ChatService,
+    private val voiceCloneSynthesisRepository: VoiceCloneSynthesisRepository,
+    private val rateLimit: VoiceCloneRateLimitProperties,
 ) : VoiceCloneService {
     private val log = LoggerFactory.getLogger(javaClass)
 
@@ -71,6 +75,7 @@ class VoiceCloneServiceImpl(
     @Transactional
     fun onMemberWithdrawn(event: MemberWithdrawnEvent) = delete(event.memberId)
 
+    @Transactional
     override fun synthesize(reqDto: SynthesizeClonedSpeechReqDto): SynthesizedSpeechResDto {
         val clone = voiceCloneRepository.findByMemberId(reqDto.ownerId)
         val source =
@@ -80,6 +85,7 @@ class VoiceCloneServiceImpl(
                 ownerAgreed = consentService.isAgreed(reqDto.ownerId, ConsentType.VOICE_CLONE),
             )
         val text = resolveSpeechText(source, reqDto.requesterId, reqDto.text, reqDto.aiMessageId, chatService)
+        if (source == VoiceSource.CLONED) recordCloneSynthesis(reqDto.requesterId, reqDto.ownerId)
         // 사칭 의심 시 추적용 감사 로그. 본문은 남기지 않는다.
         log.info(
             "Voice synthesis requesterId={} ownerId={} source={} aiMessageId={} length={}",
@@ -95,6 +101,21 @@ class VoiceCloneServiceImpl(
                 VoiceSource.DEFAULT -> openAiSpeechClient.synthesize(text)
             }
         return SynthesizedSpeechResDto(audio, source)
+    }
+
+    // ponytail: 세기와 저장 사이에 락이 없어 동시 요청은 한도를 몇 번 넘을 수 있다. 문제가 되면 소유자 행 비관적 락을 건다.
+    // 공급자 합성이 실패하면 트랜잭션 롤백으로 기록도 지워진다. 기록은 지우지 않는다(감사용). 쌓이면 보관 기간을 정해 정리한다.
+    private fun recordCloneSynthesis(
+        requesterId: Long,
+        ownerId: Long,
+    ) {
+        val since = Instant.now().minus(Duration.ofDays(1))
+        requireWithinCloneSynthesisLimit(
+            requesterCount = voiceCloneSynthesisRepository.countByRequesterIdAndCreatedAtAfter(requesterId, since),
+            ownerCount = voiceCloneSynthesisRepository.countByOwnerIdAndCreatedAtAfter(ownerId, since),
+            limits = rateLimit,
+        )
+        voiceCloneSynthesisRepository.save(VoiceCloneSynthesis(requesterId = requesterId, ownerId = ownerId))
     }
 
     // ponytail: 공급자 삭제가 실패해도 DB 행은 지워 다시 쓰이지 않게 한다. 남은 음색은 로그로 찾아 지운다. 잦으면 삭제 대기 테이블과 재시도를 붙인다.

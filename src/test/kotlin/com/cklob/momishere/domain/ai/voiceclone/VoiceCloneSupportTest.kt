@@ -126,6 +126,27 @@ class VoiceCloneSupportTest {
         assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, e.status)
     }
 
+    private val limits = VoiceCloneRateLimitProperties(perRequesterDaily = 3, perOwnerDaily = 5)
+
+    @Test
+    fun `요청자와 소유자 모두 한도 아래면 복제 음성 합성을 허용한다`() {
+        requireWithinCloneSynthesisLimit(requesterCount = 2, ownerCount = 4, limits = limits)
+    }
+
+    @Test
+    fun `요청자가 하루 한도에 닿으면 429로 막는다`() {
+        val e = assertFailsWith<ExpectedException> { requireWithinCloneSynthesisLimit(requesterCount = 3, ownerCount = 0, limits = limits) }
+
+        assertEquals(HttpStatus.TOO_MANY_REQUESTS, e.status)
+    }
+
+    @Test
+    fun `소유자 음색이 하루 한도에 닿으면 다른 요청자도 429로 막는다`() {
+        val e = assertFailsWith<ExpectedException> { requireWithinCloneSynthesisLimit(requesterCount = 0, ownerCount = 5, limits = limits) }
+
+        assertEquals(HttpStatus.TOO_MANY_REQUESTS, e.status)
+    }
+
     // 회원 1이 받은 AI 답변 10번만 있는 대화 저장소. 실제 구현처럼 다른 사람의 답변은 404다.
     private val chat =
         object : ChatService {

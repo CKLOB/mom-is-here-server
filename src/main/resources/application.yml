@@ -40,6 +40,11 @@ ai:
     # 키는 환경 변수로만 넣는다. 비어 있으면 음성 클로닝 API가 503으로 응답한다.
     api-key: ${ELEVENLABS_API_KEY:}
     tts-model: ${ELEVENLABS_TTS_MODEL:eleven_multilingual_v2}
+  voice-clone:
+    # 등록한 음색(CLONED) 합성의 최근 24시간 한도. 넘으면 429다.
+    rate-limit:
+      per-requester-daily: ${VOICE_CLONE_PER_REQUESTER_DAILY:30}
+      per-owner-daily: ${VOICE_CLONE_PER_OWNER_DAILY:100}
 
 jwt:
   secret: ${JWT_SECRET:local-development-only-secret-key-please-rotate-before-production-32bytes}
