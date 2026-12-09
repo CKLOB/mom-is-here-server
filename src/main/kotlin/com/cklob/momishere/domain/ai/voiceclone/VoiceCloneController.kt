@@ -3,6 +3,7 @@ package com.cklob.momishere.domain.ai.voiceclone
 import com.cklob.momishere.domain.ai.voice.AudioFile
 import com.cklob.momishere.domain.ai.voice.SYNTHETIC_VOICE_HEADER
 import com.cklob.momishere.domain.ai.voice.validateAudioUpload
+import com.cklob.momishere.domain.auth.oauth.OAuthProvider
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.tags.Tag
 import jakarta.validation.Valid
@@ -31,20 +32,24 @@ class VoiceCloneController(
     @Operation(
         summary = "내 음색 등록",
         description =
-            "VOICE_CLONE 별도 동의, 비밀번호 재확인(본인 확인), 만 19세 이상, 본인 목소리 확인을 모두 통과해야 등록합니다. " +
+            "VOICE_CLONE 별도 동의, 본인 확인, 만 19세 이상, 본인 목소리 확인을 모두 통과해야 등록합니다. " +
+                "본인 확인은 가입한 공급자로 다시 로그인해 5분 안에 받은 ID 토큰(reauthProvider, reauthIdToken)으로 합니다. " +
                 "음성 샘플(10MB 이하)과 생년월일은 저장하지 않습니다.",
     )
     @PostMapping("/me", consumes = [MediaType.MULTIPART_FORM_DATA_VALUE])
     fun register(
         @AuthenticationPrincipal memberId: Long,
         @RequestPart("sample") sample: MultipartFile,
-        @RequestParam password: String,
+        @RequestParam reauthProvider: OAuthProvider,
+        @RequestParam reauthIdToken: String,
         @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) birthDate: LocalDate,
         @RequestParam selfVoiceConfirmed: Boolean,
     ): VoiceCloneResDto {
         validateAudioUpload(sample.size, sample.contentType)
         val file = AudioFile(sample.bytes, sample.originalFilename?.takeIf { it.isNotBlank() } ?: "sample", sample.contentType!!)
-        return voiceCloneService.register(RegisterVoiceCloneReqDto(memberId, file, password, birthDate, selfVoiceConfirmed))
+        return voiceCloneService.register(
+            RegisterVoiceCloneReqDto(memberId, file, reauthProvider, reauthIdToken, birthDate, selfVoiceConfirmed),
+        )
     }
 
     @Operation(summary = "내 음색 조회", description = "등록한 음색이 있는지 돌려줍니다.")

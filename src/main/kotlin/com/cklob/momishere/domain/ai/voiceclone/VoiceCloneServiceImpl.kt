@@ -2,7 +2,7 @@ package com.cklob.momishere.domain.ai.voiceclone
 
 import com.cklob.momishere.domain.ai.chat.ChatService
 import com.cklob.momishere.domain.ai.voice.OpenAiSpeechClient
-import com.cklob.momishere.domain.auth.MemberRepository
+import com.cklob.momishere.domain.auth.AuthService
 import com.cklob.momishere.domain.auth.MemberWithdrawnEvent
 import com.cklob.momishere.domain.connect.ConnectionRepository
 import com.cklob.momishere.domain.connect.canonicalPair
@@ -13,7 +13,6 @@ import com.cklob.momishere.global.exception.ExpectedException
 import org.slf4j.LoggerFactory
 import org.springframework.context.event.EventListener
 import org.springframework.http.HttpStatus
-import org.springframework.security.crypto.password.PasswordEncoder
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
@@ -32,9 +31,8 @@ class VoiceCloneServiceImpl(
     private val elevenLabsVoiceCloneClient: ElevenLabsVoiceCloneClient,
     private val openAiSpeechClient: OpenAiSpeechClient,
     private val consentService: ConsentService,
-    private val memberRepository: MemberRepository,
     private val connectionRepository: ConnectionRepository,
-    private val passwordEncoder: PasswordEncoder,
+    private val authService: AuthService,
     private val chatService: ChatService,
     private val voiceCloneSynthesisRepository: VoiceCloneSynthesisRepository,
     private val rateLimit: VoiceCloneRateLimitProperties,
@@ -47,7 +45,7 @@ class VoiceCloneServiceImpl(
         consentService.requireAgreed(reqDto.memberId, ConsentType.VOICE_CLONE)
         requireSelfVoiceConfirmed(reqDto.selfVoiceConfirmed)
         requireAdult(reqDto.birthDate, LocalDate.now(ZoneId.systemDefault()))
-        verifyPassword(reqDto.memberId, reqDto.password)
+        authService.verifyReauthentication(reqDto.memberId, reqDto.reauthProvider, reqDto.reauthIdToken)
         if (voiceCloneRepository.findByMemberId(reqDto.memberId) != null) {
             throw ExpectedException("이미 등록한 음색이 있습니다. 삭제한 뒤 다시 등록해 주세요.", HttpStatus.CONFLICT)
         }
@@ -152,16 +150,6 @@ class VoiceCloneServiceImpl(
                 }
             },
         )
-    }
-
-    private fun verifyPassword(
-        memberId: Long,
-        password: String,
-    ) {
-        val member = memberRepository.findById(memberId).orElseThrow { ExpectedException("회원을 찾을 수 없습니다.", HttpStatus.NOT_FOUND) }
-        if (!passwordEncoder.matches(password, member.passwordHash)) {
-            throw ExpectedException("비밀번호가 일치하지 않아 본인 확인에 실패했습니다.", HttpStatus.UNAUTHORIZED)
-        }
     }
 
     private fun isConnected(

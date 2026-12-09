@@ -1,6 +1,6 @@
 # 0002. 인증 방식
 
-- 상태: 제안
+- 상태: Superseded by [0013](0013-oauth-only-login.md)
 - 날짜: 2026-12-08
 
 ## Context

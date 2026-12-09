@@ -1,6 +1,7 @@
 package com.cklob.momishere.domain.ai.voiceclone
 
 import com.cklob.momishere.domain.ai.voice.AudioFile
+import com.cklob.momishere.domain.auth.oauth.OAuthProvider
 import io.swagger.v3.oas.annotations.media.Schema
 import jakarta.validation.constraints.Size
 import java.time.Instant
@@ -9,7 +10,9 @@ import java.time.LocalDate
 data class RegisterVoiceCloneReqDto(
     val memberId: Long,
     val sample: AudioFile,
-    val password: String,
+    /** 본인 확인으로 다시 로그인한 공급자와 그때 받은 ID 토큰 */
+    val reauthProvider: OAuthProvider,
+    val reauthIdToken: String,
     val birthDate: LocalDate,
     val selfVoiceConfirmed: Boolean,
 )
