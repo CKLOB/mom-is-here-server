@@ -2,7 +2,8 @@
 ALTER TABLE connection
     ADD COLUMN parent_member_id BIGINT REFERENCES member (id) ON DELETE CASCADE;
 
--- 기존 PARENT 연결은 그 쌍을 처음 맺은 수락된 PARENT 초대의 수락자를 부모로 본다.
+-- 기존 PARENT 연결은 그 연결을 만든 초대의 수락자를 부모로 본다.
+-- 연결을 끊고 다시 맺으면 새 행이 생기므로, 연결 생성 시각 이전에 수락된 PARENT 초대 중 가장 최근 것을 쓴다.
 UPDATE connection c
 SET parent_member_id = (
     SELECT i.responded_by_member_id
@@ -11,7 +12,8 @@ SET parent_member_id = (
       AND i.relation_type = 'PARENT'
       AND LEAST(i.inviter_id, i.responded_by_member_id) = c.member_low_id
       AND GREATEST(i.inviter_id, i.responded_by_member_id) = c.member_high_id
-    ORDER BY i.responded_at, i.id
+      AND i.responded_at <= c.created_at
+    ORDER BY i.responded_at DESC, i.id DESC
     LIMIT 1
 )
 WHERE c.relation_type = 'PARENT';
