@@ -12,20 +12,20 @@ data class SendChatMessageReqDto(
     val question: String,
 ) {
     fun toServiceReqDto(
-        userId: Long,
+        memberId: Long,
         conversationId: Long?,
-    ) = SendChatQuestionReqDto(userId = userId, conversationId = conversationId, question = question.trim())
+    ) = SendChatQuestionReqDto(memberId = memberId, conversationId = conversationId, question = question.trim())
 }
 
 /** 서비스가 받는 질문. conversationId가 없으면 새 대화를 만든다. */
 data class SendChatQuestionReqDto(
-    val userId: Long,
+    val memberId: Long,
     val conversationId: Long?,
     val question: String,
 )
 
 data class QueryChatMessagesReqDto(
-    val userId: Long,
+    val memberId: Long,
     val conversationId: Long,
 )
 

@@ -17,7 +17,7 @@ import java.time.LocalDate
 @Table(name = "ai_conversation")
 class AiConversation(
     @Column(nullable = false)
-    val userId: Long,
+    val memberId: Long,
     @Column(nullable = false)
     val createdAt: Instant = Instant.now(),
     @Id

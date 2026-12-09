@@ -27,7 +27,7 @@ class ChatServiceImpl(
     override fun send(reqDto: SendChatQuestionReqDto): ChatMessageResDto {
         val history =
             reqDto.conversationId?.let {
-                checkOwner(it, reqDto.userId)
+                checkOwner(it, reqDto.memberId)
                 toLlmHistory(aiMessageRepository.findTop20ByConversationIdOrderByIdDesc(it))
             } ?: emptyList()
         val documents = knowledgeService.findGrounding(FindKnowledgeGroundingReqDto(question = reqDto.question))
@@ -37,7 +37,7 @@ class ChatServiceImpl(
         return requireNotNull(
             transactionTemplate.execute {
                 val conversationId =
-                    reqDto.conversationId ?: requireNotNull(aiConversationRepository.save(AiConversation(userId = reqDto.userId)).id)
+                    reqDto.conversationId ?: requireNotNull(aiConversationRepository.save(AiConversation(memberId = reqDto.memberId)).id)
                 aiMessageRepository.save(AiMessage(conversationId = conversationId, role = ChatRole.USER, content = reqDto.question))
                 aiMessageRepository
                     .save(
@@ -55,16 +55,16 @@ class ChatServiceImpl(
 
     @Transactional(readOnly = true)
     override fun queryMessages(reqDto: QueryChatMessagesReqDto): List<ChatMessageResDto> {
-        checkOwner(reqDto.conversationId, reqDto.userId)
+        checkOwner(reqDto.conversationId, reqDto.memberId)
         return aiMessageRepository.findAllByConversationIdOrderByIdAsc(reqDto.conversationId).map { it.toResDto() }
     }
 
     // 다른 사용자의 대화는 있는지도 드러내지 않도록 404로 응답한다.
     private fun checkOwner(
         conversationId: Long,
-        userId: Long,
+        memberId: Long,
     ) {
-        if (!aiConversationRepository.existsByIdAndUserId(conversationId, userId)) {
+        if (!aiConversationRepository.existsByIdAndMemberId(conversationId, memberId)) {
             throw ExpectedException("대화를 찾을 수 없습니다.", HttpStatus.NOT_FOUND)
         }
     }

@@ -3,9 +3,9 @@ package com.cklob.momishere.domain.ai.chat
 import org.springframework.data.jpa.repository.JpaRepository
 
 interface AiConversationRepository : JpaRepository<AiConversation, Long> {
-    fun existsByIdAndUserId(
+    fun existsByIdAndMemberId(
         id: Long,
-        userId: Long,
+        memberId: Long,
     ): Boolean
 }
 
