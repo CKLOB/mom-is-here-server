@@ -74,4 +74,20 @@ class ShareSupportTest {
         assertNull(toAllowedImageType("image/svg+xml"))
         assertNull(toAllowedImageType("application/octet-stream"))
     }
+
+    @Test
+    fun `연결을 끊은 두 사람 사이에 오간 공개 대상만 고른다`() {
+        val authorIdByPostId = mapOf(10L to 1L, 20L to 2L, 30L to 3L)
+        val targets =
+            listOf(
+                SharedPostTarget(postId = 10L, targetMemberId = 2L, id = 1L),
+                SharedPostTarget(postId = 20L, targetMemberId = 1L, id = 2L),
+                SharedPostTarget(postId = 10L, targetMemberId = 3L, id = 3L),
+                SharedPostTarget(postId = 30L, targetMemberId = 2L, id = 4L),
+            )
+
+        val between = targetsBetween(targets, authorIdByPostId, memberA = 1L, memberB = 2L)
+
+        assertEquals(listOf(1L, 2L), between.map { it.id })
+    }
 }
