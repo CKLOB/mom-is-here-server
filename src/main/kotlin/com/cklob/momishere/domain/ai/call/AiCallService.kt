@@ -12,4 +12,7 @@ interface AiCallService {
 
     /** 통화 중 AI가 제안하고 사용자가 앱에서 확인한 작업을 루틴으로 저장한다. */
     fun registerTask(reqDto: RegisterCallTaskReqDto): RoutineResDto
+
+    /** 최대 통화 시간이 지났는데 열려 있는 통화를 자동 종료로 닫고, 닫은 수를 돌려준다. */
+    fun endStaleCalls(): Int
 }

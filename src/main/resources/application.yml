@@ -36,6 +36,8 @@ ai:
     realtime-model: ${OPENAI_REALTIME_MODEL:gpt-realtime-2.1}
     mom-voice: ${OPENAI_REALTIME_MOM_VOICE:marin}
     dad-voice: ${OPENAI_REALTIME_DAD_VOICE:cedar}
+    # 앱이 종료를 보내지 않은 통화는 시작 후 임시 키 유효 시간(60초)과 이 시간이 지나면 서버가 닫는다.
+    realtime-max-call-duration: ${OPENAI_REALTIME_MAX_CALL_DURATION:60m}
   elevenlabs:
     # 키는 환경 변수로만 넣는다. 비어 있으면 음성 클로닝 API가 503으로 응답한다.
     api-key: ${ELEVENLABS_API_KEY:}
