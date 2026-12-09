@@ -31,6 +31,11 @@ class RoutineServiceImpl(
             routine.toResDto(patternService.getPattern(memberId, activityKeyFor(requireNotNull(routine.id))))
         }
 
+    override fun getRoutine(
+        memberId: Long,
+        routineId: Long,
+    ): RoutineResDto = findOwnedRoutine(memberId, routineId).toResDto(patternService.getPattern(memberId, activityKeyFor(routineId)))
+
     @Transactional
     override fun completeRoutine(
         memberId: Long,
