@@ -38,7 +38,15 @@ class VoiceController(
     @PostMapping("/speech")
     fun synthesize(
         @Valid @RequestBody reqDto: SynthesizeSpeechReqDto,
-    ): ResponseEntity<ByteArray> = ResponseEntity.ok().contentType(AUDIO_MPEG).body(voiceService.synthesize(reqDto))
+    ): ResponseEntity<ByteArray> =
+        ResponseEntity
+            .ok()
+            .contentType(AUDIO_MPEG)
+            .header(SYNTHETIC_VOICE_HEADER, "true")
+            .body(voiceService.synthesize(reqDto))
 }
 
 private val AUDIO_MPEG = MediaType.parseMediaType("audio/mpeg")
+
+/** 합성 음성 응답에 붙여 실제 사람 목소리가 아님을 앱에 알린다. */
+const val SYNTHETIC_VOICE_HEADER = "X-Synthetic-Voice"

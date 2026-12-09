@@ -3,6 +3,7 @@ package com.cklob.momishere.domain.auth
 import com.cklob.momishere.global.exception.ExpectedException
 import com.cklob.momishere.global.security.JwtProperties
 import com.cklob.momishere.global.security.JwtProvider
+import org.springframework.context.ApplicationEventPublisher
 import org.springframework.http.HttpStatus
 import org.springframework.security.crypto.password.PasswordEncoder
 import org.springframework.stereotype.Service
@@ -17,6 +18,7 @@ class AuthServiceImpl(
     private val passwordEncoder: PasswordEncoder,
     private val jwtProvider: JwtProvider,
     private val jwtProperties: JwtProperties,
+    private val eventPublisher: ApplicationEventPublisher,
 ) : AuthService {
     @Transactional
     override fun signUp(reqDto: SignUpReqDto): MemberResDto {
@@ -65,6 +67,7 @@ class AuthServiceImpl(
 
     @Transactional
     override fun withdraw(memberId: Long) {
+        eventPublisher.publishEvent(MemberWithdrawnEvent(memberId))
         memberRepository.deleteById(memberId)
     }
 
