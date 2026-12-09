@@ -15,6 +15,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 class OAuthUnlinkOnWithdrawal(
     private val oauthAccountRepository: OAuthAccountRepository,
     private val appleAuthClient: AppleAuthClient,
+    private val appleRefreshTokenCipher: AppleRefreshTokenCipher,
     private val kakaoAuthClient: KakaoAuthClient,
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
@@ -47,10 +48,9 @@ class OAuthUnlinkOnWithdrawal(
     ) {
         when (provider) {
             OAuthProvider.APPLE ->
-                if (appleRefreshToken == null) {
-                    log.warn("No Apple refresh token to revoke subject={}", subject)
-                } else {
-                    appleAuthClient.revoke(appleRefreshToken)
+                when (val refreshToken = appleRefreshToken?.let(appleRefreshTokenCipher::decrypt)) {
+                    null -> log.warn("No usable Apple refresh token to revoke subject={}", subject)
+                    else -> appleAuthClient.revoke(refreshToken)
                 }
             OAuthProvider.KAKAO -> kakaoAuthClient.unlink(subject)
             OAuthProvider.GOOGLE -> Unit

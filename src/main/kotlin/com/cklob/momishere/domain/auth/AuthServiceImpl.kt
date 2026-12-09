@@ -1,6 +1,7 @@
 package com.cklob.momishere.domain.auth
 
 import com.cklob.momishere.domain.auth.oauth.AppleAuthClient
+import com.cklob.momishere.domain.auth.oauth.AppleRefreshTokenCipher
 import com.cklob.momishere.domain.auth.oauth.OAuthAccount
 import com.cklob.momishere.domain.auth.oauth.OAuthAccountRepository
 import com.cklob.momishere.domain.auth.oauth.OAuthIdTokenVerifier
@@ -12,6 +13,7 @@ import com.cklob.momishere.domain.auth.oauth.resolveNickname
 import com.cklob.momishere.global.exception.ExpectedException
 import com.cklob.momishere.global.security.JwtProperties
 import com.cklob.momishere.global.security.JwtProvider
+import org.slf4j.LoggerFactory
 import org.springframework.context.ApplicationEventPublisher
 import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
@@ -28,10 +30,13 @@ class AuthServiceImpl(
     private val oauthIdTokenVerifier: OAuthIdTokenVerifier,
     private val oauthProperties: OAuthProperties,
     private val appleAuthClient: AppleAuthClient,
+    private val appleRefreshTokenCipher: AppleRefreshTokenCipher,
     private val jwtProvider: JwtProvider,
     private val jwtProperties: JwtProperties,
     private val eventPublisher: ApplicationEventPublisher,
 ) : AuthService {
+    private val log = LoggerFactory.getLogger(javaClass)
+
     @Transactional
     override fun loginWithOAuth(reqDto: OAuthLoginReqDto): OAuthLoginResDto {
         val identity = oauthIdTokenVerifier.verify(reqDto.provider, reqDto.idToken, reqDto.nonce)
@@ -39,7 +44,7 @@ class AuthServiceImpl(
         val existing = oauthAccountRepository.findByProviderAndSubject(identity.provider, identity.subject)
         val account = existing ?: signUp(identity, reqDto.nickname)
         if (identity.provider == OAuthProvider.APPLE && !reqDto.authorizationCode.isNullOrBlank()) {
-            appleAuthClient.exchangeCode(reqDto.authorizationCode)?.let { account.appleRefreshToken = it }
+            storeAppleRefreshToken(account, reqDto.authorizationCode)
         }
         val tokens = issueTokens(account.memberId)
         return OAuthLoginResDto(
@@ -84,6 +89,20 @@ class AuthServiceImpl(
         if (!isFreshlyIssued(identity.issuedAt, oauthProperties.reauthMaxAge)) {
             throw ExpectedException("본인 확인 시간이 지났습니다. 다시 로그인해 주세요.", HttpStatus.UNAUTHORIZED)
         }
+    }
+
+    private fun storeAppleRefreshToken(
+        account: OAuthAccount,
+        authorizationCode: String,
+    ) {
+        if (!appleRefreshTokenCipher.configured) {
+            log.warn("Apple refresh token key is not set. Skipping refresh token storage")
+            return
+        }
+        appleAuthClient
+            .exchangeCode(authorizationCode)
+            ?.let(appleRefreshTokenCipher::encrypt)
+            ?.let { account.appleRefreshToken = it }
     }
 
     private fun signUp(

@@ -85,6 +85,8 @@ oauth:
     team-id: ${APPLE_TEAM_ID:}
     key-id: ${APPLE_KEY_ID:}
     private-key: ${APPLE_PRIVATE_KEY:}
+    # refresh token을 DB에 암호화해 넣는 AES-256 키(32바이트의 base64). 비어 있으면 refresh token을 저장하지 않는다.
+    refresh-token-key: ${APPLE_REFRESH_TOKEN_KEY:}
   # 음성 클로닝 등록 같은 민감한 작업에서 다시 로그인한 ID 토큰을 받아들이는 시간
   reauth-max-age: ${OAUTH_REAUTH_MAX_AGE:5m}
 
