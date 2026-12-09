@@ -55,9 +55,10 @@ class ChatServiceImpl(
                             content = answer.answer,
                             sources = citedSources(documents, answer.usedSourceIds),
                             familySources = citedFamilySources(family, answer.usedProfileItemIds),
+                            cloneId = reqDto.cloneId.takeIf { family.isNotEmpty() },
                             suggestedTasks = answer.suggestedTasks,
                         ),
-                    ).toResDto()
+                    ).toResDto(setOfNotNull(reqDto.cloneId))
             },
         )
     }
@@ -65,7 +66,15 @@ class ChatServiceImpl(
     @Transactional(readOnly = true)
     override fun queryMessages(reqDto: QueryChatMessagesReqDto): List<ChatMessageResDto> {
         checkOwner(reqDto.conversationId, reqDto.memberId)
-        return aiMessageRepository.findAllByConversationIdOrderByIdAsc(reqDto.conversationId).map { it.toResDto() }
+        val messages = aiMessageRepository.findAllByConversationIdOrderByIdAsc(reqDto.conversationId)
+        // 해제됐거나 동의가 철회된 클론은 프로필이 빈 목록이라 가족 출처를 가린다.
+        val usableCloneIds =
+            messages
+                .mapNotNull { it.cloneId }
+                .distinct()
+                .filter { cloneService.findUsableProfile(FindUsableProfileReqDto(reqDto.memberId, it)).isNotEmpty() }
+                .toSet()
+        return messages.map { it.toResDto(usableCloneIds) }
     }
 
     @Transactional(readOnly = true)
