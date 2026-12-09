@@ -13,4 +13,7 @@ enum class ConsentType {
 
     /** 실제 부모 기반 AI 클론 생성·이용 */
     CLONE,
+
+    /** 성인 음성 제공자의 음색 등록·이용(음성 클로닝). VOICE와 따로 받는다 */
+    VOICE_CLONE,
 }

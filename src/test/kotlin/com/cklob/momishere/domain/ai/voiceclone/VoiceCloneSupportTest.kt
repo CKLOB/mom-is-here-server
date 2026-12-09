@@ -1,0 +1,63 @@
+package com.cklob.momishere.domain.ai.voiceclone
+
+import com.cklob.momishere.global.exception.ExpectedException
+import org.springframework.http.HttpStatus
+import java.time.LocalDate
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class VoiceCloneSupportTest {
+    private val today = LocalDate.of(2026, 12, 9)
+
+    @Test
+    fun `만 19세 생일 당일부터 성인이다`() {
+        assertTrue(isAdult(LocalDate.of(2007, 12, 9), today))
+    }
+
+    @Test
+    fun `만 19세 생일 하루 전은 성인이 아니다`() {
+        assertFalse(isAdult(LocalDate.of(2007, 12, 10), today))
+    }
+
+    @Test
+    fun `성인이 아니면 음색 등록을 403으로 막는다`() {
+        val e = assertFailsWith<ExpectedException> { requireAdult(LocalDate.of(2010, 1, 1), today) }
+
+        assertEquals(HttpStatus.FORBIDDEN, e.status)
+    }
+
+    @Test
+    fun `본인 목소리 확인에 체크하지 않으면 400으로 막는다`() {
+        val e = assertFailsWith<ExpectedException> { requireSelfVoiceConfirmed(false) }
+
+        assertEquals(HttpStatus.BAD_REQUEST, e.status)
+    }
+
+    @Test
+    fun `동의가 유지된 음색이 있으면 등록한 음색을 쓴다`() {
+        assertEquals(VoiceSource.CLONED, resolveVoiceSource(isSelfOrConnected = true, hasClone = true, ownerAgreed = true))
+    }
+
+    @Test
+    fun `제공자가 동의를 철회했으면 기본 음성으로 전환한다`() {
+        assertEquals(VoiceSource.DEFAULT, resolveVoiceSource(isSelfOrConnected = true, hasClone = true, ownerAgreed = false))
+    }
+
+    @Test
+    fun `등록한 음색이 없으면 기본 음성으로 전환한다`() {
+        assertEquals(VoiceSource.DEFAULT, resolveVoiceSource(isSelfOrConnected = true, hasClone = false, ownerAgreed = true))
+    }
+
+    @Test
+    fun `본인도 연결된 사람도 아니면 다른 사람 음색을 쓸 수 없다`() {
+        val e =
+            assertFailsWith<ExpectedException> {
+                resolveVoiceSource(isSelfOrConnected = false, hasClone = true, ownerAgreed = true)
+            }
+
+        assertEquals(HttpStatus.FORBIDDEN, e.status)
+    }
+}

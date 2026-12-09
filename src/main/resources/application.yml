@@ -32,6 +32,10 @@ ai:
     stt-model: ${OPENAI_STT_MODEL:gpt-4o-mini-transcribe}
     tts-model: ${OPENAI_TTS_MODEL:gpt-4o-mini-tts}
     voice: ${OPENAI_TTS_VOICE:coral}
+  elevenlabs:
+    # 키는 환경 변수로만 넣는다. 비어 있으면 음성 클로닝 API가 503으로 응답한다.
+    api-key: ${ELEVENLABS_API_KEY:}
+    tts-model: ${ELEVENLABS_TTS_MODEL:eleven_multilingual_v2}
 
 jwt:
   secret: ${JWT_SECRET:local-development-only-secret-key-please-rotate-before-production-32bytes}
