@@ -1,6 +1,6 @@
 # OAuth 로그인 준비 계획서 (Google · 카카오 · Apple)
 
-코드 밖에서 사람이 해야 하는 일을 정리한다. 결정 배경은 [ADR 0012](../adr/0012-oauth-only-login.md), 서버 작업은 #72, 앱 화면은 CKLOB/mom-is-here-app#9.
+코드 밖에서 사람이 해야 하는 일을 정리한다. 동작·API 명세는 [spec/oauth-login.md](../spec/oauth-login.md), 결정 배경은 [ADR 0012](../adr/0012-oauth-only-login.md), 서버 작업은 #72, 앱 화면은 CKLOB/mom-is-here-app#9.
 
 - 서버 PR: 로그인 API, 토큰 검증, 탈퇴 시 연결 끊기까지 끝났다. **아래 값이 들어가야 실제로 로그인된다.**
 - 앱 PR: 화면(퍼블리싱)만 바꿨다. SDK 연동과 API 연결은 5단계에서 한다.
