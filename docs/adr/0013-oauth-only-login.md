@@ -14,7 +14,7 @@ ADR 0002는 이메일 + 비밀번호 자체 인증만 정하고 소셜 로그인
 - 로그인은 Google, 카카오, Apple OAuth로만 받는다. 이메일·비밀번호 가입과 로그인 API는 없앤다.
 - 앱이 공급자 SDK로 로그인해 받은 **ID 토큰(OIDC)** 을 서버에 보낸다 (`POST /v1/auth/oauth/login`). 서버는 공급자 공개키(JWKS)로 서명을 확인하고 `iss`, `aud`(우리 앱의 클라이언트 ID), 만료를 확인한다. 앱이 원문 nonce를 함께 보내면 토큰의 nonce가 그 SHA-256 hex와 같은지도 확인한다.
   - 카카오도 액세스 토큰 대신 OIDC ID 토큰을 쓴다. 세 공급자를 같은 방식으로 검증할 수 있고, 사용자 정보 API를 부르지 않아도 된다. 카카오 콘솔에서 OpenID Connect를 켜야 한다.
-  - 검증은 `spring-security-oauth2-jose`의 `NimbusJwtDecoder`로 한다. 공개키 캐시와 키 교체(kid 변경) 처리를 맡긴다. 리소스 서버 자동 설정은 쓰지 않고, 우리 API의 accessToken은 지금처럼 jjwt로 발급·검증한다.
+  - 검증은 `spring-security-oauth2-jose`(버전은 Spring Boot가 관리)의 `NimbusJwtDecoder`로 한다. 이 작업에서 추가하는 의존성은 이것 하나다. 공개키 캐시와 키 교체(kid 변경) 처리를 맡긴다. 리소스 서버 자동 설정은 쓰지 않고, 우리 API의 accessToken은 지금처럼 jjwt로 발급·검증한다.
   - 대안으로 서버가 authorization code를 받아 공급자와 직접 교환하는 방식(서버 리다이렉트)은 버렸다. 모바일 네이티브 SDK 흐름과 맞지 않고, 공급자마다 client secret을 다뤄야 한다.
 - 회원은 `(공급자, 공급자 사용자 ID = sub)`로 식별한다 (`oauth_account` 테이블, UNIQUE). 처음 보는 계정이면 회원을 만들고 응답에 `newMember=true`를 준다.
   - 이메일이 같아도 다른 공급자 계정을 자동으로 합치지 않는다. 공급자마다 이메일 확인 수준이 달라 남의 계정에 붙을 수 있다. 계정 연결이 필요해지면 로그인한 상태에서 명시적으로 연결하는 기능을 새로 만든다.
@@ -25,7 +25,9 @@ ADR 0002는 이메일 + 비밀번호 자체 인증만 정하고 소셜 로그인
   - Apple: 로그인 때 받은 authorization code를 refresh token으로 바꿔 저장해 두고, 탈퇴가 커밋된 뒤 `/auth/revoke`로 철회한다 (App Store 심사 기준 5.1.1(v)).
   - 카카오: 어드민 키로 연결 끊기(`/v1/user/unlink`)를 부른다.
   - Google: 서버에서 부르지 않는다. 앱이 로그아웃·연결 해제를 한다.
-  - 공급자 호출이 실패해도 탈퇴는 되돌리지 않고 로그로 남긴다.
+  - 순서: 같은 트랜잭션에서 공급자 계정(Apple refresh token 포함)을 읽어 두고 회원 행을 지운다(공급자 계정은 `ON DELETE CASCADE`). 커밋된 뒤에만 공급자를 부른다. 공급자를 먼저 부르면 DB 삭제가 실패했을 때 로그인은 끊겼는데 회원은 남는다.
+  - 공급자 호출이 실패해도 탈퇴는 되돌리지 않고 로그로 남긴다. 회원 데이터는 이미 지워졌으므로 반쯤 지워진 회원은 생기지 않는다. 공급자 쪽 연결만 남을 수 있고, 잦으면 재시도 테이블을 붙인다.
+  - 공급자 호출은 공급자마다 작은 클라이언트(`AppleAuthClient`, `KakaoAuthClient`)로 감싸고, 테스트는 실제 공급자를 부르지 않는다.
 
 ## Consequences
 
