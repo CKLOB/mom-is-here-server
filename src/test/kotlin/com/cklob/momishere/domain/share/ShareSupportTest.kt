@@ -1,7 +1,9 @@
 package com.cklob.momishere.domain.share
 
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class ShareSupportTest {
@@ -40,5 +42,18 @@ class ShareSupportTest {
     @Test
     fun `5MB를 넘으면 너무 크다`() {
         assertTrue(isImageTooLarge(MAX_IMAGE_BYTES + 1))
+    }
+
+    @Test
+    fun `허용한 이미지 타입은 소문자로 정규화해 돌려준다`() {
+        assertEquals("image/jpeg", toAllowedImageType("IMAGE/JPEG; charset=binary"))
+        assertEquals("image/png", toAllowedImageType("image/png"))
+    }
+
+    @Test
+    fun `이미지가 아니거나 스크립트를 담을 수 있는 타입은 거부한다`() {
+        assertNull(toAllowedImageType("text/html"))
+        assertNull(toAllowedImageType("image/svg+xml"))
+        assertNull(toAllowedImageType("application/octet-stream"))
     }
 }

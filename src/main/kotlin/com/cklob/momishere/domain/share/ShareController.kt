@@ -33,7 +33,7 @@ class ShareController(
         @Valid @RequestBody reqDto: CreatePostReqDto,
     ): SharedPostResDto = shareService.createPost(memberId, reqDto)
 
-    @Operation(summary = "사진 첨부", description = "5MB 이하 사진만 첨부할 수 있습니다. 이미 있으면 바꿉니다.")
+    @Operation(summary = "사진 첨부", description = "5MB 이하 JPEG·PNG·GIF·WEBP·HEIC 사진만 첨부할 수 있습니다. 이미 있으면 바꿉니다.")
     @PutMapping("/{postId}/image", consumes = [MediaType.MULTIPART_FORM_DATA_VALUE])
     fun attachImage(
         @AuthenticationPrincipal memberId: Long,
