@@ -21,3 +21,8 @@ ai:
     # 키는 환경 변수로만 넣는다. 비어 있으면 AI 답변 API가 503으로 응답한다.
     api-key: ${ANTHROPIC_API_KEY:}
     model: ${ANTHROPIC_MODEL:claude-opus-5-5}
+
+jwt:
+  secret: ${JWT_SECRET:local-development-only-secret-key-please-rotate-before-production-32bytes}
+  access-token-expiration-minutes: ${JWT_ACCESS_EXPIRATION_MINUTES:30}
+  refresh-token-expiration-days: ${JWT_REFRESH_EXPIRATION_DAYS:14}
