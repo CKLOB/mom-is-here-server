@@ -2,6 +2,7 @@ package com.cklob.momishere.domain.ai.voiceclone
 
 import com.cklob.momishere.domain.ai.voice.OpenAiSpeechClient
 import com.cklob.momishere.domain.auth.MemberRepository
+import com.cklob.momishere.domain.auth.MemberWithdrawnEvent
 import com.cklob.momishere.domain.connect.ConnectionRepository
 import com.cklob.momishere.domain.connect.canonicalPair
 import com.cklob.momishere.domain.consent.ConsentRevokedEvent
@@ -65,6 +66,11 @@ class VoiceCloneServiceImpl(
         if (event.consentType == ConsentType.VOICE_CLONE) delete(event.memberId)
     }
 
+    /** 탈퇴하면 DB 행(ON DELETE CASCADE)만으로는 공급자 음색이 남으므로 먼저 지운다. */
+    @EventListener
+    @Transactional
+    fun onMemberWithdrawn(event: MemberWithdrawnEvent) = delete(event.memberId)
+
     override fun synthesize(reqDto: SynthesizeClonedSpeechReqDto): SynthesizedSpeechResDto {
         val clone = voiceCloneRepository.findByMemberId(reqDto.ownerId)
         val source =
@@ -74,6 +80,8 @@ class VoiceCloneServiceImpl(
                 ownerAgreed = consentService.isAgreed(reqDto.ownerId, ConsentType.VOICE_CLONE),
             )
         val text = reqDto.text.trim()
+        // 사칭 의심 시 추적용 감사 로그. 본문은 남기지 않는다.
+        log.info("Voice synthesis requesterId={} ownerId={} source={} length={}", reqDto.requesterId, reqDto.ownerId, source, text.length)
         val audio =
             when (source) {
                 VoiceSource.CLONED -> elevenLabsVoiceCloneClient.synthesize(clone!!.providerVoiceId, text)
