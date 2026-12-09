@@ -17,14 +17,15 @@ import org.slf4j.LoggerFactory
 import org.springframework.context.ApplicationEventPublisher
 import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
-import java.time.Instant
+import java.time.Duration
 
 @Service
 @Transactional(readOnly = true)
 class AuthServiceImpl(
     private val memberRepository: MemberRepository,
-    private val refreshTokenRepository: RefreshTokenRepository,
+    private val refreshTokenStore: RefreshTokenStore,
     private val oauthAccountRepository: OAuthAccountRepository,
     private val oauthIdTokenVerifier: OAuthIdTokenVerifier,
     private val oauthProperties: OAuthProperties,
@@ -53,28 +54,26 @@ class AuthServiceImpl(
         )
     }
 
-    @Transactional
+    // 재발급·로그아웃은 Redis만 쓴다. DB 커넥션을 잡지 않는다.
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     override fun reissue(reqDto: ReissueReqDto): TokenResDto {
-        val tokenHash = hashToken(reqDto.refreshToken)
-        val refreshToken =
-            refreshTokenRepository.findByTokenHash(tokenHash)
+        val memberId =
+            refreshTokenStore.consume(hashToken(reqDto.refreshToken))
                 ?: throw ExpectedException("유효하지 않은 refreshToken입니다.", HttpStatus.UNAUTHORIZED)
-        refreshTokenRepository.delete(refreshToken)
-        if (isExpired(refreshToken.expiresAt)) {
-            throw ExpectedException("만료된 refreshToken입니다.", HttpStatus.UNAUTHORIZED)
-        }
-        return issueTokens(refreshToken.memberId)
+        return issueTokens(memberId)
     }
 
-    @Transactional
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     override fun logout(memberId: Long) {
-        refreshTokenRepository.deleteByMemberId(memberId)
+        refreshTokenStore.deleteAllByMemberId(memberId)
     }
 
     @Transactional
     override fun withdraw(memberId: Long) {
         eventPublisher.publishEvent(MemberWithdrawnEvent(memberId))
         memberRepository.deleteById(memberId)
+        // 트랜잭션 안에서 지운다. Redis가 실패하면 탈퇴가 롤백되고, 다시 요청하면 된다.
+        refreshTokenStore.deleteAllByMemberId(memberId)
     }
 
     override fun verifyReauthentication(
@@ -129,12 +128,10 @@ class AuthServiceImpl(
     private fun issueTokens(memberId: Long): TokenResDto {
         val accessToken = jwtProvider.createAccessToken(memberId)
         val refreshTokenValue = generateRefreshTokenValue()
-        refreshTokenRepository.save(
-            RefreshToken(
-                memberId = memberId,
-                tokenHash = hashToken(refreshTokenValue),
-                expiresAt = Instant.now().plusSeconds(jwtProperties.refreshTokenExpirationDays * 24 * 60 * 60),
-            ),
+        refreshTokenStore.save(
+            tokenHash = hashToken(refreshTokenValue),
+            memberId = memberId,
+            ttl = Duration.ofDays(jwtProperties.refreshTokenExpirationDays),
         )
         return TokenResDto(accessToken = accessToken, refreshToken = refreshTokenValue)
     }

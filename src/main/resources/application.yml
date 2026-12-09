@@ -5,6 +5,20 @@ spring:
     url: ${DB_URL:jdbc:postgresql://localhost:5432/momishere}
     username: ${DB_USERNAME:momishere}
     password: ${DB_PASSWORD:momishere}
+  data:
+    redis:
+      # refresh token 저장소 (ADR 0014). 운영 준비는 docs/setup/redis.md.
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+      ssl:
+        enabled: ${REDIS_SSL_ENABLED:false}
+      # Redis가 느리거나 죽었을 때 로그인·재발급 요청이 오래 매달리지 않게 한다.
+      connect-timeout: 2s
+      timeout: 2s
+      # StringRedisTemplate으로만 쓴다. JPA 리포지토리를 Redis 리포지토리 후보로 훑지 않게 끈다.
+      repositories:
+        enabled: false
   jpa:
     open-in-view: false
     hibernate:
