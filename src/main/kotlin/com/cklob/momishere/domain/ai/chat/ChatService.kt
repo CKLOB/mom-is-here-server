@@ -1,5 +1,7 @@
 package com.cklob.momishere.domain.ai.chat
 
+import com.cklob.momishere.domain.ai.clone.CloneService
+import com.cklob.momishere.domain.ai.clone.FindUsableProfileReqDto
 import com.cklob.momishere.domain.knowhow.FindKnowledgeGroundingReqDto
 import com.cklob.momishere.domain.knowhow.KnowledgeService
 import com.cklob.momishere.global.exception.ExpectedException
@@ -20,6 +22,7 @@ class ChatServiceImpl(
     private val aiConversationRepository: AiConversationRepository,
     private val aiMessageRepository: AiMessageRepository,
     private val knowledgeService: KnowledgeService,
+    private val cloneService: CloneService,
     private val claudeClient: ClaudeClient,
     private val transactionTemplate: TransactionTemplate,
 ) : ChatService {
@@ -31,8 +34,10 @@ class ChatServiceImpl(
                 toLlmHistory(aiMessageRepository.findTop20ByConversationIdOrderByIdDesc(it))
             } ?: emptyList()
         val documents = knowledgeService.findGrounding(FindKnowledgeGroundingReqDto(question = reqDto.question))
+        // 부모가 승인한 활성 클론의 프로필만 쓴다. 해제됐거나 동의가 철회됐으면 빈 목록이라 기본 AI로 답한다.
+        val family = reqDto.cloneId?.let { cloneService.findUsableProfile(FindUsableProfileReqDto(reqDto.memberId, it)) } ?: emptyList()
         val answer =
-            claudeClient.ask(buildSystemPrompt(), history + LlmMessage("user", buildUserTurn(reqDto.question, documents)))
+            claudeClient.ask(buildSystemPrompt(), history + LlmMessage("user", buildUserTurn(reqDto.question, documents, family)))
 
         return requireNotNull(
             transactionTemplate.execute {
@@ -46,6 +51,7 @@ class ChatServiceImpl(
                             role = ChatRole.ASSISTANT,
                             content = answer.answer,
                             sources = citedSources(documents, answer.usedSourceIds),
+                            familySources = citedFamilySources(family, answer.usedProfileItemIds),
                             suggestedTasks = answer.suggestedTasks,
                         ),
                     ).toResDto()

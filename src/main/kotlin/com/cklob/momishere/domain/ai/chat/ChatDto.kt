@@ -10,11 +10,13 @@ data class SendChatMessageReqDto(
     @field:NotBlank(message = "질문을 입력해 주세요.")
     @field:Size(max = 1000, message = "질문은 1000자 이하여야 합니다.")
     val question: String,
+    @Schema(description = "답변에 쓸 부모 클론 ID입니다. 없거나 활성 상태가 아니면 기본 AI로 답합니다.")
+    val cloneId: Long? = null,
 ) {
     fun toServiceReqDto(
         memberId: Long,
         conversationId: Long?,
-    ) = SendChatQuestionReqDto(memberId = memberId, conversationId = conversationId, question = question.trim())
+    ) = SendChatQuestionReqDto(memberId = memberId, conversationId = conversationId, question = question.trim(), cloneId = cloneId)
 }
 
 /** 서비스가 받는 질문. conversationId가 없으면 새 대화를 만든다. */
@@ -22,6 +24,7 @@ data class SendChatQuestionReqDto(
     val memberId: Long,
     val conversationId: Long?,
     val question: String,
+    val cloneId: Long? = null,
 )
 
 data class QueryChatMessagesReqDto(
@@ -34,9 +37,12 @@ data class ChatMessageResDto(
     val conversationId: Long,
     @Schema(description = "USER는 사용자 질문, ASSISTANT는 AI 답변입니다.")
     val role: ChatRole,
+    @Schema(description = "질문 또는 AI가 쓴 답변입니다. 부모의 실제 발언은 familySources의 quote뿐입니다.")
     val content: String,
     @Schema(description = "답변 근거로 쓴 생활 지식 출처입니다. 일반 지식으로 답했으면 비어 있습니다.")
     val sources: List<ChatSource>,
+    @Schema(description = "답변 근거로 쓴 가족 지식입니다. 부모가 승인한 실제 발언만 담습니다. 가족 지식을 쓰지 않았으면 비어 있습니다.")
+    val familySources: List<FamilySource>,
     @Schema(description = "답변에서 제안한 집안일입니다. 저장되지 않습니다.")
     val suggestedTasks: List<SuggestedTask>,
     val createdAt: Instant,
@@ -49,6 +55,7 @@ fun AiMessage.toResDto() =
         role = role,
         content = content,
         sources = sources,
+        familySources = familySources,
         suggestedTasks = suggestedTasks,
         createdAt = createdAt,
     )

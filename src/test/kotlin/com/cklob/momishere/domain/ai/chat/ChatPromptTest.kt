@@ -2,6 +2,8 @@ package com.cklob.momishere.domain.ai.chat
 
 import com.anthropic.core.jsonMapper
 import com.anthropic.models.beta.AnthropicBeta
+import com.cklob.momishere.domain.ai.clone.CloneProfileItem
+import com.cklob.momishere.domain.ai.clone.ProfileCategory
 import com.cklob.momishere.domain.knowhow.KnowledgeCategory
 import com.cklob.momishere.domain.knowhow.KnowledgeResDto
 import com.cklob.momishere.global.exception.ExpectedException
@@ -59,7 +61,7 @@ class ChatPromptTest {
         assertEquals("low", body["output_config"]["effort"].asText())
         assertEquals("json_schema", body["output_config"]["format"]["type"].asText())
         assertEquals(
-            listOf("answer", "usedSourceIds", "suggestedTasks"),
+            listOf("answer", "usedSourceIds", "usedProfileItemIds", "suggestedTasks"),
             body["output_config"]["format"]["schema"]["required"].map { it.asText() },
         )
         assertEquals("default", body["fallbacks"].asText())
@@ -118,6 +120,43 @@ class ChatPromptTest {
 
         assertEquals(listOf("B"), citedSources(documents, listOf(2, 99)).map { it.title })
     }
+
+    @Test
+    fun `가족 지식은 부모 원문과 AI 요약을 나눠 넣는다`() {
+        val turn = buildUserTurn("빨래 어떻게 해요?", emptyList(), listOf(profileItem(id = 3, quote = "뒤집어서 빨아라")))
+
+        assertTrue(turn.contains("<family_knowledge id=\"3\" category=\"조언\">"))
+        assertTrue(turn.contains("부모님이 직접 한 말: \"뒤집어서 빨아라\""))
+        assertTrue(turn.contains("AI 요약: 요약"))
+        assertTrue(turn.trimEnd().endsWith("빨래 어떻게 해요?"))
+    }
+
+    @Test
+    fun `시스템 프롬프트는 부모 원문 외에는 부모 발언으로 전하지 말라고 한다`() {
+        assertTrue(buildSystemPrompt().contains("부모의 말로 전할 수 있는 것은 '부모님이 직접 한 말'뿐이다"))
+    }
+
+    @Test
+    fun `모델이 쓴 가족 지식만 부모 원문 출처로 돌려준다`() {
+        val family = listOf(profileItem(id = 1, quote = "가"), profileItem(id = 2, quote = "나"))
+
+        assertEquals(
+            listOf(FamilySource(ProfileCategory.ADVICE, "나")),
+            citedFamilySources(family, listOf(2, 99)),
+        )
+    }
+
+    @Test
+    fun `응답에서 사용한 가족 지식 번호를 읽는다`() {
+        val text = """{"answer":"뒤집어 빠세요.","usedSourceIds":[],"usedProfileItemIds":[2],"suggestedTasks":[]}"""
+
+        assertEquals(listOf(2L), parseMessagesResponse("end_turn", text, objectMapper).usedProfileItemIds)
+    }
+
+    private fun profileItem(
+        id: Int,
+        quote: String,
+    ) = CloneProfileItem(id = id, category = ProfileCategory.ADVICE, summary = "요약", quote = quote, questionNo = 1)
 
     private fun message(
         role: ChatRole,
