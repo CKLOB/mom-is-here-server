@@ -34,9 +34,12 @@ class ShareServiceImpl(
         if (isImageTooLarge(imageBytes.size)) {
             throw ExpectedException("이미지는 ${MAX_IMAGE_BYTES / 1024 / 1024}MB 이하여야 합니다.", HttpStatus.PAYLOAD_TOO_LARGE)
         }
+        val imageType =
+            toAllowedImageType(contentType)
+                ?: throw ExpectedException("JPEG, PNG, GIF, WEBP, HEIC 이미지만 올릴 수 있습니다.", HttpStatus.BAD_REQUEST)
         val post = findAuthoredPost(memberId, postId)
         post.imageData = imageBytes
-        post.imageContentType = contentType
+        post.imageContentType = imageType
         return sharedPostRepository.save(post).toResDto(targetIdsOf(postId))
     }
 
