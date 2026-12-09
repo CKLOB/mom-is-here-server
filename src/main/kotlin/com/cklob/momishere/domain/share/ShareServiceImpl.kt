@@ -1,7 +1,9 @@
 package com.cklob.momishere.domain.share
 
 import com.cklob.momishere.domain.connect.ConnectService
+import com.cklob.momishere.domain.connect.ConnectionDeletedEvent
 import com.cklob.momishere.global.exception.ExpectedException
+import org.springframework.context.event.EventListener
 import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
@@ -93,6 +95,16 @@ class ShareServiceImpl(
             .findAllById(postIds)
             .filter { it.authorMemberId in sharingIds }
             .map { it.toResDto(targetIdsOf(requireNotNull(it.id))) }
+    }
+
+    /** 연결을 끊으면 두 사람 사이의 공개 대상을 지운다. 다시 연결해도 끊기 전의 글은 보이지 않는다. */
+    @EventListener
+    @Transactional
+    fun onConnectionDeleted(event: ConnectionDeletedEvent) {
+        val targets = sharedPostTargetRepository.findAllByTargetMemberIdIn(listOf(event.memberLowId, event.memberHighId))
+        val authorIdByPostId =
+            sharedPostRepository.findAllById(targets.map { it.postId }.distinct()).associate { requireNotNull(it.id) to it.authorMemberId }
+        sharedPostTargetRepository.deleteAll(targetsBetween(targets, authorIdByPostId, event.memberLowId, event.memberHighId))
     }
 
     private fun requireAllSharing(
