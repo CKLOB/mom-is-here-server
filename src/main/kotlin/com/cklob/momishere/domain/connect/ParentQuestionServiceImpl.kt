@@ -48,7 +48,11 @@ class ParentQuestionServiceImpl(
         reqDto: AnswerParentQuestionReqDto,
     ): ParentQuestionResDto {
         val question = findById(questionId)
-        requireAnswerable(memberId, question.parentMemberId, question.parentAnswer != null)
+        val stillConnected =
+            connectService.listConnections(memberId).any {
+                it.counterpartMemberId == question.askerMemberId && it.relationType == RelationType.PARENT
+            }
+        requireAnswerable(memberId, question.parentMemberId, question.parentAnswer != null, stillConnected)
         val answer = reqDto.answer.trim()
         question.parentAnswer = answer
         question.answeredAt = Instant.now()

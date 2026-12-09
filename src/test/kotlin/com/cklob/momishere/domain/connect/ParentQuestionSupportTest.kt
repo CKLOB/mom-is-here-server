@@ -42,18 +42,48 @@ class ParentQuestionSupportTest {
 
     @Test
     fun `질문받은 부모는 아직 답하지 않은 질문에 답할 수 있다`() {
-        requireAnswerable(memberId = 2, parentMemberId = 2, alreadyAnswered = false)
+        requireAnswerable(memberId = 2, parentMemberId = 2, alreadyAnswered = false, stillConnected = true)
     }
 
     @Test
     fun `질문받은 부모가 아니면 질문이 없는 것처럼 보인다`() {
-        val e = assertFailsWith<ExpectedException> { requireAnswerable(memberId = 1, parentMemberId = 2, alreadyAnswered = false) }
+        val e =
+            assertFailsWith<ExpectedException> {
+                requireAnswerable(
+                    memberId = 1,
+                    parentMemberId = 2,
+                    alreadyAnswered = false,
+                    stillConnected = true,
+                )
+            }
         assertEquals(HttpStatus.NOT_FOUND, e.status)
     }
 
     @Test
     fun `이미 답한 질문에는 다시 답할 수 없다`() {
-        val e = assertFailsWith<ExpectedException> { requireAnswerable(memberId = 2, parentMemberId = 2, alreadyAnswered = true) }
+        val e =
+            assertFailsWith<ExpectedException> {
+                requireAnswerable(
+                    memberId = 2,
+                    parentMemberId = 2,
+                    alreadyAnswered = true,
+                    stillConnected = true,
+                )
+            }
+        assertEquals(HttpStatus.CONFLICT, e.status)
+    }
+
+    @Test
+    fun `연결이 끊긴 질문에는 답할 수 없다`() {
+        val e =
+            assertFailsWith<ExpectedException> {
+                requireAnswerable(
+                    memberId = 2,
+                    parentMemberId = 2,
+                    alreadyAnswered = false,
+                    stillConnected = false,
+                )
+            }
         assertEquals(HttpStatus.CONFLICT, e.status)
     }
 

@@ -19,17 +19,21 @@ fun requireAskable(
     }
 }
 
-/** 질문받은 부모만, 한 번만 답할 수 있다. 다른 사람에게는 질문이 없는 것처럼 보인다. */
+/** 질문받은 부모만, 연결이 이어져 있을 때 한 번만 답할 수 있다. 다른 사람에게는 질문이 없는 것처럼 보인다. */
 fun requireAnswerable(
     memberId: Long,
     parentMemberId: Long,
     alreadyAnswered: Boolean,
+    stillConnected: Boolean,
 ) {
     if (memberId != parentMemberId) {
         throw ExpectedException("존재하지 않는 질문입니다.", HttpStatus.NOT_FOUND)
     }
     if (alreadyAnswered) {
         throw ExpectedException("이미 답한 질문입니다.", HttpStatus.CONFLICT)
+    }
+    if (!stillConnected) {
+        throw ExpectedException("연결이 끊긴 사람의 질문에는 답할 수 없습니다.", HttpStatus.CONFLICT)
     }
 }
 
