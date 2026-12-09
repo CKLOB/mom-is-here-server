@@ -24,32 +24,32 @@ interface TipRepository : JpaRepository<Tip, Long> {
     @Query(
         """
         SELECT t FROM Tip t JOIN TipSave s ON s.tipId = t.id
-        WHERE s.userId = :userId AND t.reviewStatus = :status
+        WHERE s.memberId = :memberId AND t.reviewStatus = :status
         ORDER BY s.id DESC
         """,
     )
     fun findSaved(
-        userId: Long,
+        memberId: Long,
         status: TipReviewStatus,
         pageable: Pageable,
     ): Page<Tip>
 }
 
 interface TipSaveRepository : JpaRepository<TipSave, Long> {
-    fun existsByTipIdAndUserId(
+    fun existsByTipIdAndMemberId(
         tipId: Long,
-        userId: Long,
+        memberId: Long,
     ): Boolean
 
-    fun deleteByTipIdAndUserId(
+    fun deleteByTipIdAndMemberId(
         tipId: Long,
-        userId: Long,
+        memberId: Long,
     )
 }
 
 interface TipReportRepository : JpaRepository<TipReport, Long> {
-    fun existsByTipIdAndUserId(
+    fun existsByTipIdAndMemberId(
         tipId: Long,
-        userId: Long,
+        memberId: Long,
     ): Boolean
 }

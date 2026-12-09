@@ -14,7 +14,7 @@ import java.time.LocalDateTime
 @Table(name = "tip")
 class Tip(
     @Column(nullable = false)
-    val userId: Long,
+    val memberId: Long,
     @Column(nullable = false, length = 200)
     val title: String,
     @Column(nullable = false, columnDefinition = "text")

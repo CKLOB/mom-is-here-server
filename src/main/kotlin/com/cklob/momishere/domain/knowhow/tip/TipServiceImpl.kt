@@ -24,7 +24,7 @@ class TipServiceImpl(
         }
         val tip =
             Tip(
-                userId = command.userId,
+                memberId = command.memberId,
                 title = reqDto.title.trim(),
                 body = reqDto.body.trim(),
                 source = reqDto.source?.trim()?.takeIf { it.isNotEmpty() },
@@ -47,29 +47,29 @@ class TipServiceImpl(
 
     override fun querySaved(command: QuerySavedTipCommand): Page<TipResDto> =
         tipRepository
-            .findSaved(command.userId, TipReviewStatus.PUBLISHED, PageRequest.of(command.reqDto.page, command.reqDto.size))
+            .findSaved(command.memberId, TipReviewStatus.PUBLISHED, PageRequest.of(command.reqDto.page, command.reqDto.size))
             .map { it.toResDto() }
 
     @Transactional
-    override fun save(reqDto: TipUserReqDto) {
+    override fun save(reqDto: TipMemberReqDto) {
         findPublic(reqDto.tipId)
-        if (tipSaveRepository.existsByTipIdAndUserId(reqDto.tipId, reqDto.userId)) return
-        tipSaveRepository.save(TipSave(tipId = reqDto.tipId, userId = reqDto.userId))
+        if (tipSaveRepository.existsByTipIdAndMemberId(reqDto.tipId, reqDto.memberId)) return
+        tipSaveRepository.save(TipSave(tipId = reqDto.tipId, memberId = reqDto.memberId))
     }
 
     @Transactional
-    override fun unsave(reqDto: TipUserReqDto) {
-        tipSaveRepository.deleteByTipIdAndUserId(reqDto.tipId, reqDto.userId)
+    override fun unsave(reqDto: TipMemberReqDto) {
+        tipSaveRepository.deleteByTipIdAndMemberId(reqDto.tipId, reqDto.memberId)
     }
 
     @Transactional
     override fun report(command: ReportTipCommand): TipReportResDto {
         findPublic(command.tipId)
-        if (tipReportRepository.existsByTipIdAndUserId(command.tipId, command.userId)) {
+        if (tipReportRepository.existsByTipIdAndMemberId(command.tipId, command.memberId)) {
             throw ExpectedException("이미 신고한 팁입니다.", HttpStatus.CONFLICT)
         }
         return tipReportRepository
-            .save(TipReport(tipId = command.tipId, userId = command.userId, reason = command.reason.trim()))
+            .save(TipReport(tipId = command.tipId, memberId = command.memberId, reason = command.reason.trim()))
             .toResDto()
     }
 

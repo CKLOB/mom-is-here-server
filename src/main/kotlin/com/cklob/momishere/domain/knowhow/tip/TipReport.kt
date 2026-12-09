@@ -14,7 +14,7 @@ class TipReport(
     @Column(nullable = false)
     val tipId: Long,
     @Column(nullable = false)
-    val userId: Long,
+    val memberId: Long,
     @Column(nullable = false, length = 500)
     val reason: String,
     @Id

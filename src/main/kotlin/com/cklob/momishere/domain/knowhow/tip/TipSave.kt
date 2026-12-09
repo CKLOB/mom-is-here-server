@@ -13,7 +13,7 @@ class TipSave(
     @Column(nullable = false)
     val tipId: Long,
     @Column(nullable = false)
-    val userId: Long,
+    val memberId: Long,
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     val id: Long? = null,

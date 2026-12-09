@@ -22,7 +22,7 @@ data class CreateTipReqDto(
 
 /** 컨트롤러가 요청 본문에 호출자를 붙여 서비스로 넘긴다. */
 data class CreateTipCommand(
-    val userId: Long,
+    val memberId: Long,
     val reqDto: CreateTipReqDto,
 )
 
@@ -46,13 +46,13 @@ data class PageReqDto(
 )
 
 data class QuerySavedTipCommand(
-    val userId: Long,
+    val memberId: Long,
     val reqDto: PageReqDto,
 )
 
-data class TipUserReqDto(
+data class TipMemberReqDto(
     val tipId: Long,
-    val userId: Long,
+    val memberId: Long,
 )
 
 data class ReportTipReqDto(
@@ -63,7 +63,7 @@ data class ReportTipReqDto(
 
 data class ReportTipCommand(
     val tipId: Long,
-    val userId: Long,
+    val memberId: Long,
     val reason: String,
 )
 
@@ -80,8 +80,8 @@ data class ReviewTipCommand(
 
 data class TipResDto(
     val id: Long,
-    @Schema(description = "작성자 사용자 ID입니다.")
-    val userId: Long,
+    @Schema(description = "작성자 회원 ID입니다.")
+    val memberId: Long,
     val title: String,
     val body: String,
     @Schema(description = "출처입니다. 없으면 null입니다.")
@@ -103,7 +103,7 @@ data class TipReportResDto(
 fun Tip.toResDto() =
     TipResDto(
         id = requireNotNull(id),
-        userId = userId,
+        memberId = memberId,
         title = title,
         body = body,
         source = source,

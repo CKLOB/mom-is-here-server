@@ -15,9 +15,9 @@ interface TipService {
     fun querySaved(command: QuerySavedTipCommand): Page<TipResDto>
 
     /** 이미 저장했으면 아무것도 하지 않는다. */
-    fun save(reqDto: TipUserReqDto)
+    fun save(reqDto: TipMemberReqDto)
 
-    fun unsave(reqDto: TipUserReqDto)
+    fun unsave(reqDto: TipMemberReqDto)
 
     /** 같은 사용자가 같은 팁을 다시 신고하면 409다. */
     fun report(command: ReportTipCommand): TipReportResDto

@@ -36,5 +36,5 @@ class TipTest {
         assertFalse(tip.unverified)
     }
 
-    private fun tip() = Tip(userId = 1, title = "흰옷 얼룩", body = "과탄산소다에 담가 두세요.", source = null)
+    private fun tip() = Tip(memberId = 1, title = "흰옷 얼룩", body = "과탄산소다에 담가 두세요.", source = null)
 }
