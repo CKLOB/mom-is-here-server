@@ -11,7 +11,7 @@ spring:
       ddl-auto: validate
   servlet:
     multipart:
-      # AudioUpload.MAX_AUDIO_BYTES와 맞춘다.
+      # 앱 전체 업로드 한도다. 음성(MAX_AUDIO_BYTES 10MB)과 공유 이미지(MAX_IMAGE_BYTES 5MB)는 각 도메인이 따로 확인한다.
       max-file-size: 10MB
       max-request-size: 11MB
 
@@ -20,6 +20,11 @@ management:
     web:
       exposure:
         include: health
+
+jwt:
+  secret: ${JWT_SECRET:local-development-only-secret-key-please-rotate-before-production-32bytes}
+  access-token-expiration-minutes: ${JWT_ACCESS_EXPIRATION_MINUTES:30}
+  refresh-token-expiration-days: ${JWT_REFRESH_EXPIRATION_DAYS:14}
 
 ai:
   openai:

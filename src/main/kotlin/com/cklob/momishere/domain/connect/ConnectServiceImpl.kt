@@ -1,0 +1,132 @@
+package com.cklob.momishere.domain.connect
+
+import com.cklob.momishere.global.exception.ExpectedException
+import org.springframework.http.HttpStatus
+import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Transactional
+import java.time.Instant
+
+private const val INVITE_EXPIRATION_DAYS = 7L
+private const val CODE_GENERATION_MAX_ATTEMPTS = 5
+
+@Service
+@Transactional(readOnly = true)
+class ConnectServiceImpl(
+    private val connectionInviteRepository: ConnectionInviteRepository,
+    private val connectionRepository: ConnectionRepository,
+) : ConnectService {
+    @Transactional
+    override fun createInvite(
+        inviterId: Long,
+        reqDto: CreateInviteReqDto,
+    ): InviteResDto {
+        val invite =
+            connectionInviteRepository.save(
+                ConnectionInvite(
+                    inviterId = inviterId,
+                    code = newUniqueCode(),
+                    relationType = reqDto.relationType,
+                    expiresAt = Instant.now().plusSeconds(INVITE_EXPIRATION_DAYS * 24 * 60 * 60),
+                ),
+            )
+        return invite.toResDto()
+    }
+
+    @Transactional
+    override fun acceptInvite(
+        memberId: Long,
+        code: String,
+    ): ConnectionResDto {
+        val invite = findUsableInvite(code)
+        if (invite.inviterId == memberId) {
+            throw ExpectedException("자기 자신이 만든 초대는 수락할 수 없습니다.", HttpStatus.BAD_REQUEST)
+        }
+        invite.status = InviteStatus.ACCEPTED
+        invite.respondedByMemberId = memberId
+        invite.respondedAt = Instant.now()
+
+        val (lowId, highId) = canonicalPair(invite.inviterId, memberId)
+        val connection =
+            connectionRepository.findByMemberLowIdAndMemberHighId(lowId, highId)
+                ?: connectionRepository.save(
+                    Connection(memberLowId = lowId, memberHighId = highId, relationType = invite.relationType),
+                )
+        return connection.toResDto(memberId)
+    }
+
+    @Transactional
+    override fun rejectInvite(
+        memberId: Long,
+        code: String,
+    ) {
+        val invite = findUsableInvite(code)
+        if (invite.inviterId == memberId) {
+            throw ExpectedException("자기 자신이 만든 초대는 거절할 수 없습니다.", HttpStatus.BAD_REQUEST)
+        }
+        invite.status = InviteStatus.REJECTED
+        invite.respondedByMemberId = memberId
+        invite.respondedAt = Instant.now()
+    }
+
+    override fun listConnections(memberId: Long): List<ConnectionResDto> =
+        connectionRepository.findAllByMemberLowIdOrMemberHighId(memberId, memberId).map { it.toResDto(memberId) }
+
+    @Transactional
+    override fun updateSharePermission(
+        memberId: Long,
+        connectionId: Long,
+        reqDto: UpdateSharePermissionReqDto,
+    ): ConnectionResDto {
+        val connection = findOwnedConnection(memberId, connectionId)
+        connection.canShareDaily = reqDto.canShareDaily
+        return connection.toResDto(memberId)
+    }
+
+    @Transactional
+    override fun disconnect(
+        memberId: Long,
+        connectionId: Long,
+    ) {
+        connectionRepository.delete(findOwnedConnection(memberId, connectionId))
+    }
+
+    private fun findUsableInvite(code: String): ConnectionInvite {
+        val invite =
+            connectionInviteRepository.findByCode(code)
+                ?: throw ExpectedException("존재하지 않는 초대 코드입니다.", HttpStatus.NOT_FOUND)
+        if (!isInviteUsable(invite.status, invite.expiresAt)) {
+            throw ExpectedException("만료되었거나 이미 처리된 초대입니다.", HttpStatus.GONE)
+        }
+        return invite
+    }
+
+    private fun findOwnedConnection(
+        memberId: Long,
+        connectionId: Long,
+    ): Connection {
+        val connection =
+            connectionRepository.findById(connectionId).orElseThrow {
+                ExpectedException("존재하지 않는 연결입니다.", HttpStatus.NOT_FOUND)
+            }
+        if (connection.memberLowId != memberId && connection.memberHighId != memberId) {
+            throw ExpectedException("본인의 연결만 바꿀 수 있습니다.", HttpStatus.FORBIDDEN)
+        }
+        return connection
+    }
+
+    private fun newUniqueCode(): String {
+        repeat(CODE_GENERATION_MAX_ATTEMPTS) {
+            val code = generateInviteCode()
+            if (!connectionInviteRepository.existsByCode(code)) return code
+        }
+        throw ExpectedException("초대 코드를 만들지 못했습니다. 다시 시도해 주세요.", HttpStatus.INTERNAL_SERVER_ERROR)
+    }
+}
+
+private fun Connection.toResDto(viewerId: Long) =
+    ConnectionResDto(
+        id = requireNotNull(id),
+        counterpartMemberId = if (memberLowId == viewerId) memberHighId else memberLowId,
+        relationType = relationType,
+        canShareDaily = canShareDaily,
+    )
