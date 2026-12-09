@@ -50,6 +50,7 @@ class AiMessage(
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(nullable = false, columnDefinition = "jsonb")
     val familySources: List<FamilySource> = emptyList(),
+    val cloneId: Long? = null,
     @Column(nullable = false)
     val createdAt: Instant = Instant.now(),
     @Id

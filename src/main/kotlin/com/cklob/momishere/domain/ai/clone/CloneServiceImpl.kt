@@ -4,6 +4,7 @@ import com.cklob.momishere.domain.ai.chat.ClaudeClient
 import com.cklob.momishere.domain.ai.chat.LlmMessage
 import com.cklob.momishere.domain.connect.ConnectService
 import com.cklob.momishere.domain.connect.RelationType
+import com.cklob.momishere.domain.connect.isCounterpartParent
 import com.cklob.momishere.domain.consent.ConsentService
 import com.cklob.momishere.domain.consent.ConsentType
 import com.cklob.momishere.global.exception.ExpectedException
@@ -29,7 +30,7 @@ class CloneServiceImpl(
         val connection =
             connectService.listConnections(reqDto.childId).find { it.id == reqDto.connectionId }
                 ?: throw ExpectedException("존재하지 않는 연결입니다.", HttpStatus.NOT_FOUND)
-        if (connection.relationType != RelationType.PARENT) {
+        if (!connection.isCounterpartParent()) {
             throw ExpectedException("부모로 연결된 사람에게만 클론을 요청할 수 있습니다.", HttpStatus.BAD_REQUEST)
         }
         val parentId = connection.counterpartMemberId

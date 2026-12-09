@@ -8,6 +8,31 @@ import kotlin.test.assertTrue
 
 class ConnectSupportTest {
     @Test
+    fun `부모 초대를 수락한 사람이 부모가 된다`() {
+        assertEquals(9L, parentMemberIdOnAccept(RelationType.PARENT, accepterId = 9L))
+    }
+
+    @Test
+    fun `부모가 아닌 관계는 부모를 기록하지 않는다`() {
+        assertEquals(null, parentMemberIdOnAccept(RelationType.FRIEND, accepterId = 9L))
+    }
+
+    @Test
+    fun `상대가 부모로 기록된 연결만 상대가 부모다`() {
+        fun conn(parentMemberId: Long?) =
+            ConnectionResDto(
+                id = 1,
+                counterpartMemberId = 2,
+                relationType = RelationType.PARENT,
+                canShareDaily = true,
+                parentMemberId = parentMemberId,
+            )
+
+        assertTrue(conn(parentMemberId = 2).isCounterpartParent())
+        assertFalse(conn(parentMemberId = 1).isCounterpartParent())
+    }
+
+    @Test
     fun `초대 코드는 8자이고 헷갈리는 글자를 쓰지 않는다`() {
         val code = generateInviteCode()
 
