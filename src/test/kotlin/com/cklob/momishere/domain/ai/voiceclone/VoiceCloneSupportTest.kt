@@ -111,6 +111,21 @@ class VoiceCloneSupportTest {
         assertEquals(HttpStatus.BAD_REQUEST, neither.status)
     }
 
+    @Test
+    fun `읽을 문장이 길이 상한을 넘으면 422로 막는다`() {
+        val longChat =
+            object : ChatService by chat {
+                override fun findAiAnswer(reqDto: FindAiAnswerReqDto) = "가".repeat(MAX_SPEECH_CHARS + 1)
+            }
+
+        val e =
+            assertFailsWith<ExpectedException> {
+                resolveSpeechText(VoiceSource.CLONED, requesterId = 1, text = null, aiMessageId = 10, chatService = longChat)
+            }
+
+        assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, e.status)
+    }
+
     // 회원 1이 받은 AI 답변 10번만 있는 대화 저장소. 실제 구현처럼 다른 사람의 답변은 404다.
     private val chat =
         object : ChatService {

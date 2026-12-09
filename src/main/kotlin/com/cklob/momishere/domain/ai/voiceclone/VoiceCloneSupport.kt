@@ -10,6 +10,9 @@ import java.time.Period
 // 민법상 성년 나이. 성인 음성 제공자만 음색을 등록한다.
 private const val ADULT_AGE = 19
 
+// 한 번에 읽을 최대 글자 수. AI 답변 경로도 같은 상한을 둬 유료 합성 비용을 묶는다. OpenAI TTS 입력 한도(4096자)보다 작다.
+const val MAX_SPEECH_CHARS = 2000
+
 /** 합성 음성에 쓴 음색. 응답 헤더로 앱에 알린다. */
 enum class VoiceSource {
     /** 제공자가 동의하고 등록한 음색 */
@@ -70,9 +73,13 @@ fun resolveSpeechText(
     if ((freeText == null) == (aiMessageId == null)) {
         throw ExpectedException("text와 aiMessageId 중 하나만 보내 주세요.", HttpStatus.BAD_REQUEST)
     }
-    if (aiMessageId != null) return chatService.findAiAnswer(FindAiAnswerReqDto(memberId = requesterId, messageId = aiMessageId))
-    if (source == VoiceSource.CLONED) {
+    if (aiMessageId == null && source == VoiceSource.CLONED) {
         throw ExpectedException("등록한 음색은 받은 AI 안내 답변(aiMessageId)만 읽을 수 있습니다.", HttpStatus.FORBIDDEN)
     }
-    return freeText!!
+    val resolved =
+        aiMessageId?.let { chatService.findAiAnswer(FindAiAnswerReqDto(memberId = requesterId, messageId = it)).trim() } ?: freeText!!
+    if (resolved.length > MAX_SPEECH_CHARS) {
+        throw ExpectedException("읽을 문장은 ${MAX_SPEECH_CHARS}자 이하여야 합니다.", HttpStatus.UNPROCESSABLE_ENTITY)
+    }
+    return resolved
 }
