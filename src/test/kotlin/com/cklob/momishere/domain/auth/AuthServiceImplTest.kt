@@ -62,7 +62,9 @@ class AuthServiceImplTest {
     @Test
     fun `이미 있는 공급자 계정이면 회원을 만들지 않고 newMember가 false다`() {
         given(verifier.verify(OAuthProvider.GOOGLE, "token", null)).willReturn(identity(OAuthProvider.GOOGLE, "g-1"))
-        given(oauthAccountRepository.findByProviderAndSubject(OAuthProvider.GOOGLE, "g-1")).willReturn(account(7L, OAuthProvider.GOOGLE, "g-1"))
+        given(
+            oauthAccountRepository.findByProviderAndSubject(OAuthProvider.GOOGLE, "g-1"),
+        ).willReturn(account(7L, OAuthProvider.GOOGLE, "g-1"))
 
         val res = service.loginWithOAuth(OAuthLoginReqDto(provider = OAuthProvider.GOOGLE, idToken = "token"))
 
@@ -73,7 +75,9 @@ class AuthServiceImplTest {
     @Test
     fun `다시 로그인한 토큰이 이 회원의 공급자 계정이고 방금 발급됐으면 통과한다`() {
         given(verifier.verify(OAuthProvider.APPLE, "fresh", null)).willReturn(identity(OAuthProvider.APPLE, "a-1"))
-        given(oauthAccountRepository.findByProviderAndSubject(OAuthProvider.APPLE, "a-1")).willReturn(account(7L, OAuthProvider.APPLE, "a-1"))
+        given(
+            oauthAccountRepository.findByProviderAndSubject(OAuthProvider.APPLE, "a-1"),
+        ).willReturn(account(7L, OAuthProvider.APPLE, "a-1"))
 
         service.verifyReauthentication(7L, OAuthProvider.APPLE, "fresh")
     }
@@ -81,7 +85,9 @@ class AuthServiceImplTest {
     @Test
     fun `다른 회원의 공급자 계정이면 401이다`() {
         given(verifier.verify(OAuthProvider.APPLE, "other", null)).willReturn(identity(OAuthProvider.APPLE, "a-2"))
-        given(oauthAccountRepository.findByProviderAndSubject(OAuthProvider.APPLE, "a-2")).willReturn(account(8L, OAuthProvider.APPLE, "a-2"))
+        given(
+            oauthAccountRepository.findByProviderAndSubject(OAuthProvider.APPLE, "a-2"),
+        ).willReturn(account(8L, OAuthProvider.APPLE, "a-2"))
 
         assertUnauthorized { service.verifyReauthentication(7L, OAuthProvider.APPLE, "other") }
     }
@@ -97,7 +103,9 @@ class AuthServiceImplTest {
     fun `오래전에 발급된 토큰이면 401이다`() {
         given(verifier.verify(OAuthProvider.APPLE, "old", null))
             .willReturn(identity(OAuthProvider.APPLE, "a-1", Instant.now().minus(Duration.ofMinutes(10))))
-        given(oauthAccountRepository.findByProviderAndSubject(OAuthProvider.APPLE, "a-1")).willReturn(account(7L, OAuthProvider.APPLE, "a-1"))
+        given(
+            oauthAccountRepository.findByProviderAndSubject(OAuthProvider.APPLE, "a-1"),
+        ).willReturn(account(7L, OAuthProvider.APPLE, "a-1"))
 
         assertUnauthorized { service.verifyReauthentication(7L, OAuthProvider.APPLE, "old") }
     }

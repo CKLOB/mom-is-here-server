@@ -62,7 +62,6 @@ class OAuthIdTokenVerifier(
             }
         }
     }
-
 }
 
 private val log = LoggerFactory.getLogger(OAuthIdTokenVerifier::class.java)
