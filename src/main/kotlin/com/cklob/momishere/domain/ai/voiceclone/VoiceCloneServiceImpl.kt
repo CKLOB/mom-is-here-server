@@ -15,6 +15,8 @@ import org.springframework.http.HttpStatus
 import org.springframework.security.crypto.password.PasswordEncoder
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
+import org.springframework.transaction.support.TransactionSynchronization
+import org.springframework.transaction.support.TransactionSynchronizationManager
 import java.time.LocalDate
 import java.time.ZoneId
 
@@ -41,6 +43,7 @@ class VoiceCloneServiceImpl(
             throw ExpectedException("이미 등록한 음색이 있습니다. 삭제한 뒤 다시 등록해 주세요.", HttpStatus.CONFLICT)
         }
         val voiceId = elevenLabsVoiceCloneClient.createVoice("member-${reqDto.memberId}", reqDto.sample)
+        deleteProviderVoiceOnRollback(reqDto.memberId, voiceId)
         val clone = voiceCloneRepository.save(VoiceClone(memberId = reqDto.memberId, providerVoiceId = voiceId))
         return clone.toResDto()
     }
@@ -51,12 +54,7 @@ class VoiceCloneServiceImpl(
     override fun delete(memberId: Long) {
         val clone = voiceCloneRepository.findByMemberId(memberId) ?: return
         voiceCloneRepository.delete(clone)
-        // ponytail: 공급자 삭제가 실패해도 DB 행은 지워 다시 쓰이지 않게 한다. 남은 음색은 로그로 찾아 지운다. 잦으면 삭제 대기 테이블과 재시도를 붙인다.
-        try {
-            elevenLabsVoiceCloneClient.deleteVoice(clone.providerVoiceId)
-        } catch (e: ExpectedException) {
-            log.error("Failed to delete ElevenLabs voice memberId={} voiceId={}", memberId, clone.providerVoiceId, e)
-        }
+        deleteProviderVoice(memberId, clone.providerVoiceId)
     }
 
     /** 별도 동의를 철회하면 등록한 음색을 지운다. 이후 합성은 기본 음성으로 전환된다. */
@@ -88,6 +86,32 @@ class VoiceCloneServiceImpl(
                 VoiceSource.DEFAULT -> openAiSpeechClient.synthesize(text)
             }
         return SynthesizedSpeechResDto(audio, source)
+    }
+
+    // ponytail: 공급자 삭제가 실패해도 DB 행은 지워 다시 쓰이지 않게 한다. 남은 음색은 로그로 찾아 지운다. 잦으면 삭제 대기 테이블과 재시도를 붙인다.
+    private fun deleteProviderVoice(
+        memberId: Long,
+        voiceId: String,
+    ) {
+        try {
+            elevenLabsVoiceCloneClient.deleteVoice(voiceId)
+        } catch (e: ExpectedException) {
+            log.error("Failed to delete ElevenLabs voice memberId={} voiceId={}", memberId, voiceId, e)
+        }
+    }
+
+    /** 동시 등록(UNIQUE 위반) 등으로 저장이 롤백되면 방금 만든 공급자 음색을 지운다. */
+    private fun deleteProviderVoiceOnRollback(
+        memberId: Long,
+        voiceId: String,
+    ) {
+        TransactionSynchronizationManager.registerSynchronization(
+            object : TransactionSynchronization {
+                override fun afterCompletion(status: Int) {
+                    if (status != TransactionSynchronization.STATUS_COMMITTED) deleteProviderVoice(memberId, voiceId)
+                }
+            },
+        )
     }
 
     private fun verifyPassword(
