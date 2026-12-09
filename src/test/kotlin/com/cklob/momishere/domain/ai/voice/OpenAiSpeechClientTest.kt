@@ -65,6 +65,21 @@ class OpenAiSpeechClientTest {
     }
 
     @Test
+    fun `실시간 통화용 임시 키를 만들고 키와 만료 시각을 읽는다`() {
+        server
+            .expect(requestTo("https://api.openai.test/v1/realtime/client_secrets"))
+            .andExpect(method(HttpMethod.POST))
+            .andExpect(jsonPath("$.session.type").value("realtime"))
+            .andRespond(withSuccess("""{"value":"ek_123","expires_at":1765274400,"session":{}}""", MediaType.APPLICATION_JSON))
+
+        val secret = client.createRealtimeClientSecret(mapOf("session" to mapOf("type" to "realtime")))
+
+        assertEquals("ek_123", secret.value)
+        assertEquals(java.time.Instant.ofEpochSecond(1765274400), secret.expiresAt)
+        server.verify()
+    }
+
+    @Test
     fun `요청 한도 초과나 일시 장애는 503으로 바꾼다`() {
         server.expect(requestTo("https://api.openai.test/v1/audio/speech")).andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS))
 
@@ -91,6 +106,10 @@ class OpenAiSpeechClientTest {
 
         assertEquals(HttpStatus.SERVICE_UNAVAILABLE, assertFailsWith<ExpectedException> { noKey.transcribe(audio) }.status)
         assertEquals(HttpStatus.SERVICE_UNAVAILABLE, assertFailsWith<ExpectedException> { noKey.synthesize("안녕") }.status)
+        assertEquals(
+            HttpStatus.SERVICE_UNAVAILABLE,
+            assertFailsWith<ExpectedException> { noKey.createRealtimeClientSecret(emptyMap()) }.status,
+        )
         server.verify()
     }
 }
