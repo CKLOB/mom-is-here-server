@@ -76,6 +76,16 @@ class NotificationServiceImpl(
         sentNotificationRepository.save(SentNotification(memberId = memberId, dedupKey = dedupKey, sentAt = now))
     }
 
+    // ponytail: 끄기만 따르고 조용한 시간·일일 한도는 잔소리에만 건다. 질문·답변 알림도 막아야 하면 그때 넣는다.
+    override fun sendNotice(
+        memberId: Long,
+        title: String,
+        body: String,
+    ) {
+        if (notificationSettingRepository.findByMemberId(memberId)?.enabled == false) return
+        deviceTokenRepository.findAllByMemberId(memberId).forEach { pushSender.send(it.token, it.platform, title, body) }
+    }
+
     private fun findOrCreateSetting(memberId: Long): NotificationSetting =
         notificationSettingRepository.findByMemberId(memberId)
             ?: notificationSettingRepository.save(NotificationSetting(memberId = memberId))

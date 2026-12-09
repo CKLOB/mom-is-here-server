@@ -24,4 +24,11 @@ interface NotificationService {
         memberId: Long,
         activityKey: String,
     )
+
+    /** 잔소리가 아닌 알림(가족 질문·답변 등)을 보낸다. 알림을 끈 회원에게는 보내지 않는다. */
+    fun sendNotice(
+        memberId: Long,
+        title: String,
+        body: String,
+    )
 }
