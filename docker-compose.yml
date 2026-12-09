@@ -1,5 +1,6 @@
-# 로컬 개발용 PostgreSQL. 앱은 ./gradlew bootRun 으로 실행한다.
+# 로컬 개발용 PostgreSQL과 Redis. 앱은 ./gradlew bootRun 으로 실행한다.
 # 5432 포트가 이미 쓰이면 DB_PORT와 DB_URL을 함께 바꾼다.
+# 6379 포트가 이미 쓰이면 REDIS_PORT를 바꾼다 (앱도 같은 REDIS_PORT를 읽는다).
 services:
   db:
     image: postgres:17
@@ -16,5 +17,18 @@ services:
       interval: 10s
       retries: 5
 
+  # refresh token 저장소 (ADR 0014). GETDEL을 쓰므로 6.2 이상이어야 한다.
+  redis:
+    image: redis:8
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      retries: 5
+
 volumes:
+  redis-data:
   db-data:
