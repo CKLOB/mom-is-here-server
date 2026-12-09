@@ -1,6 +1,7 @@
 package com.cklob.momishere.domain.connect
 
 import com.cklob.momishere.global.exception.ExpectedException
+import org.springframework.context.ApplicationEventPublisher
 import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
@@ -14,6 +15,7 @@ private const val CODE_GENERATION_MAX_ATTEMPTS = 5
 class ConnectServiceImpl(
     private val connectionInviteRepository: ConnectionInviteRepository,
     private val connectionRepository: ConnectionRepository,
+    private val eventPublisher: ApplicationEventPublisher,
 ) : ConnectService {
     @Transactional
     override fun createInvite(
@@ -92,7 +94,9 @@ class ConnectServiceImpl(
         memberId: Long,
         connectionId: Long,
     ) {
-        connectionRepository.delete(findOwnedConnection(memberId, connectionId))
+        val connection = findOwnedConnection(memberId, connectionId)
+        connectionRepository.delete(connection)
+        eventPublisher.publishEvent(ConnectionDeletedEvent(connection.memberLowId, connection.memberHighId))
     }
 
     private fun findUsableInvite(code: String): ConnectionInvite {

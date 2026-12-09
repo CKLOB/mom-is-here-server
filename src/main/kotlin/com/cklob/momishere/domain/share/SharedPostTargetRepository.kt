@@ -7,5 +7,7 @@ interface SharedPostTargetRepository : JpaRepository<SharedPostTarget, Long> {
 
     fun findAllByTargetMemberId(targetMemberId: Long): List<SharedPostTarget>
 
+    fun findAllByTargetMemberIdIn(targetMemberIds: Collection<Long>): List<SharedPostTarget>
+
     fun deleteAllByPostId(postId: Long)
 }
