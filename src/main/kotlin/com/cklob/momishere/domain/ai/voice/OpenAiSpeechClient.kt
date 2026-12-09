@@ -32,6 +32,8 @@ data class OpenAiSpeechProperties(
     val realtimeModel: String = "gpt-realtime-2.1",
     val momVoice: String = "marin",
     val dadVoice: String = "cedar",
+    // 앱이 종료를 보내지 않은 통화를 자동으로 닫는 기준(#66). 임시 키 유효 시간에 더해 쓴다.
+    val realtimeMaxCallDuration: Duration = Duration.ofMinutes(60),
     val timeout: Duration = Duration.ofSeconds(60),
 )
 
