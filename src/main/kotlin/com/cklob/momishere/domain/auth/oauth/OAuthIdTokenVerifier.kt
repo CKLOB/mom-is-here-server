@@ -30,7 +30,6 @@ data class OAuthIdentity(
 class OAuthIdTokenVerifier(
     private val properties: OAuthProperties,
 ) {
-    private val log = LoggerFactory.getLogger(javaClass)
     private val decoders = ConcurrentHashMap<OAuthProvider, JwtDecoder>()
     private val jwkSetRestOperations =
         RestTemplate(
@@ -44,31 +43,7 @@ class OAuthIdTokenVerifier(
         provider: OAuthProvider,
         idToken: String,
         rawNonce: String? = null,
-    ): OAuthIdentity {
-        val jwt =
-            try {
-                decoderOf(provider).decode(idToken)
-            } catch (e: BadJwtException) {
-                log.info("Rejected {} id token: {}", provider, e.message)
-                throw invalidToken()
-            } catch (e: JwtException) {
-                // 공개키를 받아 오지 못한 경우다. 토큰 문제가 아니므로 503으로 돌려준다.
-                log.warn("Failed to verify {} id token", provider, e)
-                throw ExpectedException("로그인 확인이 잠시 지연되고 있습니다. 잠시 후 다시 시도해 주세요.", HttpStatus.SERVICE_UNAVAILABLE)
-            }
-        if (!nonceMatches(rawNonce, jwt.getClaimAsString("nonce"))) {
-            log.info("Rejected {} id token: nonce mismatch", provider)
-            throw invalidToken()
-        }
-        return OAuthIdentity(
-            provider = provider,
-            subject = jwt.subject ?: throw invalidToken(),
-            email = jwt.getClaimAsString("email"),
-            // Google은 name, 카카오는 nickname. Apple 토큰에는 이름이 없다.
-            name = jwt.getClaimAsString("name") ?: jwt.getClaimAsString("nickname"),
-            issuedAt = jwt.issuedAt,
-        )
-    }
+    ): OAuthIdentity = verifyIdToken(provider, idToken, rawNonce, decoderOf(provider))
 
     private fun decoderOf(provider: OAuthProvider): JwtDecoder {
         val (clientIds, jwkSetUri) =
@@ -88,5 +63,39 @@ class OAuthIdTokenVerifier(
         }
     }
 
-    private fun invalidToken() = ExpectedException("로그인 정보를 확인하지 못했습니다. 다시 로그인해 주세요.", HttpStatus.UNAUTHORIZED)
 }
+
+private val log = LoggerFactory.getLogger(OAuthIdTokenVerifier::class.java)
+
+/** 서명·iss·aud·만료는 decoder가, nonce는 여기서 확인한다. 토큰 문제는 401, 공개키를 못 받아 온 경우는 503이다. */
+internal fun verifyIdToken(
+    provider: OAuthProvider,
+    idToken: String,
+    rawNonce: String?,
+    decoder: JwtDecoder,
+): OAuthIdentity {
+    val jwt =
+        try {
+            decoder.decode(idToken)
+        } catch (e: BadJwtException) {
+            log.info("Rejected {} id token: {}", provider, e.message)
+            throw invalidToken()
+        } catch (e: JwtException) {
+            log.warn("Failed to verify {} id token", provider, e)
+            throw ExpectedException("로그인 확인이 잠시 지연되고 있습니다. 잠시 후 다시 시도해 주세요.", HttpStatus.SERVICE_UNAVAILABLE)
+        }
+    if (!nonceMatches(rawNonce, jwt.getClaimAsString("nonce"))) {
+        log.info("Rejected {} id token: nonce mismatch", provider)
+        throw invalidToken()
+    }
+    return OAuthIdentity(
+        provider = provider,
+        subject = jwt.subject ?: throw invalidToken(),
+        email = jwt.getClaimAsString("email"),
+        // Google은 name, 카카오는 nickname. Apple 토큰에는 이름이 없다.
+        name = jwt.getClaimAsString("name") ?: jwt.getClaimAsString("nickname"),
+        issuedAt = jwt.issuedAt,
+    )
+}
+
+private fun invalidToken() = ExpectedException("로그인 정보를 확인하지 못했습니다. 다시 로그인해 주세요.", HttpStatus.UNAUTHORIZED)
