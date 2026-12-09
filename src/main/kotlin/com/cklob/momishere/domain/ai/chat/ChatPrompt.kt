@@ -211,3 +211,13 @@ fun citedFamilySources(
     family
         .filter { it.id.toLong() in usedProfileItemIds }
         .map { FamilySource(category = it.category, quote = it.quote) }
+
+/**
+ * 지금 쓸 수 있는 클론을 근거로 한 메시지만 가족 출처를 보여 준다.
+ * 클론을 해제했거나 부모·자녀가 동의를 철회했거나, 근거 클론을 모르는 메시지는 가린다.
+ */
+fun visibleFamilySources(
+    cloneId: Long?,
+    familySources: List<FamilySource>,
+    usableCloneIds: Set<Long>,
+): List<FamilySource> = if (cloneId != null && cloneId in usableCloneIds) familySources else emptyList()
