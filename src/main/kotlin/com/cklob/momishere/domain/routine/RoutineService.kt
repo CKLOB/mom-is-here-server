@@ -10,6 +10,11 @@ interface RoutineService {
 
     fun listRoutines(memberId: Long): List<RoutineResDto>
 
+    fun getRoutine(
+        memberId: Long,
+        routineId: Long,
+    ): RoutineResDto
+
     /** 완료로 기록하면 다음 예정일이 다시 계산된다. */
     fun completeRoutine(
         memberId: Long,
