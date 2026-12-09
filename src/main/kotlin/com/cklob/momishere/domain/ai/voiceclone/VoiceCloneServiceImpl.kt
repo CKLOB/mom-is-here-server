@@ -1,5 +1,6 @@
 package com.cklob.momishere.domain.ai.voiceclone
 
+import com.cklob.momishere.domain.ai.chat.ChatService
 import com.cklob.momishere.domain.ai.voice.OpenAiSpeechClient
 import com.cklob.momishere.domain.auth.MemberRepository
 import com.cklob.momishere.domain.auth.MemberWithdrawnEvent
@@ -30,6 +31,7 @@ class VoiceCloneServiceImpl(
     private val memberRepository: MemberRepository,
     private val connectionRepository: ConnectionRepository,
     private val passwordEncoder: PasswordEncoder,
+    private val chatService: ChatService,
 ) : VoiceCloneService {
     private val log = LoggerFactory.getLogger(javaClass)
 
@@ -77,9 +79,16 @@ class VoiceCloneServiceImpl(
                 hasClone = clone != null,
                 ownerAgreed = consentService.isAgreed(reqDto.ownerId, ConsentType.VOICE_CLONE),
             )
-        val text = reqDto.text.trim()
+        val text = resolveSpeechText(source, reqDto.requesterId, reqDto.text, reqDto.aiMessageId, chatService)
         // 사칭 의심 시 추적용 감사 로그. 본문은 남기지 않는다.
-        log.info("Voice synthesis requesterId={} ownerId={} source={} length={}", reqDto.requesterId, reqDto.ownerId, source, text.length)
+        log.info(
+            "Voice synthesis requesterId={} ownerId={} source={} aiMessageId={} length={}",
+            reqDto.requesterId,
+            reqDto.ownerId,
+            source,
+            reqDto.aiMessageId,
+            text.length,
+        )
         val audio =
             when (source) {
                 VoiceSource.CLONED -> elevenLabsVoiceCloneClient.synthesize(clone!!.providerVoiceId, text)

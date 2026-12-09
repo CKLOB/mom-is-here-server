@@ -1,5 +1,7 @@
 package com.cklob.momishere.domain.ai.voiceclone
 
+import com.cklob.momishere.domain.ai.chat.ChatService
+import com.cklob.momishere.domain.ai.chat.FindAiAnswerReqDto
 import com.cklob.momishere.global.exception.ExpectedException
 import org.springframework.http.HttpStatus
 import java.time.LocalDate
@@ -50,4 +52,27 @@ fun resolveVoiceSource(
         throw ExpectedException("연결된 사람의 음색만 사용할 수 있습니다.", HttpStatus.FORBIDDEN)
     }
     return if (hasClone && ownerAgreed) VoiceSource.CLONED else VoiceSource.DEFAULT
+}
+
+/**
+ * 읽을 문장을 정한다. text와 aiMessageId 중 하나만 받는다.
+ * 사칭 방지: 등록한 음색(CLONED)은 요청자가 실제로 받은 AI 안내 답변만 읽는다. 자유 텍스트는 기본 음성만 읽는다.
+ * 다른 사람이 받은 답변은 ChatService가 404로 막는다.
+ */
+fun resolveSpeechText(
+    source: VoiceSource,
+    requesterId: Long,
+    text: String?,
+    aiMessageId: Long?,
+    chatService: ChatService,
+): String {
+    val freeText = text?.trim()?.takeIf { it.isNotEmpty() }
+    if ((freeText == null) == (aiMessageId == null)) {
+        throw ExpectedException("text와 aiMessageId 중 하나만 보내 주세요.", HttpStatus.BAD_REQUEST)
+    }
+    if (aiMessageId != null) return chatService.findAiAnswer(FindAiAnswerReqDto(memberId = requesterId, messageId = aiMessageId))
+    if (source == VoiceSource.CLONED) {
+        throw ExpectedException("등록한 음색은 받은 AI 안내 답변(aiMessageId)만 읽을 수 있습니다.", HttpStatus.FORBIDDEN)
+    }
+    return freeText!!
 }

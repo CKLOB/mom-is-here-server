@@ -2,6 +2,7 @@ package com.cklob.momishere.domain.ai.voiceclone
 
 import com.cklob.momishere.domain.ai.voice.AudioFile
 import io.swagger.v3.oas.annotations.media.Schema
+import jakarta.validation.constraints.Size
 import java.time.Instant
 import java.time.LocalDate
 
@@ -13,10 +14,19 @@ data class RegisterVoiceCloneReqDto(
     val selfVoiceConfirmed: Boolean,
 )
 
+data class ClonedSpeechReqDto(
+    @Schema(description = "읽을 자유 텍스트입니다. 기본 음성으로만 읽습니다. aiMessageId와 함께 보낼 수 없습니다.")
+    @field:Size(max = 1000, message = "text는 1000자 이하여야 합니다.")
+    val text: String? = null,
+    @Schema(description = "요청자가 받은 AI 답변 메시지 ID입니다. 등록한 음색은 이 답변만 읽습니다.")
+    val aiMessageId: Long? = null,
+)
+
 data class SynthesizeClonedSpeechReqDto(
     val requesterId: Long,
     val ownerId: Long,
-    val text: String,
+    val text: String?,
+    val aiMessageId: Long?,
 )
 
 data class VoiceCloneResDto(
@@ -30,4 +40,6 @@ data class VoiceCloneResDto(
 class SynthesizedSpeechResDto(
     val audio: ByteArray,
     val source: VoiceSource,
+    /** 항상 true. 실제 사람 목소리가 아닌 합성 음성이다. */
+    val synthetic: Boolean = true,
 )

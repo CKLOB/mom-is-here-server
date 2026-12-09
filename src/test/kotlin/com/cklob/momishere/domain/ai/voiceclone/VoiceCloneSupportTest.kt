@@ -1,5 +1,10 @@
 package com.cklob.momishere.domain.ai.voiceclone
 
+import com.cklob.momishere.domain.ai.chat.ChatMessageResDto
+import com.cklob.momishere.domain.ai.chat.ChatService
+import com.cklob.momishere.domain.ai.chat.FindAiAnswerReqDto
+import com.cklob.momishere.domain.ai.chat.QueryChatMessagesReqDto
+import com.cklob.momishere.domain.ai.chat.SendChatQuestionReqDto
 import com.cklob.momishere.global.exception.ExpectedException
 import org.springframework.http.HttpStatus
 import java.time.LocalDate
@@ -60,4 +65,62 @@ class VoiceCloneSupportTest {
 
         assertEquals(HttpStatus.FORBIDDEN, e.status)
     }
+
+    @Test
+    fun `등록한 음색으로는 자유 텍스트를 읽지 않는다`() {
+        val e =
+            assertFailsWith<ExpectedException> {
+                resolveSpeechText(VoiceSource.CLONED, requesterId = 1, text = "아무 말", aiMessageId = null, chatService = chat)
+            }
+
+        assertEquals(HttpStatus.FORBIDDEN, e.status)
+    }
+
+    @Test
+    fun `등록한 음색으로는 요청자가 받은 AI 답변을 읽는다`() {
+        assertEquals("밥은 먹었니?", resolveSpeechText(VoiceSource.CLONED, requesterId = 1, text = null, aiMessageId = 10, chatService = chat))
+    }
+
+    @Test
+    fun `다른 사람이 받은 AI 답변은 404로 막는다`() {
+        val e =
+            assertFailsWith<ExpectedException> {
+                resolveSpeechText(VoiceSource.CLONED, requesterId = 2, text = null, aiMessageId = 10, chatService = chat)
+            }
+
+        assertEquals(HttpStatus.NOT_FOUND, e.status)
+    }
+
+    @Test
+    fun `기본 음성은 자유 텍스트를 읽는다`() {
+        assertEquals("안녕", resolveSpeechText(VoiceSource.DEFAULT, requesterId = 2, text = " 안녕 ", aiMessageId = null, chatService = chat))
+    }
+
+    @Test
+    fun `text와 aiMessageId 중 하나만 보내야 한다`() {
+        val both =
+            assertFailsWith<ExpectedException> {
+                resolveSpeechText(VoiceSource.DEFAULT, requesterId = 1, text = "안녕", aiMessageId = 10, chatService = chat)
+            }
+        val neither =
+            assertFailsWith<ExpectedException> {
+                resolveSpeechText(VoiceSource.DEFAULT, requesterId = 1, text = " ", aiMessageId = null, chatService = chat)
+            }
+
+        assertEquals(HttpStatus.BAD_REQUEST, both.status)
+        assertEquals(HttpStatus.BAD_REQUEST, neither.status)
+    }
+
+    // 회원 1이 받은 AI 답변 10번만 있는 대화 저장소. 실제 구현처럼 다른 사람의 답변은 404다.
+    private val chat =
+        object : ChatService {
+            override fun findAiAnswer(reqDto: FindAiAnswerReqDto): String {
+                if (reqDto.memberId == 1L && reqDto.messageId == 10L) return "밥은 먹었니?"
+                throw ExpectedException("AI 답변을 찾을 수 없습니다.", HttpStatus.NOT_FOUND)
+            }
+
+            override fun send(reqDto: SendChatQuestionReqDto): ChatMessageResDto = throw UnsupportedOperationException()
+
+            override fun queryMessages(reqDto: QueryChatMessagesReqDto): List<ChatMessageResDto> = throw UnsupportedOperationException()
+        }
 }

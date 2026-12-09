@@ -2,7 +2,6 @@ package com.cklob.momishere.domain.ai.voiceclone
 
 import com.cklob.momishere.domain.ai.voice.AudioFile
 import com.cklob.momishere.domain.ai.voice.SYNTHETIC_VOICE_HEADER
-import com.cklob.momishere.domain.ai.voice.SynthesizeSpeechReqDto
 import com.cklob.momishere.domain.ai.voice.validateAudioUpload
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.tags.Tag
@@ -66,20 +65,23 @@ class VoiceCloneController(
     @Operation(
         summary = "연결된 사람의 음색으로 생활 안내 합성",
         description =
-            "본인이나 연결된 사람의 음색으로 읽은 mp3를 돌려줍니다. 음색이 없거나 동의가 철회됐으면 기본 음성으로 읽습니다. " +
-                "X-Synthetic-Voice: true로 합성 음성임을, X-Voice-Source(CLONED·DEFAULT)로 쓴 음색을 알립니다.",
+            "본인이나 연결된 사람의 음색으로 읽은 mp3를 돌려줍니다. text와 aiMessageId 중 하나만 보냅니다. " +
+                "사칭 방지를 위해 등록한 음색은 요청자가 받은 AI 답변(aiMessageId)만 읽고, 자유 텍스트(text)로 요청하면 403입니다. " +
+                "다른 사람이 받은 AI 답변은 404입니다. 음색이 없거나 동의가 철회됐으면 기본 음성으로 읽으며, 기본 음성은 자유 텍스트도 읽습니다. " +
+                "모든 응답은 합성 음성입니다: X-Synthetic-Voice: true 헤더를 항상 붙이고, X-Voice-Source(CLONED·DEFAULT)로 쓴 음색을 알립니다. " +
+                "앱은 재생할 때 합성 음성임을 화면에 표시해야 합니다.",
     )
     @PostMapping("/{ownerId}/speech")
     fun synthesize(
         @AuthenticationPrincipal memberId: Long,
         @PathVariable ownerId: Long,
-        @Valid @RequestBody reqDto: SynthesizeSpeechReqDto,
+        @Valid @RequestBody reqDto: ClonedSpeechReqDto,
     ): ResponseEntity<ByteArray> {
-        val speech = voiceCloneService.synthesize(SynthesizeClonedSpeechReqDto(memberId, ownerId, reqDto.text))
+        val speech = voiceCloneService.synthesize(SynthesizeClonedSpeechReqDto(memberId, ownerId, reqDto.text, reqDto.aiMessageId))
         return ResponseEntity
             .ok()
             .contentType(MediaType.parseMediaType("audio/mpeg"))
-            .header(SYNTHETIC_VOICE_HEADER, "true")
+            .header(SYNTHETIC_VOICE_HEADER, speech.synthetic.toString())
             .header(VOICE_SOURCE_HEADER, speech.source.name)
             .body(speech.audio)
     }
