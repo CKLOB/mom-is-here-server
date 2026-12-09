@@ -32,6 +32,10 @@ ai:
     stt-model: ${OPENAI_STT_MODEL:gpt-4o-mini-transcribe}
     tts-model: ${OPENAI_TTS_MODEL:gpt-4o-mini-tts}
     voice: ${OPENAI_TTS_VOICE:coral}
+    # AI 엄빠 통화(Realtime API). 키는 위 OPENAI_API_KEY를 같이 쓴다.
+    realtime-model: ${OPENAI_REALTIME_MODEL:gpt-realtime-2.1}
+    mom-voice: ${OPENAI_REALTIME_MOM_VOICE:marin}
+    dad-voice: ${OPENAI_REALTIME_DAD_VOICE:cedar}
 
 jwt:
   secret: ${JWT_SECRET:local-development-only-secret-key-please-rotate-before-production-32bytes}
