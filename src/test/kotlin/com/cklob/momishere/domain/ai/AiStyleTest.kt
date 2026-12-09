@@ -34,7 +34,7 @@ class AiStyleTest {
         val repository = mock(AiStyleSettingRepository::class.java)
         `when`(repository.findById(1L)).thenReturn(Optional.empty())
 
-        val resDto = AiStyleServiceImpl(repository).get(GetAiStyleReqDto(userId = 1L))
+        val resDto = AiStyleServiceImpl(repository).get(GetAiStyleReqDto(memberId = 1L))
 
         assertEquals(AiStyle.DEFAULT, resDto.style)
     }
@@ -42,9 +42,9 @@ class AiStyleTest {
     @Test
     fun `설정한 스타일의 지시문을 돌려준다`() {
         val repository = mock(AiStyleSettingRepository::class.java)
-        `when`(repository.findById(1L)).thenReturn(Optional.of(AiStyleSetting(userId = 1L, style = AiStyle.CHEERFUL)))
+        `when`(repository.findById(1L)).thenReturn(Optional.of(AiStyleSetting(memberId = 1L, style = AiStyle.CHEERFUL)))
 
-        val instruction = AiStyleServiceImpl(repository).getPromptInstruction(GetAiStyleReqDto(userId = 1L))
+        val instruction = AiStyleServiceImpl(repository).getPromptInstruction(GetAiStyleReqDto(memberId = 1L))
 
         assertEquals(promptInstruction(AiStyle.CHEERFUL), instruction)
     }

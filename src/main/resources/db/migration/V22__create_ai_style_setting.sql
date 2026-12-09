@@ -1,8 +1,7 @@
--- 사용자별 AI 안내 스타일. 행이 없으면 기본 스타일(GENTLE)을 쓴다.
--- user_id는 인증(#6) 전 임시 식별자라 외래 키를 걸지 않는다.
+-- 회원별 AI 안내 스타일. 행이 없으면 기본 스타일(GENTLE)을 쓴다.
 CREATE TABLE ai_style_setting (
-    user_id BIGINT      PRIMARY KEY,
-    style   VARCHAR(20) NOT NULL,
+    member_id BIGINT      PRIMARY KEY REFERENCES member (id) ON DELETE CASCADE,
+    style     VARCHAR(20) NOT NULL,
     CONSTRAINT ck_ai_style_setting_style
         CHECK (style IN ('GENTLE', 'METICULOUS', 'CHEERFUL', 'PRACTICAL'))
 );

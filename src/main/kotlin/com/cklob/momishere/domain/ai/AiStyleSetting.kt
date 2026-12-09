@@ -11,7 +11,7 @@ import jakarta.persistence.Table
 @Table(name = "ai_style_setting")
 class AiStyleSetting(
     @Id
-    val userId: Long,
+    val memberId: Long,
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     var style: AiStyle,

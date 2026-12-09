@@ -9,20 +9,20 @@ import org.springframework.transaction.annotation.Transactional
 class AiStyleServiceImpl(
     private val aiStyleSettingRepository: AiStyleSettingRepository,
 ) : AiStyleService {
-    override fun get(reqDto: GetAiStyleReqDto): AiStyleResDto = styleOf(reqDto.userId).toResDto()
+    override fun get(reqDto: GetAiStyleReqDto): AiStyleResDto = styleOf(reqDto.memberId).toResDto()
 
     @Transactional
     override fun update(reqDto: UpdateAiStyleReqDto): AiStyleResDto {
-        val setting = aiStyleSettingRepository.findByIdOrNull(reqDto.userId)
+        val setting = aiStyleSettingRepository.findByIdOrNull(reqDto.memberId)
         if (setting == null) {
-            aiStyleSettingRepository.save(AiStyleSetting(userId = reqDto.userId, style = reqDto.style))
+            aiStyleSettingRepository.save(AiStyleSetting(memberId = reqDto.memberId, style = reqDto.style))
         } else {
             setting.style = reqDto.style
         }
         return reqDto.style.toResDto()
     }
 
-    override fun getPromptInstruction(reqDto: GetAiStyleReqDto): String = promptInstruction(styleOf(reqDto.userId))
+    override fun getPromptInstruction(reqDto: GetAiStyleReqDto): String = promptInstruction(styleOf(reqDto.memberId))
 
-    private fun styleOf(userId: Long): AiStyle = aiStyleSettingRepository.findByIdOrNull(userId)?.style ?: AiStyle.DEFAULT
+    private fun styleOf(memberId: Long): AiStyle = aiStyleSettingRepository.findByIdOrNull(memberId)?.style ?: AiStyle.DEFAULT
 }

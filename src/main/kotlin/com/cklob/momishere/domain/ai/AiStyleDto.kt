@@ -4,7 +4,7 @@ import io.swagger.v3.oas.annotations.media.Schema
 import jakarta.validation.constraints.NotNull
 
 data class GetAiStyleReqDto(
-    val userId: Long,
+    val memberId: Long,
 )
 
 data class UpdateAiStyleBodyReqDto(
@@ -14,7 +14,7 @@ data class UpdateAiStyleBodyReqDto(
 )
 
 data class UpdateAiStyleReqDto(
-    val userId: Long,
+    val memberId: Long,
     val style: AiStyle,
 )
 
