@@ -1,4 +1,4 @@
-# 0002. LLM 공급자: Anthropic Claude API
+# 0007. LLM 공급자: Anthropic Claude API
 
 - 상태: 제안
 - 날짜: 2026-12-08
