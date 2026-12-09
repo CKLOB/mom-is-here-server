@@ -1,13 +1,23 @@
 package com.cklob.momishere.domain.share
 
+import com.cklob.momishere.domain.connect.ConnectionResDto
+
 const val MAX_IMAGE_BYTES = 5 * 1024 * 1024
 
-/** 글쓴이 본인이거나 공개 대상에 들어 있어야 볼 수 있다. */
+/**
+ * 글쓴이 본인이거나, 공개 대상이면서 지금도 글쓴이와 일상 공유 중이어야 볼 수 있다.
+ * 연결을 끊거나 일상 공유를 끄면 공개 대상 행이 남아 있어도 볼 수 없다.
+ */
 fun canView(
     viewerMemberId: Long,
     authorMemberId: Long,
     targetMemberIds: Collection<Long>,
-): Boolean = viewerMemberId == authorMemberId || viewerMemberId in targetMemberIds
+    sharingMemberIds: Collection<Long>,
+): Boolean = viewerMemberId == authorMemberId || (viewerMemberId in targetMemberIds && authorMemberId in sharingMemberIds)
+
+/** 일상 공유를 켠 연결의 상대만 남긴다. */
+fun sharingMemberIdsOf(connections: Collection<ConnectionResDto>): List<Long> =
+    connections.filter { it.canShareDaily }.map { it.counterpartMemberId }
 
 /** 아직 연결되지 않은 대상만 남긴다. 비어 있으면 전부 연결된 사람이다. */
 fun findUnconnectedTargets(

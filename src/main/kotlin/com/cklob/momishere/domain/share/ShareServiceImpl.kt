@@ -18,7 +18,7 @@ class ShareServiceImpl(
         memberId: Long,
         reqDto: CreatePostReqDto,
     ): SharedPostResDto {
-        requireAllConnected(memberId, reqDto.targetMemberIds)
+        requireAllSharing(memberId, reqDto.targetMemberIds)
         val post = sharedPostRepository.save(SharedPost(authorMemberId = memberId, caption = reqDto.caption))
         val targetIds = saveTargets(requireNotNull(post.id), reqDto.targetMemberIds)
         return post.toResDto(targetIds)
@@ -50,7 +50,7 @@ class ShareServiceImpl(
         reqDto: UpdateTargetsReqDto,
     ): SharedPostResDto {
         val post = findAuthoredPost(memberId, postId)
-        requireAllConnected(memberId, reqDto.targetMemberIds)
+        requireAllSharing(memberId, reqDto.targetMemberIds)
         sharedPostTargetRepository.deleteAllByPostId(postId)
         val targetIds = saveTargets(postId, reqDto.targetMemberIds)
         return post.toResDto(targetIds)
@@ -88,19 +88,24 @@ class ShareServiceImpl(
 
     override fun listReceived(memberId: Long): List<SharedPostResDto> {
         val postIds = sharedPostTargetRepository.findAllByTargetMemberId(memberId).map { it.postId }.distinct()
-        return sharedPostRepository.findAllById(postIds).map { it.toResDto(targetIdsOf(requireNotNull(it.id))) }
+        val sharingIds = sharingMemberIdsOf(memberId)
+        return sharedPostRepository
+            .findAllById(postIds)
+            .filter { it.authorMemberId in sharingIds }
+            .map { it.toResDto(targetIdsOf(requireNotNull(it.id))) }
     }
 
-    private fun requireAllConnected(
+    private fun requireAllSharing(
         memberId: Long,
         targetMemberIds: Collection<Long>,
     ) {
-        val connectedIds = connectService.listConnections(memberId).map { it.counterpartMemberId }
-        val unconnected = findUnconnectedTargets(targetMemberIds, connectedIds)
+        val unconnected = findUnconnectedTargets(targetMemberIds, sharingMemberIdsOf(memberId))
         if (unconnected.isNotEmpty()) {
-            throw ExpectedException("연결되지 않은 사람에게는 공유할 수 없습니다: $unconnected", HttpStatus.BAD_REQUEST)
+            throw ExpectedException("연결되지 않았거나 일상 공유를 끈 사람에게는 공유할 수 없습니다: $unconnected", HttpStatus.BAD_REQUEST)
         }
     }
+
+    private fun sharingMemberIdsOf(memberId: Long): List<Long> = sharingMemberIdsOf(connectService.listConnections(memberId))
 
     private fun saveTargets(
         postId: Long,
@@ -128,7 +133,7 @@ class ShareServiceImpl(
         postId: Long,
     ): SharedPost {
         val post = findById(postId)
-        if (!canView(viewerMemberId, post.authorMemberId, targetIdsOf(postId))) {
+        if (!canView(viewerMemberId, post.authorMemberId, targetIdsOf(postId), sharingMemberIdsOf(viewerMemberId))) {
             throw ExpectedException("존재하지 않는 글입니다.", HttpStatus.NOT_FOUND)
         }
         return post
