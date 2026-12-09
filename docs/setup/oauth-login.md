@@ -80,6 +80,11 @@
   - `APPLE_CLIENT_IDS`: 번들 ID (첫 값이 번들 ID여야 한다)
   - `APPLE_TEAM_ID`, `APPLE_KEY_ID`
   - `APPLE_PRIVATE_KEY`: `.p8` 파일 내용 전체. 한 줄로 넣어야 하면 줄바꿈을 `\n`으로 바꿔 넣어도 된다.
+  - `APPLE_REFRESH_TOKEN_KEY`: Apple refresh token을 DB에 암호화해 넣는 AES-256 키. 32바이트 난수의 base64다.
+    - 만들기: `openssl rand -base64 32` (운영·스테이징에 서로 다른 값을 쓴다)
+    - 비어 있으면 로그인은 되지만 refresh token을 저장하지 않는다. 그 회원은 **탈퇴할 때 Apple 연결 철회를 못 한다.**
+    - 32바이트 base64가 아니면 서버가 시작하지 않는다.
+    - 키를 바꾸거나 잃으면 이미 저장한 값은 복호화하지 못한다. 그 회원이 Apple로 다시 로그인하면 새 키로 다시 저장된다.
   - 이 셋이 없어도 로그인은 되지만 **탈퇴할 때 Apple 연결 철회를 못 한다.** 심사 기준 5.1.1(v) 위반이라 출시 전에는 반드시 넣는다.
 - [ ] Android에서는 Apple 로그인 버튼을 숨겼다. Android에서도 Apple 로그인이 필요해지면 Services ID와 웹 리다이렉트 흐름을 따로 만들어야 한다 (지금 범위 밖).
 
@@ -114,10 +119,12 @@
   | `APPLE_CLIENT_IDS`                             | 번들 ID                       | 공개 가능 |
   | `APPLE_TEAM_ID`, `APPLE_KEY_ID`                | Team ID, Key ID               | 공개 가능 |
   | `APPLE_PRIVATE_KEY`                            | `.p8` 내용                    | **비밀**  |
+  | `APPLE_REFRESH_TOKEN_KEY`                      | `openssl rand -base64 32` 값  | **비밀**  |
   | `OAUTH_REAUTH_MAX_AGE` (선택)                  | 기본 `5m`                     |           |
 
 - [ ] 서버가 바깥으로 HTTPS 요청을 보낼 수 있어야 한다: `www.googleapis.com`, `kauth.kakao.com`, `kapi.kakao.com`, `appleid.apple.com`
 - [ ] DB 마이그레이션 `V35__switch_member_to_oauth.sql`이 적용된다. `member.password_hash`가 지워지고, **기존 이메일 가입 회원은 로그인할 수 없게 된다.** 개발·스테이징 DB의 테스트 회원은 지워도 되는지 팀에서 확인 후 정리한다.
+- [ ] DB 마이그레이션 `V36__encrypt_apple_refresh_token.sql`이 적용된다. 평문으로 저장된 기존 Apple refresh token은 지워진다. 그 회원이 Apple로 다시 로그인하면 암호화된 값으로 다시 저장된다.
 - [ ] 다른 열린 PR과 마이그레이션(V32)·ADR(0011) 번호가 겹치지 않는지 머지 순서에 맞춰 확인한다.
 
 ## 7. 약관·개인정보·스토어
