@@ -1,4 +1,4 @@
-# 0007. 음성 STT·TTS 공급자로 OpenAI 오디오 API 사용
+# 0008. 음성 STT·TTS 공급자로 OpenAI 오디오 API 사용
 
 - 상태: 제안
 - 날짜: 2026-12-08
@@ -9,7 +9,7 @@ AI-04 음성 대화는 사용자의 음성 질문을 텍스트로 바꾸고(STT)
 ([04-ai-eomppa.md](../plan/04-ai-eomppa.md) AI-04). 다음 작업인 AI-06 AI 엄빠 통화(#20)는 실시간 양방향 음성
 대화라서 스트리밍 STT·TTS가 필요하다.
 
-LLM 공급자는 Anthropic Claude다(LLM 공급자 ADR, PR #33에서 제안). Anthropic API에는 STT·TTS가 없어서 음성 공급자를 따로 정해야 한다.
+LLM 공급자는 Anthropic Claude다. 근거는 ADR 0007 (LLM 공급자)이다. Anthropic API에는 STT·TTS가 없어서 음성 공급자를 따로 정해야 한다.
 
 제약:
 
@@ -61,4 +61,4 @@ OpenAI 오디오 API를 음성 공급자로 쓴다.
 - 확인 필요: 한국어 TTS 억양 품질을 실제 음성으로 듣고 판단한다. 부족하면 TTS 공급자를 바꾸는 새 ADR을 쓴다.
 - 확인 필요: 제3자 요약에 따르면 `gpt-4o-mini-tts`와 `gpt-4o-mini-transcribe`의 지원 종료 일정이 잡혀 있다. OpenAI 공식 페이지에서 확인하지 못했다. 종료되면 환경 변수로 모델을 바꾼다.
 - 서버는 음성 파일과 전사 결과를 저장하지 않는다. 녹음·보관 기본 비활성화([08-screens.md](../plan/08-screens.md) 04)를 따른다. 사용자가 보낸 질문 텍스트는 AI 대화(#8)가 저장하므로 전사 결과를 따로 저장하면 같은 데이터가 두 곳에 생긴다. 공급자 쪽 보관은 위 표의 데이터 보관 행을 따른다.
-- 미결 질문(#20): OpenAI Realtime API를 쓰면 대화를 Claude(LLM 공급자 ADR, PR #33)가 아니라 OpenAI 모델이 맡는다. #20은 Realtime API와 스트리밍 STT → Claude → TTS 파이프라인 중 하나를 골라야 한다. 이 ADR은 둘 중 무엇도 정하지 않는다.
+- 미결 질문(#20): OpenAI Realtime API를 쓰면 대화를 ADR 0007 (LLM 공급자)이 정한 Claude가 아니라 OpenAI 모델이 맡는다. #20은 Realtime API와 스트리밍 STT → Claude → TTS 파이프라인 중 하나를 골라야 한다. 이 ADR은 둘 중 무엇도 정하지 않는다.
