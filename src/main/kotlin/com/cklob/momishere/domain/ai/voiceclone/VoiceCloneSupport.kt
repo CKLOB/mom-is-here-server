@@ -3,6 +3,7 @@ package com.cklob.momishere.domain.ai.voiceclone
 import com.cklob.momishere.domain.ai.chat.ChatService
 import com.cklob.momishere.domain.ai.chat.FindAiAnswerReqDto
 import com.cklob.momishere.global.exception.ExpectedException
+import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.http.HttpStatus
 import java.time.LocalDate
 import java.time.Period
@@ -82,4 +83,22 @@ fun resolveSpeechText(
         throw ExpectedException("읽을 문장은 ${MAX_SPEECH_CHARS}자 이하여야 합니다.", HttpStatus.UNPROCESSABLE_ENTITY)
     }
     return resolved
+}
+
+/** 복제 음성 합성 하루(최근 24시간) 한도. 사칭 남용을 막는다. 요청자별·음색 소유자별로 따로 센다. */
+@ConfigurationProperties("ai.voice-clone.rate-limit")
+data class VoiceCloneRateLimitProperties(
+    val perRequesterDaily: Int = 30,
+    val perOwnerDaily: Int = 100,
+)
+
+/** 최근 24시간 복제 음성 합성 횟수가 한도에 닿았으면 429로 막는다. */
+fun requireWithinCloneSynthesisLimit(
+    requesterCount: Long,
+    ownerCount: Long,
+    limits: VoiceCloneRateLimitProperties,
+) {
+    if (requesterCount >= limits.perRequesterDaily || ownerCount >= limits.perOwnerDaily) {
+        throw ExpectedException("등록한 음색으로 합성할 수 있는 하루 횟수를 넘었습니다. 잠시 뒤 다시 시도해 주세요.", HttpStatus.TOO_MANY_REQUESTS)
+    }
 }
