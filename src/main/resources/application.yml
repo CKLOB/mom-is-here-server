@@ -9,6 +9,11 @@ spring:
     open-in-view: false
     hibernate:
       ddl-auto: validate
+  servlet:
+    multipart:
+      # 앱 전체 업로드 한도다. 음성(MAX_AUDIO_BYTES 10MB)과 공유 이미지(MAX_IMAGE_BYTES 5MB)는 각 도메인이 따로 확인한다.
+      max-file-size: 10MB
+      max-request-size: 11MB
 
 management:
   endpoints:
@@ -21,6 +26,12 @@ ai:
     # 키는 환경 변수로만 넣는다. 비어 있으면 AI 답변 API가 503으로 응답한다.
     api-key: ${ANTHROPIC_API_KEY:}
     model: ${ANTHROPIC_MODEL:claude-opus-5-5}
+  openai:
+    # 키는 환경 변수로만 넣는다. 비어 있으면 음성 API가 503으로 응답한다.
+    api-key: ${OPENAI_API_KEY:}
+    stt-model: ${OPENAI_STT_MODEL:gpt-4o-mini-transcribe}
+    tts-model: ${OPENAI_TTS_MODEL:gpt-4o-mini-tts}
+    voice: ${OPENAI_TTS_VOICE:coral}
 
 jwt:
   secret: ${JWT_SECRET:local-development-only-secret-key-please-rotate-before-production-32bytes}
