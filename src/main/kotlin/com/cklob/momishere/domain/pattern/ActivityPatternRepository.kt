@@ -1,0 +1,14 @@
+package com.cklob.momishere.domain.pattern
+
+import org.springframework.data.jpa.repository.JpaRepository
+import java.time.Instant
+
+interface ActivityPatternRepository : JpaRepository<ActivityPattern, Long> {
+    fun findByMemberIdAndActivityKey(
+        memberId: Long,
+        activityKey: String,
+    ): ActivityPattern?
+
+    /** 예정일이 지난(또는 지금인) 패턴. 잔소리 스케줄러가 알릴 대상을 고를 때 쓴다. */
+    fun findAllByNextDueAtLessThanEqual(now: Instant): List<ActivityPattern>
+}

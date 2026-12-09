@@ -1,0 +1,138 @@
+package com.cklob.momishere.domain.share
+
+import com.cklob.momishere.domain.connect.ConnectService
+import com.cklob.momishere.global.exception.ExpectedException
+import org.springframework.http.HttpStatus
+import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Transactional
+
+@Service
+@Transactional(readOnly = true)
+class ShareServiceImpl(
+    private val sharedPostRepository: SharedPostRepository,
+    private val sharedPostTargetRepository: SharedPostTargetRepository,
+    private val connectService: ConnectService,
+) : ShareService {
+    @Transactional
+    override fun createPost(
+        memberId: Long,
+        reqDto: CreatePostReqDto,
+    ): SharedPostResDto {
+        requireAllConnected(memberId, reqDto.targetMemberIds)
+        val post = sharedPostRepository.save(SharedPost(authorMemberId = memberId, caption = reqDto.caption))
+        val targetIds = saveTargets(requireNotNull(post.id), reqDto.targetMemberIds)
+        return post.toResDto(targetIds)
+    }
+
+    @Transactional
+    override fun attachImage(
+        memberId: Long,
+        postId: Long,
+        imageBytes: ByteArray,
+        contentType: String,
+    ): SharedPostResDto {
+        if (isImageTooLarge(imageBytes.size)) {
+            throw ExpectedException("이미지는 ${MAX_IMAGE_BYTES / 1024 / 1024}MB 이하여야 합니다.", HttpStatus.PAYLOAD_TOO_LARGE)
+        }
+        val post = findAuthoredPost(memberId, postId)
+        post.imageData = imageBytes
+        post.imageContentType = contentType
+        return sharedPostRepository.save(post).toResDto(targetIdsOf(postId))
+    }
+
+    @Transactional
+    override fun updateTargets(
+        memberId: Long,
+        postId: Long,
+        reqDto: UpdateTargetsReqDto,
+    ): SharedPostResDto {
+        val post = findAuthoredPost(memberId, postId)
+        requireAllConnected(memberId, reqDto.targetMemberIds)
+        sharedPostTargetRepository.deleteAllByPostId(postId)
+        val targetIds = saveTargets(postId, reqDto.targetMemberIds)
+        return post.toResDto(targetIds)
+    }
+
+    @Transactional
+    override fun deletePost(
+        memberId: Long,
+        postId: Long,
+    ) {
+        val post = findAuthoredPost(memberId, postId)
+        sharedPostTargetRepository.deleteAllByPostId(postId)
+        sharedPostRepository.delete(post)
+    }
+
+    override fun getPost(
+        viewerMemberId: Long,
+        postId: Long,
+    ): SharedPostResDto {
+        val post = findVisiblePost(viewerMemberId, postId)
+        return post.toResDto(targetIdsOf(postId))
+    }
+
+    override fun getImage(
+        viewerMemberId: Long,
+        postId: Long,
+    ): ImageContent {
+        val post = findVisiblePost(viewerMemberId, postId)
+        val bytes = post.imageData ?: throw ExpectedException("사진이 없는 글입니다.", HttpStatus.NOT_FOUND)
+        return ImageContent(bytes = bytes, contentType = post.imageContentType ?: "application/octet-stream")
+    }
+
+    override fun listSent(memberId: Long): List<SharedPostResDto> =
+        sharedPostRepository.findAllByAuthorMemberId(memberId).map { it.toResDto(targetIdsOf(requireNotNull(it.id))) }
+
+    override fun listReceived(memberId: Long): List<SharedPostResDto> {
+        val postIds = sharedPostTargetRepository.findAllByTargetMemberId(memberId).map { it.postId }.distinct()
+        return sharedPostRepository.findAllById(postIds).map { it.toResDto(targetIdsOf(requireNotNull(it.id))) }
+    }
+
+    private fun requireAllConnected(
+        memberId: Long,
+        targetMemberIds: Collection<Long>,
+    ) {
+        val connectedIds = connectService.listConnections(memberId).map { it.counterpartMemberId }
+        val unconnected = findUnconnectedTargets(targetMemberIds, connectedIds)
+        if (unconnected.isNotEmpty()) {
+            throw ExpectedException("연결되지 않은 사람에게는 공유할 수 없습니다: $unconnected", HttpStatus.BAD_REQUEST)
+        }
+    }
+
+    private fun saveTargets(
+        postId: Long,
+        targetMemberIds: List<Long>,
+    ): List<Long> =
+        sharedPostTargetRepository.saveAll(targetMemberIds.map { SharedPostTarget(postId = postId, targetMemberId = it) }).map {
+            it.targetMemberId
+        }
+
+    private fun targetIdsOf(postId: Long): List<Long> = sharedPostTargetRepository.findAllByPostId(postId).map { it.targetMemberId }
+
+    private fun findAuthoredPost(
+        memberId: Long,
+        postId: Long,
+    ): SharedPost {
+        val post = findById(postId)
+        if (post.authorMemberId != memberId) {
+            throw ExpectedException("본인이 올린 글만 바꿀 수 있습니다.", HttpStatus.FORBIDDEN)
+        }
+        return post
+    }
+
+    private fun findVisiblePost(
+        viewerMemberId: Long,
+        postId: Long,
+    ): SharedPost {
+        val post = findById(postId)
+        if (!canView(viewerMemberId, post.authorMemberId, targetIdsOf(postId))) {
+            throw ExpectedException("존재하지 않는 글입니다.", HttpStatus.NOT_FOUND)
+        }
+        return post
+    }
+
+    private fun findById(postId: Long): SharedPost =
+        sharedPostRepository.findById(postId).orElseThrow {
+            ExpectedException("존재하지 않는 글입니다.", HttpStatus.NOT_FOUND)
+        }
+}
