@@ -11,7 +11,23 @@ class ParentQuestionSupportTest {
     private fun connection(
         counterpart: Long,
         relationType: RelationType,
-    ) = ConnectionResDto(id = counterpart, counterpartMemberId = counterpart, relationType = relationType, canShareDaily = true)
+        parentMemberId: Long? = if (relationType == RelationType.PARENT) counterpart else null,
+    ) = ConnectionResDto(
+        id = counterpart,
+        counterpartMemberId = counterpart,
+        relationType = relationType,
+        canShareDaily = true,
+        parentMemberId = parentMemberId,
+    )
+
+    @Test
+    fun `부모는 자녀에게 질문할 수 없다`() {
+        val e =
+            assertFailsWith<ExpectedException> {
+                requireAskable(parentMemberId = 2, connections = listOf(connection(2, RelationType.PARENT, parentMemberId = 1)))
+            }
+        assertEquals(HttpStatus.BAD_REQUEST, e.status)
+    }
 
     @Test
     fun `부모로 연결된 사람에게는 질문할 수 있다`() {

@@ -18,6 +18,14 @@ fun canonicalPair(
     memberB: Long,
 ): Pair<Long, Long> = if (memberA <= memberB) memberA to memberB else memberB to memberA
 
+/** 부모 초대는 자녀가 보낸다. 그래서 PARENT 초대를 수락한 사람이 부모다. */
+fun parentMemberIdOnAccept(
+    relationType: RelationType,
+    accepterId: Long,
+): Long? = if (relationType == RelationType.PARENT) accepterId else null
+
+fun ConnectionResDto.isCounterpartParent(): Boolean = relationType == RelationType.PARENT && parentMemberId == counterpartMemberId
+
 fun isInviteUsable(
     status: InviteStatus,
     expiresAt: Instant,

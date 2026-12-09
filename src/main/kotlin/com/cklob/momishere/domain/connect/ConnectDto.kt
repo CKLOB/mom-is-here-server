@@ -3,6 +3,7 @@ package com.cklob.momishere.domain.connect
 import jakarta.validation.constraints.NotNull
 import java.time.Instant
 
+/** relationType은 초대받는 사람이 초대한 사람에게 어떤 관계인지 나타낸다. PARENT면 수락한 사람이 부모가 된다. */
 data class CreateInviteReqDto(
     @field:NotNull(message = "relationType은 필수입니다.")
     val relationType: RelationType,
@@ -24,6 +25,8 @@ data class ConnectionResDto(
     val counterpartMemberId: Long,
     val relationType: RelationType,
     val canShareDaily: Boolean,
+    /** PARENT 연결에서 부모 쪽 회원. 다른 관계는 null이다. */
+    val parentMemberId: Long? = null,
 )
 
 fun ConnectionInvite.toResDto() =
