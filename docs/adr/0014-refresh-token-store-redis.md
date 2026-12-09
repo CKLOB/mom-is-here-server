@@ -13,7 +13,7 @@ ADR 0002는 refresh token을 해시로 PostgreSQL `refresh_token` 테이블에 �
 
 ## Decision
 
-- refresh token은 Redis에만 저장한다. `refresh_token` 테이블, 엔티티, 리포지토리는 없앤다 (`V36__drop_refresh_token.sql`).
+- refresh token은 Redis에만 저장한다. `refresh_token` 테이블, 엔티티, 리포지토리는 없앤다 (`V37__drop_refresh_token.sql`).
 - 의존성은 `org.springframework.boot:spring-boot-starter-data-redis` 하나를 추가한다 (버전은 Spring Boot가 관리, 클라이언트는 기본값 Lettuce). `StringRedisTemplate`만 쓰고 Redis 리포지토리는 끈다.
 - 키 구조
   - `auth:refresh-token:{토큰 SHA-256 해시}` = 회원 ID. TTL은 refresh token 만료 기간(`JWT_REFRESH_EXPIRATION_DAYS`, 기본 14일). 만료된 토큰은 Redis가 지운다.
