@@ -15,6 +15,9 @@ interface ChatService {
     fun send(reqDto: SendChatQuestionReqDto): ChatMessageResDto
 
     fun queryMessages(reqDto: QueryChatMessagesReqDto): List<ChatMessageResDto>
+
+    /** 본인 대화의 AI 답변 내용을 돌려준다. 다른 도메인이 AI 답변을 함께 보여줄 때 쓴다. */
+    fun findAiAnswer(reqDto: FindAiAnswerReqDto): String
 }
 
 @Service
@@ -63,6 +66,19 @@ class ChatServiceImpl(
     override fun queryMessages(reqDto: QueryChatMessagesReqDto): List<ChatMessageResDto> {
         checkOwner(reqDto.conversationId, reqDto.memberId)
         return aiMessageRepository.findAllByConversationIdOrderByIdAsc(reqDto.conversationId).map { it.toResDto() }
+    }
+
+    @Transactional(readOnly = true)
+    override fun findAiAnswer(reqDto: FindAiAnswerReqDto): String {
+        val message =
+            aiMessageRepository
+                .findById(reqDto.messageId)
+                .filter { it.role == ChatRole.ASSISTANT }
+                .orElseThrow { ExpectedException("AI 답변을 찾을 수 없습니다.", HttpStatus.NOT_FOUND) }
+        if (!aiConversationRepository.existsByIdAndMemberId(message.conversationId, reqDto.memberId)) {
+            throw ExpectedException("AI 답변을 찾을 수 없습니다.", HttpStatus.NOT_FOUND)
+        }
+        return message.content
     }
 
     // 다른 사용자의 대화는 있는지도 드러내지 않도록 404로 응답한다.

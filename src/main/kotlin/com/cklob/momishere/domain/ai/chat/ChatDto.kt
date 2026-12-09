@@ -32,6 +32,11 @@ data class QueryChatMessagesReqDto(
     val conversationId: Long,
 )
 
+data class FindAiAnswerReqDto(
+    val memberId: Long,
+    val messageId: Long,
+)
+
 data class ChatMessageResDto(
     val id: Long,
     val conversationId: Long,
