@@ -14,7 +14,7 @@ import org.springframework.web.bind.annotation.RestController
 class MemberController(
     private val authService: AuthService,
 ) {
-    @Operation(summary = "회원 탈퇴", description = "회원 데이터와 보유한 refreshToken을 모두 삭제합니다.")
+    @Operation(summary = "회원 탈퇴", description = "회원 데이터와 보유한 refreshToken을 모두 삭제합니다. Apple은 토큰을 철회하고 카카오는 앱 연결을 끊습니다.")
     @DeleteMapping("/me")
     fun withdraw(
         @AuthenticationPrincipal memberId: Long,

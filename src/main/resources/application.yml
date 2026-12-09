@@ -48,6 +48,27 @@ jwt:
   access-token-expiration-minutes: ${JWT_ACCESS_EXPIRATION_MINUTES:30}
   refresh-token-expiration-days: ${JWT_REFRESH_EXPIRATION_DAYS:14}
 
+# OAuth 로그인 (ADR 0012). 값은 환경 변수로만 넣는다. 설정 방법은 docs/setup/oauth-login.md.
+# client-ids는 ID 토큰의 aud로 받아들일 값이다. 쉼표로 여러 개를 넣는다. 비어 있는 공급자로 로그인하면 503이다.
+oauth:
+  google:
+    # iOS·Android·웹 OAuth 클라이언트 ID
+    client-ids: ${GOOGLE_CLIENT_IDS:}
+  kakao:
+    # 네이티브 앱 키
+    client-ids: ${KAKAO_CLIENT_IDS:}
+    # 탈퇴할 때 연결 끊기에 쓴다. 비어 있으면 건너뛴다.
+    admin-key: ${KAKAO_ADMIN_KEY:}
+  apple:
+    # 첫 값이 앱 번들 ID다.
+    client-ids: ${APPLE_CLIENT_IDS:}
+    # 아래 셋은 탈퇴할 때 Apple 토큰 철회에 쓴다. 비어 있으면 건너뛴다.
+    team-id: ${APPLE_TEAM_ID:}
+    key-id: ${APPLE_KEY_ID:}
+    private-key: ${APPLE_PRIVATE_KEY:}
+  # 음성 클로닝 등록 같은 민감한 작업에서 다시 로그인한 ID 토큰을 받아들이는 시간
+  reauth-max-age: ${OAUTH_REAUTH_MAX_AGE:5m}
+
 knowhow:
   tip:
     # 운영자 팁 검토 API(/v1/admin/tips). 운영자 권한이 아직 없어 기본은 꺼 둔다. 켜면 로그인한 모든 회원이 호출할 수 있다.
