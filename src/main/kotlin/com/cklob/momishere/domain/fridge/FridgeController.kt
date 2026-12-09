@@ -51,11 +51,11 @@ class FridgeController(
 
     @Operation(
         summary = "요리 추천",
-        description = "재료 목록으로 만들 수 있는 요리를 찾습니다. 사진 없이 수동으로 입력한 재료로도 쓸 수 있습니다.",
+        description = "재료 목록으로 만들 수 있는 요리를 찾습니다. 가족이 승인한 레시피를 먼저 주고, 남는 자리는 공통 요리 지식으로 채웁니다. 사진 없이 수동으로 입력한 재료로도 쓸 수 있습니다.",
     )
     @PostMapping("/recommendations")
     fun recommend(
         @AuthenticationPrincipal memberId: Long,
         @Valid @RequestBody reqDto: RecommendRecipeReqDto,
-    ): List<RecipeRecommendationResDto> = fridgeService.recommend(reqDto.ingredients)
+    ): List<RecipeRecommendationResDto> = fridgeService.recommend(memberId, reqDto.ingredients)
 }
