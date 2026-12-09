@@ -16,7 +16,12 @@ management:
       exposure:
         include: health
 
+jwt:
+  secret: ${JWT_SECRET:local-development-only-secret-key-please-rotate-before-production-32bytes}
+  access-token-expiration-minutes: ${JWT_ACCESS_EXPIRATION_MINUTES:30}
+  refresh-token-expiration-days: ${JWT_REFRESH_EXPIRATION_DAYS:14}
+
 knowhow:
   tip:
-    # 운영자 팁 검토 API(/v1/admin/tips). 인증이 없으므로 기본은 꺼 둔다. #6에서 운영자 권한으로 바꾼다.
+    # 운영자 팁 검토 API(/v1/admin/tips). 운영자 권한이 아직 없어 기본은 꺼 둔다. 켜면 로그인한 모든 회원이 호출할 수 있다.
     review-api-enabled: ${TIP_REVIEW_API_ENABLED:false}
