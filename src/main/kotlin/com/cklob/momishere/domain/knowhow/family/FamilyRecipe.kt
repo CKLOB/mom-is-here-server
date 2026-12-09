@@ -1,0 +1,38 @@
+package com.cklob.momishere.domain.knowhow.family
+
+import jakarta.persistence.Column
+import jakarta.persistence.Entity
+import jakarta.persistence.EnumType
+import jakarta.persistence.Enumerated
+import jakarta.persistence.GeneratedValue
+import jakarta.persistence.GenerationType
+import jakarta.persistence.Id
+import jakarta.persistence.Table
+import java.time.Instant
+
+/** 가족이 등록한 레시피나 생활 팁. 연결된 가족 한 명이 승인하면 추천에 쓰인다. */
+@Entity
+@Table(name = "family_recipe")
+class FamilyRecipe(
+    @Column(nullable = false)
+    val authorMemberId: Long,
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 10)
+    val kind: FamilyRecipeKind,
+    @Column(nullable = false, length = 200)
+    val title: String,
+    @Column(nullable = false, columnDefinition = "text")
+    val body: String,
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 10)
+    var status: ApprovalStatus = ApprovalStatus.PENDING,
+    @Column
+    var reviewedByMemberId: Long? = null,
+    @Column
+    var reviewedAt: Instant? = null,
+    @Column(nullable = false)
+    val createdAt: Instant = Instant.now(),
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    val id: Long? = null,
+)
