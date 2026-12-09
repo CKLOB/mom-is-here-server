@@ -46,6 +46,8 @@ data class AppleProperties(
     val keyId: String = "",
     /** .p8 파일 내용(PEM). 줄바꿈은 \n으로 넣어도 된다. 비어 있으면 탈퇴 시 Apple 철회를 건너뛴다. */
     val privateKey: String = "",
+    /** refresh token을 암호화하는 AES-256 키(32바이트)의 base64. 비어 있으면 refresh token을 저장하지 않는다. */
+    val refreshTokenKey: String = "",
     val jwkSetUri: String = "https://appleid.apple.com/auth/keys",
     val baseUrl: String = "https://appleid.apple.com",
 ) {
