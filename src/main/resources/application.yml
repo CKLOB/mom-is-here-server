@@ -53,7 +53,7 @@ jwt:
   access-token-expiration-minutes: ${JWT_ACCESS_EXPIRATION_MINUTES:30}
   refresh-token-expiration-days: ${JWT_REFRESH_EXPIRATION_DAYS:14}
 
-# OAuth 로그인 (ADR 0012). 값은 환경 변수로만 넣는다. 설정 방법은 docs/setup/oauth-login.md.
+# OAuth 로그인 (ADR 0013). 값은 환경 변수로만 넣는다. 설정 방법은 docs/setup/oauth-login.md.
 # client-ids는 ID 토큰의 aud로 받아들일 값이다. 쉼표로 여러 개를 넣는다. 비어 있는 공급자로 로그인하면 503이다.
 oauth:
   google:

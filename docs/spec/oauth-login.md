@@ -1,6 +1,6 @@
 # OAuth 로그인 명세 (Google · 카카오 · Apple)
 
-서버와 앱이 맞춰야 하는 동작과 API 계약이다. 결정 배경은 [ADR 0012](../adr/0012-oauth-only-login.md), 콘솔 등록·키·환경 변수 같은 준비 작업은 [setup/oauth-login.md](../setup/oauth-login.md).
+서버와 앱이 맞춰야 하는 동작과 API 계약이다. 결정 배경은 [ADR 0013](../adr/0013-oauth-only-login.md), 콘솔 등록·키·환경 변수 같은 준비 작업은 [setup/oauth-login.md](../setup/oauth-login.md).
 
 ## 1. 범위
 

@@ -1,4 +1,4 @@
--- 로그인을 OAuth(Google·카카오·Apple)로만 받는다 (ADR 0012). 비밀번호를 없애고, 회원은 공급자 계정으로 식별한다.
+-- 로그인을 OAuth(Google·카카오·Apple)로만 받는다 (ADR 0013). 비밀번호를 없애고, 회원은 공급자 계정으로 식별한다.
 -- 이전에 이메일·비밀번호로 가입한 회원 행은 지우지 않는다. 연결된 공급자 계정이 없어 다시 로그인할 수 없다.
 ALTER TABLE member DROP COLUMN password_hash;
 ALTER TABLE member DROP CONSTRAINT member_email_key;

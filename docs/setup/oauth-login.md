@@ -1,6 +1,6 @@
 # OAuth 로그인 준비 계획서 (Google · 카카오 · Apple)
 
-코드 밖에서 사람이 해야 하는 일을 정리한다. 동작·API 명세는 [spec/oauth-login.md](../spec/oauth-login.md), 결정 배경은 [ADR 0012](../adr/0012-oauth-only-login.md), 서버 작업은 #72, 앱 화면은 CKLOB/mom-is-here-app#9.
+코드 밖에서 사람이 해야 하는 일을 정리한다. 동작·API 명세는 [spec/oauth-login.md](../spec/oauth-login.md), 결정 배경은 [ADR 0013](../adr/0013-oauth-only-login.md), 서버 작업은 #72, 앱 화면은 CKLOB/mom-is-here-app#9.
 
 - 서버 PR: 로그인 API, 토큰 검증, 탈퇴 시 연결 끊기까지 끝났다. **아래 값이 들어가야 실제로 로그인된다.**
 - 앱 PR: 화면(퍼블리싱)만 바꿨다. SDK 연동과 API 연결은 5단계에서 한다.
@@ -117,7 +117,7 @@
   | `OAUTH_REAUTH_MAX_AGE` (선택)                  | 기본 `5m`                     |           |
 
 - [ ] 서버가 바깥으로 HTTPS 요청을 보낼 수 있어야 한다: `www.googleapis.com`, `kauth.kakao.com`, `kapi.kakao.com`, `appleid.apple.com`
-- [ ] DB 마이그레이션 `V33__switch_member_to_oauth.sql`이 적용된다. `member.password_hash`가 지워지고, **기존 이메일 가입 회원은 로그인할 수 없게 된다.** 개발·스테이징 DB의 테스트 회원은 지워도 되는지 팀에서 확인 후 정리한다.
+- [ ] DB 마이그레이션 `V35__switch_member_to_oauth.sql`이 적용된다. `member.password_hash`가 지워지고, **기존 이메일 가입 회원은 로그인할 수 없게 된다.** 개발·스테이징 DB의 테스트 회원은 지워도 되는지 팀에서 확인 후 정리한다.
 - [ ] 다른 열린 PR과 마이그레이션(V32)·ADR(0011) 번호가 겹치지 않는지 머지 순서에 맞춰 확인한다.
 
 ## 7. 약관·개인정보·스토어
