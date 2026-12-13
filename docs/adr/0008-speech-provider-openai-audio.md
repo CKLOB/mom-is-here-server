@@ -1,6 +1,6 @@
 # 0008. 음성 STT·TTS 공급자로 OpenAI 오디오 API 사용
 
-- 상태: 제안
+- 상태: Superseded by [0015](0015-server-ai-role-split.md)
 - 날짜: 2026-12-08
 
 ## Context
