@@ -1,0 +1,150 @@
+package com.cklob.momishere.global.ai
+
+import com.cklob.momishere.global.ai.client.infrastructure.Serializer
+import com.cklob.momishere.global.ai.client.models.Problem
+import com.cklob.momishere.global.exception.ExpectedException
+import org.slf4j.LoggerFactory
+import org.springframework.boot.context.properties.ConfigurationProperties
+import org.springframework.boot.context.properties.EnableConfigurationProperties
+import org.springframework.context.annotation.Configuration
+import org.springframework.http.HttpHeaders
+import org.springframework.http.HttpStatus
+import org.springframework.http.client.JdkClientHttpRequestFactory
+import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter
+import org.springframework.stereotype.Component
+import org.springframework.web.client.ResourceAccessException
+import org.springframework.web.client.RestClient
+import org.springframework.web.client.RestClientException
+import org.springframework.web.client.RestClientResponseException
+import java.net.SocketTimeoutException
+import java.net.http.HttpClient
+import java.net.http.HttpConnectTimeoutException
+import java.net.http.HttpTimeoutException
+import java.time.Duration
+import java.util.UUID
+
+/** AI 서비스(mom-is-here-ai) 연결 설정 (ai ADR 0002 §2). 값은 환경 변수로만 넣는다. */
+@ConfigurationProperties("ai.service")
+data class AiServiceProperties(
+    val baseUrl: String = "",
+    val serviceToken: String = "",
+    val connectTimeout: Duration = Duration.ofSeconds(2),
+    // LLM 응답을 기다리는 시간이다. AI 서비스가 제공자 타임아웃(504)을 먼저 돌려줄 수 있게 넉넉히 둔다.
+    val readTimeout: Duration = Duration.ofSeconds(60),
+    // 통화 티켓 서명 키. 서비스 토큰과 다른 값이어야 한다.
+    val callTicketSecret: String = "",
+    val callTicketTtl: Duration = Duration.ofSeconds(60),
+)
+
+@Configuration
+@EnableConfigurationProperties(AiServiceProperties::class)
+class AiServiceConfig
+
+/**
+ * AI 서비스를 생성 클라이언트(`global.ai.client.apis`)로 부른다.
+ *
+ * 사용: `aiServiceClient.call(memberId) { NagsApi(it).createNagV1NagsPost(request) }`.
+ * 서비스 토큰·`X-User-Id`·`X-Request-Id`를 붙이고, Problem Details의 `code`·`retryable`로 ExpectedException을 만든다.
+ * AI_BASE_URL이나 AI_SERVICE_TOKEN이 비어 있으면 503이다.
+ */
+@Component
+class AiServiceClient(
+    builder: RestClient.Builder,
+    properties: AiServiceProperties,
+) {
+    private val log = LoggerFactory.getLogger(javaClass)
+
+    private val restClient: RestClient? =
+        if (properties.baseUrl.isBlank() || properties.serviceToken.isBlank()) {
+            null
+        } else {
+            val httpClient = HttpClient.newBuilder().connectTimeout(properties.connectTimeout).build()
+            builder
+                .baseUrl(properties.baseUrl)
+                .defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer ${properties.serviceToken}")
+                .requestFactory(JdkClientHttpRequestFactory(httpClient).apply { setReadTimeout(properties.readTimeout) })
+                // 생성 Serializer로 주고받는다: null 필드를 빼고(AI는 null을 받지 않는 기본값 필드가 있다) 모르는 필드는 무시한다(ai ADR 0002 §7).
+                .messageConverters { converters ->
+                    converters.removeIf { it is MappingJackson2HttpMessageConverter }
+                    converters.add(MappingJackson2HttpMessageConverter(Serializer.jacksonObjectMapper))
+                }.build()
+        }
+
+    // ponytail: 재시도 없이 한 번만 부른다. retryable 오류가 잦으면 여기서 짧은 재시도를 붙인다.
+    fun <T> call(
+        userId: Long,
+        request: (RestClient) -> T,
+    ): T {
+        val base =
+            restClient ?: run {
+                log.warn("AI_BASE_URL or AI_SERVICE_TOKEN is not set")
+                throw unavailable()
+            }
+        val requestId = UUID.randomUUID().toString()
+        val client =
+            base
+                .mutate()
+                .defaultHeader(USER_ID_HEADER, userId.toString())
+                .defaultHeader(REQUEST_ID_HEADER, requestId)
+                .build()
+        return try {
+            request(client)
+        } catch (e: RestClientResponseException) {
+            throw fromProblem(e, requestId)
+        } catch (e: ResourceAccessException) {
+            log.warn("AI service call failed requestId={}", requestId, e)
+            // 연결 타임아웃은 AI 서비스가 내려간 것으로 보고 503, 응답 대기 타임아웃은 504다.
+            val cause = e.cause
+            throw if (cause !is HttpConnectTimeoutException &&
+                (cause is SocketTimeoutException || cause is HttpTimeoutException)
+            ) {
+                timeout()
+            } else {
+                unavailable()
+            }
+        } catch (e: RestClientException) {
+            // 응답 본문을 모델로 읽지 못한 경우 등. 계약이 어긋난 것이다.
+            log.error("AI service response error requestId={}", requestId, e)
+            throw failed()
+        }
+    }
+
+    private fun fromProblem(
+        e: RestClientResponseException,
+        requestId: String,
+    ): ExpectedException {
+        val problem = runCatching { e.getResponseBodyAs(Problem::class.java) }.getOrNull()
+        log.warn(
+            "AI service error status={} code={} retryable={} requestId={}",
+            e.statusCode.value(),
+            problem?.code,
+            problem?.retryable,
+            requestId,
+        )
+        if (problem == null) {
+            // 게이트웨이처럼 AI 서비스 앞단이 Problem Details 없이 응답한 경우
+            return if (e.statusCode.value() in RETRYABLE_STATUS) unavailable() else failed()
+        }
+        return when {
+            problem.code == "CONTENT_BLOCKED" ->
+                ExpectedException("요청한 내용은 처리할 수 없습니다. 내용을 바꿔 다시 시도해 주세요.", HttpStatus.UNPROCESSABLE_ENTITY)
+            problem.code == "UPSTREAM_TIMEOUT" -> timeout()
+            problem.retryable -> unavailable()
+            else -> failed()
+        }
+    }
+
+    private fun unavailable() = ExpectedException("AI 서비스를 잠시 사용할 수 없습니다. 잠시 후 다시 시도해 주세요.", HttpStatus.SERVICE_UNAVAILABLE)
+
+    private fun timeout() = ExpectedException("AI 응답이 지연되고 있습니다. 잠시 후 다시 시도해 주세요.", HttpStatus.GATEWAY_TIMEOUT)
+
+    private fun failed() = ExpectedException("AI 처리에 실패했습니다. 잠시 후 다시 시도해 주세요.", HttpStatus.BAD_GATEWAY)
+
+    companion object {
+        const val USER_ID_HEADER = "X-User-Id"
+        const val REQUEST_ID_HEADER = "X-Request-Id"
+
+        // 429 요청 한도 초과, 502·503·504 게이트웨이·일시 장애
+        private val RETRYABLE_STATUS = setOf(429, 502, 503, 504)
+    }
+}
