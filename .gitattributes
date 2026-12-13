@@ -1,0 +1,2 @@
+# CRLF로 체크아웃되면 Docker 빌드에서 쉘 스크립트의 shebang이 깨진다 (Windows core.autocrlf=true 환경).
+gradlew text eol=lf
