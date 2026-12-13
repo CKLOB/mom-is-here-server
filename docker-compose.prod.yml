@@ -1,0 +1,29 @@
+# 운영(cklob 서버) 전용 compose. 로컬 개발은 docker-compose.yml을 쓴다.
+# 같은 디렉터리에 .env 파일이 있어야 한다 (docs/setup/deploy.md, .env.example 참고).
+services:
+  app:
+    image: ghcr.io/cklob/mom-is-here-server:latest
+    env_file: .env
+    ports:
+      - "8080:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: ${DB_USERNAME}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_DB: ${DB_NAME:-momishere}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME}"]
+      interval: 10s
+      retries: 5
+    restart: unless-stopped
+
+volumes:
+  db-data:
