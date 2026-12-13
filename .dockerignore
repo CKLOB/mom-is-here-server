@@ -1,0 +1,10 @@
+.git
+.gradle
+build
+.idea
+.kotlin
+.env*
+.agents
+.claude
+.codex
+docs

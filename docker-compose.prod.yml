@@ -1,0 +1,52 @@
+# 운영 배포: 인스턴스 한 대에 server · PostgreSQL · Redis를 컨테이너로 나눠 띄운다.
+# 절차는 docs/setup/deploy.md. 값은 같은 폴더의 .env에서 읽는다 (.env.prod.example 참고).
+services:
+  server:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DB_URL: jdbc:postgresql://db:5432/${POSTGRES_DB:-momishere}
+      DB_USERNAME: ${POSTGRES_USER:-momishere}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD를 .env에 넣어야 한다}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET을 .env에 넣어야 한다}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+    ports:
+      - "${HOST_PORT:-8080}:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  # ponytail: AI 서비스가 붙을 때(ai#54) pgvector가 필요해서 처음부터 pgvector 이미지를 쓴다. postgres:17과 호환된다
+  db:
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-momishere}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD를 .env에 넣어야 한다}
+      POSTGRES_DB: ${POSTGRES_DB:-momishere}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER}"]
+      interval: 10s
+      retries: 5
+
+  # refresh token 저장소 (ADR 0014). 인스턴스 안에서만 접근하므로 비밀번호 없이 둔다
+  redis:
+    image: redis:8
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      retries: 5
+
+volumes:
+  db-data:
+  redis-data:
