@@ -16,6 +16,7 @@ import org.slf4j.LoggerFactory
 import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
+import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -113,7 +114,7 @@ class BriefingServiceImpl(
             )
         val response =
             try {
-                aiServiceClient.call(memberId) { BriefingsApi(it).createBriefingV1BriefingsPost(request) }
+                aiServiceClient.call(memberId, AI_READ_TIMEOUT) { BriefingsApi(it).createBriefingV1BriefingsPost(request) }
             } catch (e: Exception) {
                 log.warn("AI briefing failed, using rule result memberId={}", memberId, e)
                 return null
@@ -205,5 +206,8 @@ class BriefingServiceImpl(
         // briefing_item 열 길이
         const val TITLE_MAX = 100
         const val REASON_MAX = 300
+
+        // 응답이 늦으면 기다리지 않고 규칙 결과로 대체한다.
+        val AI_READ_TIMEOUT: Duration = Duration.ofSeconds(10)
     }
 }

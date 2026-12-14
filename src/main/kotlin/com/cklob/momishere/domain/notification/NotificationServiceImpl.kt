@@ -9,6 +9,7 @@ import com.cklob.momishere.global.ai.client.models.NagSituation
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
+import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
@@ -114,7 +115,7 @@ class NotificationServiceImpl(
                     style = aiStyleService.get(GetAiStyleReqDto(memberId)).style.toNagStyle(),
                     intensity = intensity.toNagIntensity(),
                 )
-            aiServiceClient.call(memberId) { NagsApi(it).createNagV1NagsPost(request) }.text.ifBlank { fallback }
+            aiServiceClient.call(memberId, AI_READ_TIMEOUT) { NagsApi(it).createNagV1NagsPost(request) }.text.ifBlank { fallback }
         } catch (e: Exception) {
             log.warn("AI nag failed, using template memberId={}", memberId, e)
             fallback
@@ -124,4 +125,9 @@ class NotificationServiceImpl(
     private fun findOrCreateSetting(memberId: Long): NotificationSetting =
         notificationSettingRepository.findByMemberId(memberId)
             ?: notificationSettingRepository.save(NotificationSetting(memberId = memberId))
+
+    private companion object {
+        // 매시 스케줄러가 회원 수만큼 밀리지 않게 짧게 기다리고 템플릿 문구로 대체한다.
+        val AI_READ_TIMEOUT: Duration = Duration.ofSeconds(10)
+    }
 }
