@@ -1,12 +1,13 @@
 package com.cklob.momishere.domain.ai.clone
 
-import com.cklob.momishere.domain.ai.chat.ClaudeClient
-import com.cklob.momishere.domain.ai.chat.LlmMessage
 import com.cklob.momishere.domain.connect.ConnectService
 import com.cklob.momishere.domain.connect.RelationType
 import com.cklob.momishere.domain.connect.isCounterpartParent
 import com.cklob.momishere.domain.consent.ConsentService
 import com.cklob.momishere.domain.consent.ConsentType
+import com.cklob.momishere.global.ai.AiServiceClient
+import com.cklob.momishere.global.ai.client.apis.CloneApi
+import com.cklob.momishere.global.ai.client.models.ProfileDraftRequest
 import com.cklob.momishere.global.exception.ExpectedException
 import org.springframework.data.repository.findByIdOrNull
 import org.springframework.http.HttpStatus
@@ -21,7 +22,7 @@ class CloneServiceImpl(
     private val cloneInterviewAnswerRepository: CloneInterviewAnswerRepository,
     private val connectService: ConnectService,
     private val consentService: ConsentService,
-    private val claudeClient: ClaudeClient,
+    private val aiServiceClient: AiServiceClient,
     private val transactionTemplate: TransactionTemplate,
 ) : CloneService {
     @Transactional
@@ -37,7 +38,10 @@ class CloneServiceImpl(
         if (parentCloneRepository.existsByChildIdAndParentIdAndStatusNot(reqDto.childId, parentId, CloneStatus.RELEASED)) {
             throw ExpectedException("이미 진행 중인 클론이 있습니다.", HttpStatus.CONFLICT)
         }
-        return parentCloneRepository.save(ParentClone(childId = reqDto.childId, parentId = parentId)).toResDto()
+        return parentCloneRepository
+            .save(
+                ParentClone(childId = reqDto.childId, parentId = parentId, parentLabel = reqDto.parentLabel),
+            ).toResDto()
     }
 
     override fun list(reqDto: ListClonesReqDto): List<CloneResDto> =
@@ -76,7 +80,7 @@ class CloneServiceImpl(
         return clone.toInterviewResDto()
     }
 
-    // LLM 호출은 수십 초 걸릴 수 있어 트랜잭션 밖에서 하고, 저장만 트랜잭션으로 묶는다.
+    // AI 서비스 호출은 수십 초 걸릴 수 있어 트랜잭션 밖에서 하고, 저장만 트랜잭션으로 묶는다.
     override fun generateProfile(reqDto: CloneTargetReqDto): CloneProfileResDto {
         val clone = findAsParent(reqDto)
         nextStatus(clone.status, CloneAction.GENERATE_PROFILE)
@@ -84,8 +88,11 @@ class CloneServiceImpl(
         if (answers.isEmpty()) {
             throw ExpectedException("인터뷰 질문에 먼저 답해 주세요.", HttpStatus.BAD_REQUEST)
         }
-        val json = claudeClient.askJson(PROFILE_SYSTEM_PROMPT, listOf(LlmMessage("user", buildProfileUserTurn(answers))), PROFILE_SCHEMA)
-        val items = groundProfileItems(parseProfileDraft(json), answers.associate { it.questionNo to it.answer })
+        val draft =
+            aiServiceClient.call(
+                reqDto.memberId,
+            ) { CloneApi(it).profileDraftV1CloneProfileDraftPost(ProfileDraftRequest(toInterviewTurns(answers))) }
+        val items = groundProfileItems(toDraftItems(draft, answers), answers.associate { it.questionNo to it.answer })
         if (items.isEmpty()) {
             throw ExpectedException("답변에서 프로필 항목을 만들지 못했습니다. 답변을 조금 더 자세히 적어 주세요.", HttpStatus.UNPROCESSABLE_ENTITY)
         }
@@ -121,8 +128,11 @@ class CloneServiceImpl(
         cloneInterviewAnswerRepository.deleteAllByCloneId(requireNotNull(clone.id))
     }
 
-    override fun findUsableProfile(reqDto: FindUsableProfileReqDto): List<CloneProfileItem> {
-        val clone = parentCloneRepository.findByIdOrNull(reqDto.cloneId) ?: return emptyList()
+    override fun findUsableProfile(reqDto: FindUsableProfileReqDto): List<CloneProfileItem> =
+        findUsableClone(reqDto)?.profile ?: emptyList()
+
+    override fun findUsableClone(reqDto: FindUsableProfileReqDto): UsableClone? {
+        val clone = parentCloneRepository.findByIdOrNull(reqDto.cloneId) ?: return null
         val usable =
             clone.childId == reqDto.childId &&
                 clone.status == CloneStatus.ACTIVE &&
@@ -131,7 +141,7 @@ class CloneServiceImpl(
                 connectService.listConnections(clone.childId).any {
                     it.counterpartMemberId == clone.parentId && it.relationType == RelationType.PARENT
                 }
-        return if (usable) clone.approvedProfile else emptyList()
+        return if (usable) UsableClone(clone.parentId, clone.parentLabel, clone.approvedProfile) else null
     }
 
     // 참여하지 않은 클론은 있는지도 드러내지 않도록 404로 응답한다.

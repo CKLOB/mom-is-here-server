@@ -1,5 +1,10 @@
 package com.cklob.momishere.domain.ai.clone
 
+import com.cklob.momishere.global.ai.client.models.InterviewTurn
+import com.cklob.momishere.global.ai.client.models.ParentProfile
+import com.cklob.momishere.global.ai.client.models.ParentProfileItem
+import com.cklob.momishere.global.ai.client.models.ProfileDraft
+import com.cklob.momishere.global.ai.client.models.ProfileItem
 import com.cklob.momishere.global.exception.ExpectedException
 import org.springframework.http.HttpStatus
 
@@ -46,7 +51,56 @@ val INTERVIEW_QUESTIONS =
 fun findInterviewQuestion(no: Int): InterviewQuestion =
     INTERVIEW_QUESTIONS.find { it.no == no } ?: throw ExpectedException("존재하지 않는 인터뷰 질문입니다.", HttpStatus.NOT_FOUND)
 
-/** LLM이 인터뷰 답변에서 뽑은 프로필 항목 후보. 아직 부모 답변과 대조하지 않았다. */
+/** 승인된 프로필 항목을 AI 서비스 `ParentProfile`로 바꾼다. 항목 `quotes`에는 부모 답변 원문 인용만 담는다. 항목이 없으면 null이다. */
+fun buildParentProfile(
+    label: ParentLabel,
+    items: List<CloneProfileItem>,
+): ParentProfile? {
+    if (items.isEmpty()) return null
+
+    fun pick(category: ProfileCategory) =
+        items
+            .filter { it.category == category }
+            .map { ParentProfileItem(id = it.id.toString(), text = it.summary, quotes = listOf(it.quote)) }
+    return ParentProfile(
+        label = if (label == ParentLabel.MOM) ParentProfile.Label.엄마 else ParentProfile.Label.아빠,
+        lifestyleTips = pick(ProfileCategory.LIFESTYLE),
+        advice = pick(ProfileCategory.ADVICE),
+        expressionTraits = pick(ProfileCategory.EXPRESSION),
+    )
+}
+
+fun toInterviewTurns(answers: List<CloneInterviewAnswer>): List<InterviewTurn> =
+    answers.map {
+        InterviewTurn(question = it.question, answer = it.answer)
+    }
+
+// ponytail: 한 항목의 인용이 여럿이어도 첫 번째 근거 인용 하나만 남긴다. 프로필 항목이 인용 하나만 담는다.
+
+/**
+ * AI 서비스 프로필 초안을 항목 후보로 바꾼다. 항목마다 부모 답변에 그대로 있는 첫 인용을 쓰고, 그 답변의 번호를 붙인다.
+ * 어느 답변에도 없는 인용만 있는 항목은 버린다.
+ */
+fun toDraftItems(
+    draft: ProfileDraft,
+    answers: List<CloneInterviewAnswer>,
+): List<DraftProfileItem> {
+    fun of(
+        category: ProfileCategory,
+        items: List<ProfileItem>,
+    ) = items.mapNotNull { item ->
+        item.quotes.firstNotNullOfOrNull { quote ->
+            val trimmed = quote.trim()
+            answers.find { it.answer.contains(trimmed) }?.takeIf { trimmed.isNotEmpty() }?.let {
+                DraftProfileItem(category = category, summary = item.text, quote = trimmed, questionNo = it.questionNo)
+            }
+        }
+    }
+    return of(ProfileCategory.LIFESTYLE, draft.lifestyleTips) + of(ProfileCategory.ADVICE, draft.advice) +
+        of(ProfileCategory.EXPRESSION, draft.expressionTraits)
+}
+
+/** 인터뷰 답변에서 뽑은 프로필 항목 후보. 아직 부모 답변과 대조하지 않았다. */
 data class DraftProfileItem(
     val category: ProfileCategory,
     val summary: String,

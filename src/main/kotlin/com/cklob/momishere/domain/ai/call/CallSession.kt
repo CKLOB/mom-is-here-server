@@ -2,11 +2,11 @@ package com.cklob.momishere.domain.ai.call
 
 import com.cklob.momishere.domain.ai.AiStyle
 import com.cklob.momishere.domain.ai.clone.CloneProfileItem
-import com.cklob.momishere.domain.ai.clone.ProfileCategory
+import com.cklob.momishere.domain.ai.clone.ParentLabel
+import com.cklob.momishere.domain.ai.clone.buildParentProfile
 import com.cklob.momishere.global.ai.client.models.CallContext
 import com.cklob.momishere.global.ai.client.models.CallTicket
 import com.cklob.momishere.global.ai.client.models.ParentProfile
-import com.cklob.momishere.global.ai.client.models.ParentProfileItem
 import com.cklob.momishere.global.exception.ExpectedException
 import org.springframework.http.HttpStatus
 import java.time.Duration
@@ -61,20 +61,7 @@ fun AiStyle.toCallStyle(): CallContext.Style =
 fun toParentProfile(
     persona: CallPersona,
     items: List<CloneProfileItem>,
-): ParentProfile? {
-    if (items.isEmpty()) return null
-
-    fun pick(category: ProfileCategory) =
-        items
-            .filter { it.category == category }
-            .map { ParentProfileItem(id = it.id.toString(), text = it.summary, quotes = listOf(it.quote)) }
-    return ParentProfile(
-        label = if (persona == CallPersona.MOM) ParentProfile.Label.엄마 else ParentProfile.Label.아빠,
-        lifestyleTips = pick(ProfileCategory.LIFESTYLE),
-        advice = pick(ProfileCategory.ADVICE),
-        expressionTraits = pick(ProfileCategory.EXPRESSION),
-    )
-}
+): ParentProfile? = buildParentProfile(if (persona == CallPersona.MOM) ParentLabel.MOM else ParentLabel.DAD, items)
 
 data class LatencySummary(
     val count: Int,

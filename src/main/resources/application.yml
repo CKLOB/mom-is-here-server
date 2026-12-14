@@ -52,10 +52,6 @@ ai:
   knowledge-index:
     # true로 띄우면 색인 전체 재구축 작업을 한 번 쌓는다. 끝나면 false로 되돌린다.
     rebuild: ${AI_KNOWLEDGE_INDEX_REBUILD:false}
-  anthropic:
-    # 키는 환경 변수로만 넣는다. 비어 있으면 AI 답변 API가 503으로 응답한다.
-    api-key: ${ANTHROPIC_API_KEY:}
-    model: ${ANTHROPIC_MODEL:claude-opus-5-5}
   voice-clone:
     # 등록한 음색(CLONED) 합성의 최근 24시간 한도. 넘으면 429다.
     rate-limit:

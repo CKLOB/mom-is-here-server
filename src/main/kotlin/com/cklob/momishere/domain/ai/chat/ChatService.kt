@@ -1,14 +1,21 @@
 package com.cklob.momishere.domain.ai.chat
 
+import com.cklob.momishere.domain.ai.AiStyleService
+import com.cklob.momishere.domain.ai.GetAiStyleReqDto
 import com.cklob.momishere.domain.ai.clone.CloneService
 import com.cklob.momishere.domain.ai.clone.FindUsableProfileReqDto
-import com.cklob.momishere.domain.knowhow.FindKnowledgeGroundingReqDto
-import com.cklob.momishere.domain.knowhow.KnowledgeService
+import com.cklob.momishere.domain.connect.ConnectService
+import com.cklob.momishere.global.ai.AiServiceClient
+import com.cklob.momishere.global.ai.client.infrastructure.Serializer
+import com.cklob.momishere.global.ai.client.models.ChatRequest
+import com.cklob.momishere.global.ai.client.models.Problem
 import com.cklob.momishere.global.exception.ExpectedException
 import org.springframework.http.HttpStatus
+import org.springframework.http.MediaType
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import org.springframework.transaction.support.TransactionTemplate
+import org.springframework.web.client.RestClient
 
 interface ChatService {
     /** 질문에 대한 AI 답변을 받아 질문과 답변을 함께 저장하고 답변 메시지를 돌려준다. */
@@ -24,23 +31,29 @@ interface ChatService {
 class ChatServiceImpl(
     private val aiConversationRepository: AiConversationRepository,
     private val aiMessageRepository: AiMessageRepository,
-    private val knowledgeService: KnowledgeService,
+    private val aiStyleService: AiStyleService,
     private val cloneService: CloneService,
-    private val claudeClient: ClaudeClient,
+    private val connectService: ConnectService,
+    private val aiServiceClient: AiServiceClient,
     private val transactionTemplate: TransactionTemplate,
 ) : ChatService {
-    // LLM 호출은 수십 초 걸릴 수 있어 트랜잭션 밖에서 하고, 저장만 트랜잭션으로 묶는다.
+    // AI 서비스 호출은 수십 초 걸릴 수 있어 트랜잭션 밖에서 하고, 저장만 트랜잭션으로 묶는다.
     override fun send(reqDto: SendChatQuestionReqDto): ChatMessageResDto {
         val history =
             reqDto.conversationId?.let {
                 checkOwner(it, reqDto.memberId)
-                toLlmHistory(aiMessageRepository.findTop20ByConversationIdOrderByIdDesc(it))
+                aiMessageRepository.findTop20ByConversationIdOrderByIdDesc(it)
             } ?: emptyList()
-        val documents = knowledgeService.findGrounding(FindKnowledgeGroundingReqDto(question = reqDto.question))
-        // 부모가 승인한 활성 클론의 프로필만 쓴다. 해제됐거나 동의가 철회됐으면 빈 목록이라 기본 AI로 답한다.
-        val family = reqDto.cloneId?.let { cloneService.findUsableProfile(FindUsableProfileReqDto(reqDto.memberId, it)) } ?: emptyList()
-        val answer =
-            claudeClient.ask(buildSystemPrompt(), history + LlmMessage("user", buildUserTurn(reqDto.question, documents, family)))
+        val style = aiStyleService.get(GetAiStyleReqDto(reqDto.memberId)).style
+        // 부모가 승인한 활성 클론의 프로필만 쓴다. 해제됐거나 동의가 철회됐으면 프로필 없이 기본 AI로 답한다.
+        val clone =
+            reqDto.cloneId
+                ?.let { cloneService.findUsableClone(FindUsableProfileReqDto(reqDto.memberId, it)) }
+                ?.let { ChatParent(it.parentId, it.profile, it.parentLabel) }
+        val parent = pickChatParent(clone, connectService.listConnections(reqDto.memberId))
+        val request = buildChatRequest(reqDto.question, history, style, parent)
+        val result = aiServiceClient.call(reqDto.memberId) { readChat(it, request) }
+        val family = parent?.profile.orEmpty()
 
         return requireNotNull(
             transactionTemplate.execute {
@@ -52,16 +65,45 @@ class ChatServiceImpl(
                         AiMessage(
                             conversationId = conversationId,
                             role = ChatRole.ASSISTANT,
-                            content = answer.answer,
-                            sources = citedSources(documents, answer.usedSourceIds),
-                            familySources = citedFamilySources(family, answer.usedProfileItemIds),
-                            cloneId = reqDto.cloneId.takeIf { family.isNotEmpty() },
-                            suggestedTasks = answer.suggestedTasks,
+                            content = result.answer,
+                            sources = toChatSources(result.done),
+                            familySources = citedFamilySources(family, result.done),
+                            cloneId = reqDto.cloneId.takeIf { request.parentProfile != null },
+                            suggestedTasks = result.done.taskCandidates.map { SuggestedTask(it.title, it.dueHint) },
+                            askParent = result.done.askParent?.let { AskParentSuggestion(it.question, it.reason) },
                         ),
                     ).toResDto(setOfNotNull(reqDto.cloneId))
             },
         )
     }
+
+    // SSE를 done까지 읽고 앱에는 동기 JSON으로 답한다. 스트림 도중 error 이벤트는 HTTP 오류와 같은 규칙으로 바꾼다.
+    private fun readChat(
+        client: RestClient,
+        request: ChatRequest,
+    ): ChatStreamResult =
+        requireNotNull(
+            client
+                .post()
+                .uri("/v1/chat")
+                .contentType(MediaType.APPLICATION_JSON)
+                .accept(MediaType.TEXT_EVENT_STREAM)
+                .body(request)
+                .exchange { _, response ->
+                    if (response.statusCode.isError) {
+                        val problem = runCatching { response.bodyTo(Problem::class.java) }.getOrNull()
+                        throw aiServiceClient.toException(response.statusCode.value(), problem)
+                    }
+                    response.body.bufferedReader().use {
+                        readChatStream(
+                            it,
+                            Serializer.jacksonObjectMapper,
+                            { problem -> aiServiceClient.toException(problem.status, problem) },
+                            ::invalidChatResponse,
+                        )
+                    }
+                },
+        )
 
     @Transactional(readOnly = true)
     override fun queryMessages(reqDto: QueryChatMessagesReqDto): List<ChatMessageResDto> {

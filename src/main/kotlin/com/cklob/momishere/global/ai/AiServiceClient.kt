@@ -165,18 +165,19 @@ class AiServiceClient(
     private fun fromProblem(
         e: RestClientResponseException,
         requestId: String,
+    ): ExpectedException =
+        toException(e.statusCode.value(), runCatching { e.getResponseBodyAs(Problem::class.java) }.getOrNull(), requestId)
+
+    /** AI 서비스 오류를 ExpectedException으로 바꾼다. HTTP 오류 응답과 SSE `error` 이벤트가 같은 규칙을 쓴다 (ai ADR 0002 §6). */
+    fun toException(
+        status: Int,
+        problem: Problem?,
+        requestId: String? = null,
     ): ExpectedException {
-        val problem = runCatching { e.getResponseBodyAs(Problem::class.java) }.getOrNull()
-        log.warn(
-            "AI service error status={} code={} retryable={} requestId={}",
-            e.statusCode.value(),
-            problem?.code,
-            problem?.retryable,
-            requestId,
-        )
+        log.warn("AI service error status={} code={} retryable={} requestId={}", status, problem?.code, problem?.retryable, requestId)
         if (problem == null) {
             // 게이트웨이처럼 AI 서비스 앞단이 Problem Details 없이 응답한 경우
-            return if (e.statusCode.value() in RETRYABLE_STATUS) unavailable() else failed()
+            return if (status in RETRYABLE_STATUS) unavailable() else failed()
         }
         return fromProblem(problem)
     }
@@ -194,7 +195,7 @@ class AiServiceClient(
 
     private fun timeout() = ExpectedException("AI 응답이 지연되고 있습니다. 잠시 후 다시 시도해 주세요.", HttpStatus.GATEWAY_TIMEOUT)
 
-    private fun failed() = ExpectedException("AI 처리에 실패했습니다. 잠시 후 다시 시도해 주세요.", HttpStatus.BAD_GATEWAY)
+    fun failed() = ExpectedException("AI 처리에 실패했습니다. 잠시 후 다시 시도해 주세요.", HttpStatus.BAD_GATEWAY)
 
     companion object {
         const val USER_ID_HEADER = "X-User-Id"

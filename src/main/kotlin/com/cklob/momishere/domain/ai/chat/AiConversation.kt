@@ -51,6 +51,9 @@ class AiMessage(
     @Column(nullable = false, columnDefinition = "jsonb")
     val familySources: List<FamilySource> = emptyList(),
     val cloneId: Long? = null,
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(columnDefinition = "jsonb")
+    val askParent: AskParentSuggestion? = null,
     @Column(nullable = false)
     val createdAt: Instant = Instant.now(),
     @Id
@@ -58,12 +61,18 @@ class AiMessage(
     val id: Long? = null,
 )
 
-/** AI 답변의 근거로 쓴 공통 생활 지식의 출처. */
+enum class SourceOrigin {
+    COMMON,
+    FAMILY,
+}
+
+/** AI 답변의 근거로 쓴 공통 생활 지식이나 가족이 승인한 팁·레시피의 출처. 새 답변은 확인 날짜를 받지 못해 null이다. */
 data class ChatSource(
     val title: String,
     val name: String,
     val url: String,
-    val lastVerifiedAt: LocalDate,
+    val lastVerifiedAt: LocalDate? = null,
+    val origin: SourceOrigin = SourceOrigin.COMMON,
 )
 
 /** AI 답변의 근거로 쓴 가족 지식. quote는 부모가 인터뷰에서 직접 하고 승인한 말이다. */
@@ -72,7 +81,15 @@ data class FamilySource(
     val quote: String,
 )
 
-// ponytail: 제안만 돌려주고 저장하지 않는다. 작업 저장은 #14에서 다룬다.
+// ponytail: 제안만 돌려주고 작업으로 저장하지 않는다. 작업 저장은 #14에서 다룬다.
 data class SuggestedTask(
     val title: String,
+    /** 답변에 나온 시점 표현 그대로다. 날짜 계산은 하지 않는다. */
+    val dueHint: String? = null,
+)
+
+/** 실제 부모에게 질문을 전달하자는 AI의 제안. 사용자가 승인한 뒤에만 보낸다. */
+data class AskParentSuggestion(
+    val question: String,
+    val reason: String,
 )
