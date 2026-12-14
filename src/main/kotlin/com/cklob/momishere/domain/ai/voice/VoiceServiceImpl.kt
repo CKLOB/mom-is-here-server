@@ -4,9 +4,15 @@ import org.springframework.stereotype.Service
 
 @Service
 class VoiceServiceImpl(
-    private val openAiSpeechClient: OpenAiSpeechClient,
+    private val aiSpeechClient: AiSpeechClient,
 ) : VoiceService {
-    override fun transcribe(reqDto: TranscribeVoiceReqDto): TranscriptResDto = TranscriptResDto(openAiSpeechClient.transcribe(reqDto.audio))
+    override fun transcribe(
+        memberId: Long,
+        reqDto: TranscribeVoiceReqDto,
+    ): TranscriptResDto = TranscriptResDto(aiSpeechClient.transcribe(memberId, reqDto.audio))
 
-    override fun synthesize(reqDto: SynthesizeSpeechReqDto): ByteArray = openAiSpeechClient.synthesize(reqDto.text.trim())
+    override fun synthesize(
+        memberId: Long,
+        reqDto: SynthesizeSpeechReqDto,
+    ): ByteArray = aiSpeechClient.synthesize(memberId, reqDto.text.trim())
 }
