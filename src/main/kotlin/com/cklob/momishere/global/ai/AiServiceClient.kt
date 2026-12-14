@@ -84,13 +84,15 @@ class AiServiceClient(
                 throw unavailable()
             }
         val requestId = UUID.randomUUID().toString()
-        val client =
+        val clientBuilder =
             base
                 .mutate()
                 .defaultHeader(USER_ID_HEADER, userId.toString())
                 .defaultHeader(REQUEST_ID_HEADER, requestId)
-                .apply { readTimeout?.let { requestFactory(JdkClientHttpRequestFactory(httpClient).apply { setReadTimeout(it) }) } }
-                .build()
+        if (readTimeout != null) {
+            clientBuilder.requestFactory(JdkClientHttpRequestFactory(httpClient).apply { setReadTimeout(readTimeout) })
+        }
+        val client = clientBuilder.build()
         return try {
             request(client)
         } catch (e: RestClientResponseException) {
