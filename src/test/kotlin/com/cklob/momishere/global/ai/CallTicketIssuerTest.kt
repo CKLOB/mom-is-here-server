@@ -1,6 +1,7 @@
 package com.cklob.momishere.global.ai
 
 import com.cklob.momishere.global.ai.client.models.CallContext
+import com.cklob.momishere.global.ai.client.models.CallTicket
 import com.cklob.momishere.global.exception.ExpectedException
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.fasterxml.jackson.module.kotlin.readValue
@@ -42,13 +43,21 @@ class CallTicketIssuerTest {
 
     @Test
     fun `AI 서비스가 검증하는 클레임으로 HS256 서명한다`() {
-        val issued = issuer.issue(userId = 7L, callSessionId = "call-1", context = context, voiceId = "voice123")
+        val issued =
+            issuer.issue(
+                userId = 7L,
+                callSessionId = "call-1",
+                context = context,
+                persona = CallTicket.Persona.MOM,
+                voiceId = "voice123",
+            )
 
         val (header, claims) = decode(issued.ticket)
         assertEquals("HS256", header["alg"])
         assertEquals("7", claims["sub"])
         assertEquals("call-1", claims["sid"])
         assertEquals("voice123", claims["voiceId"])
+        assertEquals("mom", claims["persona"])
         assertEquals(now.plusSeconds(60).epochSecond, (claims["exp"] as Number).toLong())
         assertEquals(now.plusSeconds(60), issued.expiresAt)
         val hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(issued.context.toByteArray()))
@@ -59,18 +68,19 @@ class CallTicketIssuerTest {
 
     @Test
     fun `티켓마다 jti가 다르다`() {
-        val first = decode(issuer.issue(7L, "call-1", context, null).ticket).second
-        val second = decode(issuer.issue(7L, "call-1", context, null).ticket).second
+        val first = decode(issuer.issue(7L, "call-1", context, null, null).ticket).second
+        val second = decode(issuer.issue(7L, "call-1", context, null, null).ticket).second
 
         assertNotEquals(first["jti"], second["jti"])
         assertEquals(false, first.containsKey("voiceId"))
+        assertEquals(false, first.containsKey("persona"))
     }
 
     @Test
     fun `서명 키가 비어 있으면 503이다`() {
         val unconfigured = CallTicketIssuer(AiServiceProperties())
 
-        val e = assertFailsWith<ExpectedException> { unconfigured.issue(7L, "call-1", context, null) }
+        val e = assertFailsWith<ExpectedException> { unconfigured.issue(7L, "call-1", context, null, null) }
         assertEquals(HttpStatus.SERVICE_UNAVAILABLE, e.status)
     }
 

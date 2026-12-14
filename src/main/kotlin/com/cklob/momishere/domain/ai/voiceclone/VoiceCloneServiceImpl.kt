@@ -76,6 +76,25 @@ class VoiceCloneServiceImpl(
     @Transactional
     fun onMemberWithdrawn(event: MemberWithdrawnEvent) = delete(event.memberId)
 
+    // 한도 기록은 자체 트랜잭션으로 커밋한다. 통화는 시작할 때 한 번만 센다.
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    override fun findCallVoiceId(
+        requesterId: Long,
+        ownerId: Long,
+    ): String? {
+        val clone = voiceCloneRepository.findByMemberId(ownerId)
+        val source =
+            resolveVoiceSource(
+                isSelfOrConnected = requesterId == ownerId || isConnected(requesterId, ownerId),
+                hasClone = clone != null,
+                ownerAgreed = consentService.isAgreed(ownerId, ConsentType.VOICE_CLONE),
+            )
+        if (source != VoiceSource.CLONED) return null
+        recordCloneSynthesis(requesterId, ownerId)
+        log.info("Voice call requesterId={} ownerId={}", requesterId, ownerId)
+        return clone!!.providerVoiceId
+    }
+
     // AI 서비스 호출(최대 60초) 동안 DB 트랜잭션을 잡지 않는다. 횟수 기록은 recordCloneSynthesis가 먼저 커밋한다.
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     override fun synthesize(reqDto: SynthesizeClonedSpeechReqDto): SynthesizedSpeechResDto {

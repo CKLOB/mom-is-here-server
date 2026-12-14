@@ -1,39 +1,75 @@
 package com.cklob.momishere.domain.fridge
 
+import com.cklob.momishere.domain.knowhow.family.ApprovalStatus
+import com.cklob.momishere.domain.knowhow.family.FamilyRecipeIngredientDto
+import com.cklob.momishere.domain.knowhow.family.FamilyRecipeKind
+import com.cklob.momishere.domain.knowhow.family.FamilyRecipeResDto
+import com.cklob.momishere.global.ai.client.models.Amount
+import com.cklob.momishere.global.ai.client.models.Dish
+import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 
 class FridgeSupportTest {
+    private fun recipe(
+        id: Long,
+        kind: FamilyRecipeKind = FamilyRecipeKind.RECIPE,
+        title: String = "된장찌개",
+        steps: List<String> = listOf("끓인다"),
+    ) = FamilyRecipeResDto(
+        id = id,
+        authorMemberId = 1,
+        kind = kind,
+        title = title,
+        body = "",
+        ingredients = listOf(FamilyRecipeIngredientDto("두부", "반 모")),
+        steps = steps,
+        status = ApprovalStatus.APPROVED,
+        reviewedByMemberId = 2,
+        createdAt = Instant.EPOCH,
+    )
+
     @Test
-    fun `제목이나 본문에 나오는 재료만 근거로 남긴다`() {
-        val matched =
-            matchedIngredients(
-                ingredients = listOf("두부", "대파", "설탕"),
-                title = "두부 된장국",
-                body = "두부와 대파를 넣고 끓인다.",
+    fun `확인한 재료와 조리법인 가족 레시피만 AI 요청에 담는다`() {
+        val request =
+            toAiRecipeRequest(
+                listOf("두부", "대파"),
+                listOf(recipe(1), recipe(2, kind = FamilyRecipeKind.TIP), recipe(3, steps = emptyList())),
             )
 
-        assertEquals(listOf("두부", "대파"), matched)
+        assertEquals(listOf("두부", "대파"), request.ingredients.map { it.name })
+        assertEquals(listOf("된장찌개"), request.familyRecipes?.map { it.title })
+        assertEquals(
+            listOf("두부"),
+            request.familyRecipes!!
+                .single()
+                .ingredients
+                .map { it.name },
+        )
     }
 
     @Test
-    fun `대소문자와 앞뒤 공백은 무시한다`() {
-        val matched = matchedIngredients(ingredients = listOf(" Tofu "), title = "tofu stew", body = "")
+    fun `가족 요리에는 제목이 같은 가족 레시피 ID를 붙이고 일반 요리에는 붙이지 않는다`() {
+        val dishes =
+            listOf(
+                Dish("된장찌개", Dish.Source.FAMILY, listOf(Amount("두부")), emptyList(), listOf("끓인다")),
+                Dish("계란말이", Dish.Source.COMMON, listOf(Amount("계란")), listOf(Amount("대파")), listOf("만다")),
+            )
 
-        assertEquals(listOf(" Tofu "), matched)
+        val result = toRecommendations(dishes, listOf(recipe(7)))
+
+        assertEquals(RecipeSource.FAMILY, result[0].source)
+        assertEquals(7L, result[0].familyRecipeId)
+        assertEquals(RecipeSource.COMMON, result[1].source)
+        assertNull(result[1].familyRecipeId)
+        assertEquals(listOf("대파"), result[1].missingIngredients.map { it.name })
     }
 
     @Test
-    fun `아무 재료도 나오지 않으면 빈 목록이다`() {
-        val matched = matchedIngredients(ingredients = listOf("당근"), title = "두부 된장국", body = "두부와 대파")
-
-        assertEquals(emptyList(), matched)
-    }
-
-    @Test
-    fun `빈 문자열 재료는 근거에서 뺀다`() {
-        val matched = matchedIngredients(ingredients = listOf("  ", "두부"), title = "두부 된장국", body = "")
-
-        assertEquals(listOf("두부"), matched)
+    fun `사진 앞부분으로 확장자를 고른다`() {
+        assertEquals(".png", imageExtension(byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0)))
+        assertEquals(".webp", imageExtension("RIFF1234WEBPxxxx".toByteArray()))
+        assertEquals(".jpg", imageExtension(byteArrayOf(0xFF.toByte(), 0xD8.toByte())))
     }
 }

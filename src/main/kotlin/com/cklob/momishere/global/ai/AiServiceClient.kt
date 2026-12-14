@@ -6,6 +6,7 @@ import com.cklob.momishere.global.exception.ExpectedException
 import org.slf4j.LoggerFactory
 import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.boot.context.properties.EnableConfigurationProperties
+import org.springframework.boot.convert.DurationUnit
 import org.springframework.context.annotation.Configuration
 import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpStatus
@@ -22,6 +23,7 @@ import java.net.http.HttpClient
 import java.net.http.HttpConnectTimeoutException
 import java.net.http.HttpTimeoutException
 import java.time.Duration
+import java.time.temporal.ChronoUnit
 import java.util.UUID
 
 /** AI 서비스(mom-is-here-ai) 연결 설정 (ai ADR 0002 §2). 값은 환경 변수로만 넣는다. */
@@ -35,6 +37,10 @@ data class AiServiceProperties(
     // 통화 티켓 서명 키. 서비스 토큰과 다른 값이어야 한다.
     val callTicketSecret: String = "",
     val callTicketTtl: Duration = Duration.ofSeconds(60),
+    // 앱이 통화 티켓으로 붙을 AI 서비스 WebSocket 주소 (wss://<AI 서비스>/v1/calls). 비어 있으면 통화 시작이 503이다.
+    val callWsUrl: String = "",
+    // AI 서비스 CALL_MAX_SECONDS와 같은 값. AI는 이 시간에 닿으면 통화를 닫는다.
+    @DurationUnit(ChronoUnit.SECONDS) val callMaxDuration: Duration = Duration.ofSeconds(1800),
 )
 
 @Configuration
