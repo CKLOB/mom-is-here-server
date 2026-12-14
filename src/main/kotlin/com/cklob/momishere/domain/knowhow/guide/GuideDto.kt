@@ -1,13 +1,11 @@
 package com.cklob.momishere.domain.knowhow.guide
 
-import com.cklob.momishere.domain.knowhow.KnowledgeResDto
 import com.cklob.momishere.domain.routine.RoutineCategory
 import io.swagger.v3.oas.annotations.media.Schema
 import jakarta.validation.constraints.Min
 import jakarta.validation.constraints.NotNull
 import jakarta.validation.constraints.Size
 import java.time.Instant
-import java.time.LocalDate
 
 data class CreateGuideReqDto(
     @Schema(description = "생활 질문입니다. routineId와 둘 중 하나만 보냅니다.")
@@ -15,6 +13,12 @@ data class CreateGuideReqDto(
     val question: String? = null,
     @Schema(description = "가이드를 받을 예정 작업의 루틴 ID입니다. question과 둘 중 하나만 보냅니다.")
     val routineId: Long? = null,
+    @Schema(description = "사용자 환경입니다. 예: 원룸, 드럼 세탁기, 반려묘")
+    @field:Size(max = 500, message = "environment는 500자 이하여야 합니다.")
+    val environment: String? = null,
+    @Schema(description = "관련 경험입니다. 예: 처음 해 봄, 지난번에 얼룩이 남음")
+    @field:Size(max = 500, message = "experience는 500자 이하여야 합니다.")
+    val experience: String? = null,
 )
 
 data class SetGuideItemCheckedReqDto(
@@ -33,16 +37,14 @@ data class GuideItemResDto(
     val content: String,
     @Schema(description = "체크리스트에서 완료로 표시했는지 여부입니다.")
     val checked: Boolean,
-    @Schema(description = "항목을 뽑은 근거 문서 ID입니다. 문서가 지워지면 비어 있습니다.")
-    val knowledgeDocumentId: Long?,
 )
 
 data class GuideSourceResDto(
-    val knowledgeDocumentId: Long,
     val title: String,
+    @Schema(description = "지식 분류입니다. 예: 세탁, 청소")
+    val category: String,
     val sourceName: String,
     val sourceUrl: String,
-    val lastVerifiedAt: LocalDate,
 )
 
 data class GuideResDto(
@@ -54,7 +56,9 @@ data class GuideResDto(
     val supplies: List<GuideItemResDto>,
     @Schema(description = "단계별 안내입니다. 순서대로 진행합니다.")
     val steps: List<GuideItemResDto>,
-    @Schema(description = "가이드의 근거 문서입니다.")
+    @Schema(description = "마친 뒤 확인할 항목입니다.")
+    val checklist: List<GuideItemResDto>,
+    @Schema(description = "가이드의 근거 출처입니다.")
     val sources: List<GuideSourceResDto>,
     val createdAt: Instant,
 )
@@ -64,27 +68,20 @@ fun LifeGuideItem.toResDto() =
         id = requireNotNull(id),
         content = content,
         checked = checked,
-        knowledgeDocumentId = knowledgeDocumentId,
     )
 
-fun KnowledgeResDto.toSourceResDto() =
-    GuideSourceResDto(
-        knowledgeDocumentId = id,
-        title = title,
-        sourceName = sourceName,
-        sourceUrl = sourceUrl,
-        lastVerifiedAt = lastVerifiedAt,
-    )
+fun LifeGuideSource.toResDto() = GuideSourceResDto(title = title, category = category, sourceName = sourceName, sourceUrl = sourceUrl)
 
 fun LifeGuide.toResDto(
     items: List<LifeGuideItem>,
-    sources: List<KnowledgeResDto>,
+    sources: List<LifeGuideSource>,
 ) = GuideResDto(
     id = requireNotNull(id),
     title = title,
     routineTaskId = routineTaskId,
     supplies = items.filter { it.kind == GuideItemKind.SUPPLY }.map { it.toResDto() },
     steps = items.filter { it.kind == GuideItemKind.STEP }.map { it.toResDto() },
-    sources = sources.map { it.toSourceResDto() },
+    checklist = items.filter { it.kind == GuideItemKind.CHECKLIST }.map { it.toResDto() },
+    sources = sources.map { it.toResDto() },
     createdAt = createdAt,
 )

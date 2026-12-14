@@ -9,6 +9,7 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Configuration
 import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpStatus
+import org.springframework.http.MediaType
 import org.springframework.http.client.JdkClientHttpRequestFactory
 import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter
 import org.springframework.stereotype.Component
@@ -109,6 +110,46 @@ class AiServiceClient(
         }
     }
 
+    /**
+     * SSE(`text/event-stream`) 엔드포인트를 `done` 이벤트까지 읽고 그 data를 [done]으로 돌려준다. `delta`는 버린다.
+     * 생성 클라이언트가 SSE를 못 읽어서 RestClient로 직접 읽는다. `error` 이벤트나 `done` 없는 종료는 ExpectedException이다.
+     */
+    fun <T : Any> stream(
+        userId: Long,
+        uri: String,
+        body: Any,
+        done: Class<T>,
+    ): T =
+        call(userId) { client ->
+            val text =
+                client
+                    .post()
+                    .uri(uri)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .accept(MediaType.TEXT_EVENT_STREAM)
+                    .body(body)
+                    .retrieve()
+                    // String으로 읽으면 charset 없는 text/event-stream을 ISO-8859-1로 풀어 한글이 깨진다. SSE는 UTF-8이다.
+                    .body(ByteArray::class.java)
+                    ?.decodeToString()
+                    .orEmpty()
+            val events = parseSse(text)
+            events.firstOrNull { it.name == "error" }?.let {
+                val problem = Serializer.jacksonObjectMapper.readValue(it.data, Problem::class.java)
+                log.warn("AI stream error code={} retryable={}", problem.code, problem.retryable)
+                throw fromProblem(problem)
+            }
+            val doneEvent = events.lastOrNull { it.name == "done" }
+            if (doneEvent == null) {
+                log.error("AI stream ended without done event uri={}", uri)
+                throw failed()
+            }
+            runCatching { Serializer.jacksonObjectMapper.readValue(doneEvent.data, done) }.getOrElse {
+                log.error("AI stream done event is not readable uri={}", uri, it)
+                throw failed()
+            }
+        }
+
     private fun fromProblem(
         e: RestClientResponseException,
         requestId: String,
@@ -125,14 +166,17 @@ class AiServiceClient(
             // 게이트웨이처럼 AI 서비스 앞단이 Problem Details 없이 응답한 경우
             return if (e.statusCode.value() in RETRYABLE_STATUS) unavailable() else failed()
         }
-        return when {
+        return fromProblem(problem)
+    }
+
+    private fun fromProblem(problem: Problem): ExpectedException =
+        when {
             problem.code == "CONTENT_BLOCKED" ->
                 ExpectedException("요청한 내용은 처리할 수 없습니다. 내용을 바꿔 다시 시도해 주세요.", HttpStatus.UNPROCESSABLE_ENTITY)
             problem.code == "UPSTREAM_TIMEOUT" -> timeout()
             problem.retryable -> unavailable()
             else -> failed()
         }
-    }
 
     private fun unavailable() = ExpectedException("AI 서비스를 잠시 사용할 수 없습니다. 잠시 후 다시 시도해 주세요.", HttpStatus.SERVICE_UNAVAILABLE)
 
