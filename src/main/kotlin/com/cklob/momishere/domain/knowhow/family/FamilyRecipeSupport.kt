@@ -61,11 +61,8 @@ fun rankByIngredientMatch(
         .map { it.first }
 }
 
-/** AI 색인의 familyId. PARENT 연결이면 부모 쪽 회원, 아니면 승인한 사람이다 (ADR 0017). */
-fun indexFamilyIdOf(
-    reviewerId: Long,
-    parentMemberId: Long?,
-): Long = parentMemberId ?: reviewerId
+/** AI 색인의 familyId. PARENT 연결의 부모 쪽 회원이다. PARENT가 아닌 연결은 색인하지 않는다(null) (ADR 0017). */
+fun indexFamilyIdOf(parentMemberId: Long?): Long? = parentMemberId
 
 /** AI 색인에 올릴 항목(FamilyTip 또는 AppKnowledgeSchemasFamilyRecipe). AI는 content가 비면 받지 않으므로 레시피 설명이 없으면 제목을 쓴다. */
 fun toIndexItem(

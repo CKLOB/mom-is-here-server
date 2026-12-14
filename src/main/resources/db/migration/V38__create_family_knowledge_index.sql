@@ -2,9 +2,9 @@
 -- index_family_id: 이 항목을 색인한 familyId(= 부모 회원 ID). 색인하지 않았으면 NULL. 회원 행이 지워져도 남도록 FK를 걸지 않는다.
 ALTER TABLE family_recipe ADD COLUMN index_family_id BIGINT;
 
--- 이미 승인된 항목은 연결의 부모 쪽 회원(없으면 승인한 사람)을 familyId로 채운다. 연결이 이미 끊긴 항목은 NULL로 둔다.
+-- 이미 승인된 항목은 PARENT 연결의 부모 쪽 회원을 familyId로 채운다. 연결이 끊겼거나 PARENT가 아니면 NULL로 둔다.
 UPDATE family_recipe r
-SET index_family_id = COALESCE(c.parent_member_id, r.reviewed_by_member_id)
+SET index_family_id = c.parent_member_id
 FROM connection c
 WHERE r.status = 'APPROVED'
   AND r.reviewed_by_member_id IS NOT NULL

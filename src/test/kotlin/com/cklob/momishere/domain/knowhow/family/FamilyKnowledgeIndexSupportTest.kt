@@ -6,16 +6,17 @@ import java.time.Duration
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 
 class FamilyKnowledgeIndexSupportTest {
     @Test
     fun `PARENT 연결이면 부모 쪽 회원이 familyId다`() {
-        assertEquals(7, indexFamilyIdOf(reviewerId = 2, parentMemberId = 7))
+        assertEquals(7, indexFamilyIdOf(parentMemberId = 7))
     }
 
     @Test
-    fun `부모 쪽 회원이 없으면 승인한 사람이 familyId다`() {
-        assertEquals(2, indexFamilyIdOf(reviewerId = 2, parentMemberId = null))
+    fun `PARENT 연결이 아니면 색인하지 않는다`() {
+        assertNull(indexFamilyIdOf(parentMemberId = null))
     }
 
     @Test

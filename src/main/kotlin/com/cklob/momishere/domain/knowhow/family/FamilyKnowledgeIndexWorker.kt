@@ -1,5 +1,7 @@
 package com.cklob.momishere.domain.knowhow.family
 
+import com.cklob.momishere.domain.consent.ConsentService
+import com.cklob.momishere.domain.consent.ConsentType
 import com.cklob.momishere.global.ai.AiServiceClient
 import com.cklob.momishere.global.ai.client.apis.KnowledgeApi
 import org.slf4j.LoggerFactory
@@ -18,6 +20,7 @@ class FamilyKnowledgeIndexWorker(
     private val ingredientRepository: FamilyRecipeIngredientRepository,
     private val stepRepository: FamilyRecipeStepRepository,
     private val aiServiceClient: AiServiceClient,
+    private val consentService: ConsentService,
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
 
@@ -58,13 +61,17 @@ class FamilyKnowledgeIndexWorker(
             false
         }
 
+    // 먼저 쌓인 upsert 작업도 보낼 때 동의를 다시 본다. 철회했으면 올리지 않고 삭제로 수렴한다.
+    private fun bothAgreed(recipe: FamilyRecipe): Boolean =
+        listOfNotNull(recipe.authorMemberId, recipe.reviewedByMemberId).all { consentService.isAgreed(it, ConsentType.FAMILY_CONNECT) }
+
     private fun syncItem(
         familyId: Long,
         recipeId: Long,
     ) {
         val recipe = familyRecipeRepository.findById(recipeId).orElse(null)
         val itemId = recipeId.toString()
-        if (recipe != null && recipe.status == ApprovalStatus.APPROVED && recipe.indexFamilyId == familyId) {
+        if (recipe != null && recipe.status == ApprovalStatus.APPROVED && recipe.indexFamilyId == familyId && bothAgreed(recipe)) {
             val item =
                 toIndexItem(
                     recipe,
