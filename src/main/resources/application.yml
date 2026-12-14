@@ -44,6 +44,10 @@ ai:
     # 실시간 통화 티켓 서명 키. AI 서비스의 CALL_TICKET_SECRET과 같은 값이고 서비스 토큰과 달라야 한다. 32바이트 이상.
     # 비어 있으면 통화 티켓 발급이 503이다.
     call-ticket-secret: ${CALL_TICKET_SECRET:}
+  # 가족 지식 색인 동기화 (ADR 0017)
+  knowledge-index:
+    # true로 띄우면 색인 전체 재구축 작업을 한 번 쌓는다. 끝나면 false로 되돌린다.
+    rebuild: ${AI_KNOWLEDGE_INDEX_REBUILD:false}
   anthropic:
     # 키는 환경 변수로만 넣는다. 비어 있으면 AI 답변 API가 503으로 응답한다.
     api-key: ${ANTHROPIC_API_KEY:}
