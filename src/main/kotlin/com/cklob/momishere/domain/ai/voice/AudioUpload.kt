@@ -37,3 +37,9 @@ fun validateAudioUpload(
         throw ExpectedException("지원하지 않는 음성 형식입니다. mp3, m4a, wav, webm, ogg, flac 파일을 올려 주세요.", HttpStatus.UNSUPPORTED_MEDIA_TYPE)
     }
 }
+
+class AudioFile(
+    val bytes: ByteArray,
+    val filename: String,
+    val contentType: String,
+)

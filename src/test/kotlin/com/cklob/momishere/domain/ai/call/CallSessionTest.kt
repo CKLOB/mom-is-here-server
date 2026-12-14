@@ -1,50 +1,54 @@
 package com.cklob.momishere.domain.ai.call
 
+import com.cklob.momishere.domain.ai.AiStyle
+import com.cklob.momishere.domain.ai.clone.CloneProfileItem
+import com.cklob.momishere.domain.ai.clone.ProfileCategory
+import com.cklob.momishere.global.ai.client.models.CallContext
+import com.cklob.momishere.global.ai.client.models.CallTicket
+import com.cklob.momishere.global.ai.client.models.ParentProfile
 import com.cklob.momishere.global.exception.ExpectedException
 import org.springframework.http.HttpStatus
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertFalse
 import kotlin.test.assertNull
-import kotlin.test.assertTrue
 
 class CallSessionTest {
     @Test
-    fun `통화 지시문은 시작 안내를 먼저 말하고 AI임을 밝히게 한다`() {
-        val instructions = buildCallInstructions(CallPersona.MOM, "말투: 차분하게")
+    fun `승인한 프로필을 카테고리별로 AI 서비스 프로필로 바꾸고 인용은 원문만 담는다`() {
+        val items =
+            listOf(
+                CloneProfileItem(1, ProfileCategory.LIFESTYLE, "아침에 국을 끓인다", "국은 아침에 끓여야 해", 1),
+                CloneProfileItem(2, ProfileCategory.EXPRESSION, "걱정을 먼저 말한다", "밥은 먹었니", 2),
+            )
 
-        assertTrue(instructions.contains(AI_CALL_NOTICE))
-        assertTrue(instructions.contains("말투: 차분하게"))
-        assertTrue(instructions.contains("엄마"))
-        assertTrue(instructions.contains("AI"))
+        val profile = requireNotNull(toParentProfile(CallPersona.DAD, items))
+
+        assertEquals(ParentProfile.Label.아빠, profile.label)
+        assertEquals(listOf("1"), profile.lifestyleTips?.map { it.id })
+        assertEquals(listOf("국은 아침에 끓여야 해"), profile.lifestyleTips?.single()?.quotes)
+        assertEquals(emptyList(), profile.advice)
+        assertEquals("걱정을 먼저 말한다", profile.expressionTraits?.single()?.text)
     }
 
     @Test
-    fun `세션 설정은 발화 중단을 켜고 전사와 녹음 없이 작업 제안 도구만 연다`() {
-        val request = buildClientSecretRequest(model = "realtime-model", voice = "marin", instructions = "지시문")
+    fun `승인한 항목이 없으면 프로필을 보내지 않아 기본 AI로 말한다`() {
+        assertNull(toParentProfile(CallPersona.MOM, emptyList()))
+    }
 
-        @Suppress("UNCHECKED_CAST")
-        val session = request["session"] as Map<String, Any?>
-        assertEquals("realtime", session["type"])
-        assertEquals("realtime-model", session["model"])
-        assertEquals("지시문", session["instructions"])
-
-        @Suppress("UNCHECKED_CAST")
-        val audio = session["audio"] as Map<String, Map<String, Any?>>
-
-        @Suppress("UNCHECKED_CAST")
-        val turnDetection = audio.getValue("input")["turn_detection"] as Map<String, Any?>
-        assertEquals(true, turnDetection["interrupt_response"])
-        assertEquals(true, turnDetection["create_response"])
-        assertFalse(audio.getValue("input").containsKey("transcription"))
-        assertFalse(session.containsKey("tracing"))
-        assertEquals("marin", audio.getValue("output")["voice"])
-
-        @Suppress("UNCHECKED_CAST")
-        val tools = session["tools"] as List<Map<String, Any?>>
-        assertEquals(listOf(PROPOSE_TASK_TOOL), tools.map { it["name"] })
+    @Test
+    fun `페르소나와 말투를 AI 서비스 값으로 바꾼다`() {
+        assertEquals(CallTicket.Persona.MOM, CallPersona.MOM.toTicketPersona())
+        assertEquals(CallTicket.Persona.DAD, CallPersona.DAD.toTicketPersona())
+        assertEquals(CallContext.Style.THOROUGH, AiStyle.METICULOUS.toCallStyle())
+        assertEquals(
+            AiStyle.entries.size,
+            AiStyle.entries
+                .map { it.toCallStyle() }
+                .toSet()
+                .size,
+        )
     }
 
     @Test
