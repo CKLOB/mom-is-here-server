@@ -1,17 +1,16 @@
 package com.cklob.momishere.domain.fridge
 
-import com.cklob.momishere.domain.knowhow.FindKnowledgeGroundingReqDto
-import com.cklob.momishere.domain.knowhow.KnowledgeCategory
-import com.cklob.momishere.domain.knowhow.KnowledgeService
 import com.cklob.momishere.domain.knowhow.family.FamilyRecipeService
 import com.cklob.momishere.domain.knowhow.family.FindApprovedFamilyRecipesReqDto
+import com.cklob.momishere.global.ai.AiServiceClient
+import com.cklob.momishere.global.ai.client.apis.RecipesApi
 import com.cklob.momishere.global.exception.ExpectedException
 import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 
-private const val RECOMMENDATION_LIMIT = 5
-private const val FAMILY_SOURCE_NAME = "가족 레시피"
+// AI 서비스 familyRecipes 최대 개수
+private const val FAMILY_RECIPE_LIMIT = 20
 
 @Service
 @Transactional(readOnly = true)
@@ -19,8 +18,8 @@ class FridgeServiceImpl(
     private val fridgeScanRepository: FridgeScanRepository,
     private val fridgeScanIngredientRepository: FridgeScanIngredientRepository,
     private val visionAnalyzer: IngredientVisionAnalyzer,
-    private val knowledgeService: KnowledgeService,
     private val familyRecipeService: FamilyRecipeService,
+    private val aiServiceClient: AiServiceClient,
 ) : FridgeService {
     @Transactional
     override fun createScan(
@@ -28,7 +27,7 @@ class FridgeServiceImpl(
         image: ByteArray,
     ): FridgeScanResDto {
         val scan = fridgeScanRepository.save(FridgeScan(memberId = memberId))
-        val candidates = visionAnalyzer.analyze(image)
+        val candidates = visionAnalyzer.analyze(memberId, image)
         val ingredients =
             fridgeScanIngredientRepository.saveAll(
                 candidates.map { FridgeScanIngredient(scanId = requireNotNull(scan.id), name = it) },
@@ -60,44 +59,16 @@ class FridgeServiceImpl(
         memberId: Long,
         ingredients: List<String>,
     ): List<RecipeRecommendationResDto> {
-        val family =
-            familyRecipeService
-                .findApprovedFor(
-                    FindApprovedFamilyRecipesReqDto(memberId = memberId, ingredients = ingredients, limit = RECOMMENDATION_LIMIT),
-                ).map { recipe ->
-                    RecipeRecommendationResDto(
-                        source = RecipeSource.FAMILY,
-                        familyRecipeId = recipe.id,
-                        title = recipe.title,
-                        matchedIngredients =
-                            matchedIngredients(
-                                ingredients,
-                                recipe.title,
-                                recipe.ingredients.joinToString(" ") { it.name },
-                            ),
-                        sourceName = FAMILY_SOURCE_NAME,
-                    )
-                }
-        if (family.size >= RECOMMENDATION_LIMIT) return family
-        val documents =
-            knowledgeService.findGrounding(
-                FindKnowledgeGroundingReqDto(
-                    question = ingredients.joinToString(" "),
-                    category = KnowledgeCategory.COOKING,
-                    limit = RECOMMENDATION_LIMIT - family.size,
-                ),
+        val familyRecipes =
+            familyRecipeService.findApprovedFor(
+                FindApprovedFamilyRecipesReqDto(memberId = memberId, ingredients = ingredients, limit = FAMILY_RECIPE_LIMIT),
             )
-        return family +
-            documents.map { doc ->
-                RecipeRecommendationResDto(
-                    source = RecipeSource.COMMON,
-                    knowledgeDocumentId = doc.id,
-                    title = doc.title,
-                    matchedIngredients = matchedIngredients(ingredients, doc.title, doc.body),
-                    sourceName = doc.sourceName,
-                    sourceUrl = doc.sourceUrl,
-                )
-            }
+        // AI 서비스가 내려가 있으면 AiServiceClient가 503을 던진다.
+        val response =
+            aiServiceClient.call(
+                memberId,
+            ) { RecipesApi(it).recommendV1RecipesPost(toAiRecipeRequest(ingredients, familyRecipes)) }
+        return toRecommendations(response.dishes, familyRecipes)
     }
 
     private fun findOwnedScan(
