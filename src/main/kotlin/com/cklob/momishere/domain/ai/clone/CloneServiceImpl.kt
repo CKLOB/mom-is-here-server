@@ -38,7 +38,10 @@ class CloneServiceImpl(
         if (parentCloneRepository.existsByChildIdAndParentIdAndStatusNot(reqDto.childId, parentId, CloneStatus.RELEASED)) {
             throw ExpectedException("이미 진행 중인 클론이 있습니다.", HttpStatus.CONFLICT)
         }
-        return parentCloneRepository.save(ParentClone(childId = reqDto.childId, parentId = parentId, parentLabel = reqDto.parentLabel)).toResDto()
+        return parentCloneRepository
+            .save(
+                ParentClone(childId = reqDto.childId, parentId = parentId, parentLabel = reqDto.parentLabel),
+            ).toResDto()
     }
 
     override fun list(reqDto: ListClonesReqDto): List<CloneResDto> =
