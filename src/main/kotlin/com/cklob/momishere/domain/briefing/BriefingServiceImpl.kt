@@ -1,8 +1,18 @@
 package com.cklob.momishere.domain.briefing
 
+import com.cklob.momishere.domain.ai.AiStyleService
+import com.cklob.momishere.domain.ai.GetAiStyleReqDto
 import com.cklob.momishere.domain.calendar.CalendarService
+import com.cklob.momishere.domain.calendar.TodayResDto
+import com.cklob.momishere.domain.routine.RoutineResDto
 import com.cklob.momishere.domain.routine.RoutineService
+import com.cklob.momishere.global.ai.AiServiceClient
+import com.cklob.momishere.global.ai.client.apis.BriefingsApi
+import com.cklob.momishere.global.ai.client.models.BriefingRequest
+import com.cklob.momishere.global.ai.client.models.CalendarEvent
+import com.cklob.momishere.global.ai.client.models.PendingTask
 import com.cklob.momishere.global.exception.ExpectedException
+import org.slf4j.LoggerFactory
 import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
@@ -16,7 +26,11 @@ class BriefingServiceImpl(
     private val briefingItemRepository: BriefingItemRepository,
     private val routineService: RoutineService,
     private val calendarService: CalendarService,
+    private val aiStyleService: AiStyleService,
+    private val aiServiceClient: AiServiceClient,
 ) : BriefingService {
+    private val log = LoggerFactory.getLogger(javaClass)
+
     // 하루에 한 번만 만들 수도 있는 쓰기라 클래스 기본값(readOnly)을 덮어 읽기+쓰기 트랜잭션으로 연다.
     @Transactional
     override fun getTodayBriefing(memberId: Long): List<BriefingItemResDto> {
@@ -56,10 +70,78 @@ class BriefingServiceImpl(
         val now = Instant.now()
         val endOfToday = today.plusDays(1).atStartOfDay(ZoneId.systemDefault()).toInstant()
 
-        val routineItems =
-            routineService.listRoutines(memberId).mapNotNull { routine ->
+        val dueRoutines =
+            routineService.listRoutines(memberId).filter { routine ->
                 val nextDueAt = routine.nextDueAt
-                if (nextDueAt == null || nextDueAt.isAfter(endOfToday)) return@mapNotNull null
+                nextDueAt != null && !nextDueAt.isAfter(endOfToday)
+            }
+        val todaySnapshot = calendarService.getToday(memberId)
+
+        // AI 서비스가 실패하거나 항목이 없으면 규칙 결과를 쓴다. 정해진 시각의 브리핑이 빠지면 안 된다 (ADR 0015 §3).
+        // ponytail: 트랜잭션 안에서 부른다. AI 응답 지연이 잦으면 호출을 트랜잭션 밖으로 뺀다.
+        val items =
+            generateWithAi(memberId, today, dueRoutines, todaySnapshot) ?: generateByRule(memberId, today, now, dueRoutines, todaySnapshot)
+        return briefingItemRepository.saveAll(items)
+    }
+
+    private fun generateWithAi(
+        memberId: Long,
+        today: LocalDate,
+        dueRoutines: List<RoutineResDto>,
+        todaySnapshot: TodayResDto,
+    ): List<BriefingItem>? {
+        if (dueRoutines.isEmpty() && todaySnapshot.events.isEmpty() && todaySnapshot.weather == null) return null
+        val zone = ZoneId.systemDefault()
+        val request =
+            BriefingRequest(
+                date = today,
+                style = aiStyleService.get(GetAiStyleReqDto(memberId)).style.toBriefingStyle(),
+                events =
+                    if (todaySnapshot.calendarIntegrated) {
+                        todaySnapshot.events.map {
+                            CalendarEvent(
+                                title = it.title,
+                                start = it.startAt.atZone(zone).toOffsetDateTime(),
+                                end = it.endAt.atZone(zone).toOffsetDateTime(),
+                            )
+                        }
+                    } else {
+                        null
+                    },
+                weather = todaySnapshot.weather?.toAiWeather(),
+                tasks = dueRoutines.map { PendingTask(taskType = it.name, nextDueOn = it.nextDueAt?.atZone(zone)?.toLocalDate()) },
+            )
+        val response =
+            try {
+                aiServiceClient.call(memberId) { BriefingsApi(it).createBriefingV1BriefingsPost(request) }
+            } catch (e: Exception) {
+                log.warn("AI briefing failed, using rule result memberId={}", memberId, e)
+                return null
+            }
+        if (response.items.isEmpty()) return null
+        return response.items.map {
+            BriefingItem(
+                memberId = memberId,
+                briefingDate = today,
+                sourceType = BriefingSourceType.AI,
+                sourceId = null,
+                title = it.title.take(TITLE_MAX),
+                reason = it.reason.take(REASON_MAX),
+                priority = it.toBriefingPriority(),
+            )
+        }
+    }
+
+    private fun generateByRule(
+        memberId: Long,
+        today: LocalDate,
+        now: Instant,
+        dueRoutines: List<RoutineResDto>,
+        todaySnapshot: TodayResDto,
+    ): List<BriefingItem> {
+        val routineItems =
+            dueRoutines.map { routine ->
+                val nextDueAt = requireNotNull(routine.nextDueAt)
                 BriefingItem(
                     memberId = memberId,
                     briefingDate = today,
@@ -71,7 +153,6 @@ class BriefingServiceImpl(
                 )
             }
 
-        val todaySnapshot = calendarService.getToday(memberId)
         val calendarItems =
             todaySnapshot.events.map { event ->
                 BriefingItem(
@@ -100,7 +181,7 @@ class BriefingServiceImpl(
                 )
             } ?: emptyList()
 
-        return briefingItemRepository.saveAll(routineItems + calendarItems + weatherItems)
+        return routineItems + calendarItems + weatherItems
     }
 
     private fun updateItem(
@@ -118,5 +199,11 @@ class BriefingServiceImpl(
         mutate(item)
         item.updatedAt = Instant.now()
         return briefingItemRepository.save(item).toResDto()
+    }
+
+    private companion object {
+        // briefing_item 열 길이
+        const val TITLE_MAX = 100
+        const val REASON_MAX = 300
     }
 }
