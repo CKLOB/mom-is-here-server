@@ -5,6 +5,7 @@ plugins {
     id("org.springframework.boot") version "3.5.16"
     id("io.spring.dependency-management") version "1.1.7"
     id("org.jlleitschuh.gradle.ktlint") version "14.2.0"
+    id("org.openapi.generator") version "7.14.0"
 }
 
 group = "com.cklob"
@@ -24,6 +25,7 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-web")
     implementation("org.springframework.boot:spring-boot-starter-validation")
     implementation("org.springframework.boot:spring-boot-starter-data-jpa")
+    implementation("org.springframework.boot:spring-boot-starter-data-redis")
     implementation("org.springframework.boot:spring-boot-starter-actuator")
     implementation("org.springframework.boot:spring-boot-starter-security")
     implementation("org.springframework.security:spring-security-oauth2-jose")
@@ -54,6 +56,50 @@ allOpen {
     annotation("jakarta.persistence.Entity")
     annotation("jakarta.persistence.MappedSuperclass")
     annotation("jakarta.persistence.Embeddable")
+}
+
+// AI 서비스 클라이언트 (ai ADR 0002 §5). 스키마 원천은 mom-is-here-ai의 openapi.json이다.
+// 고정한 커밋: CKLOB/mom-is-here-ai@989ac5bc1a4823c3ca0f1964ce69acc30d9bf5bb (develop).
+// 올릴 때는 그 커밋의 openapi.json으로 src/main/openapi/ai-openapi.json을 바꾸고 위 커밋을 고친다.
+val aiClientDir = layout.buildDirectory.dir("generated/ai-client")
+
+openApiGenerate {
+    generatorName = "kotlin"
+    library = "jvm-spring-restclient"
+    inputSpec =
+        layout.projectDirectory
+            .file("src/main/openapi/ai-openapi.json")
+            .asFile.path
+    outputDir = aiClientDir.get().asFile.path
+    packageName = "com.cklob.momishere.global.ai.client"
+    // SSE 응답의 itemSchema(OpenAPI 3.2)를 3.1 검증기가 오류로 본다. 생성에는 영향이 없다.
+    // validateSpec = false는 기본값 skipValidateSpec = false에 덮여 쓰이므로 이 옵션으로 끈다.
+    skipValidateSpec = true
+    configOptions =
+        mapOf(
+            "serializationLibrary" to "jackson",
+            "useSpringBoot3" to "true",
+            "enumPropertyNaming" to "UPPERCASE",
+        )
+    globalProperties =
+        mapOf(
+            "models" to "",
+            "apis" to "",
+            "supportingFiles" to "",
+            "modelDocs" to "false",
+            "apiDocs" to "false",
+            "modelTests" to "false",
+            "apiTests" to "false",
+        )
+}
+
+sourceSets.main {
+    // builtBy로 컴파일·ktlint 등 이 소스를 읽는 모든 태스크가 생성 뒤에 돈다.
+    kotlin.srcDir(files(aiClientDir.map { it.dir("src/main/kotlin") }).builtBy(tasks.openApiGenerate))
+}
+
+ktlint {
+    filter { exclude { it.file.path.contains("generated") } }
 }
 
 tasks.withType<Test> {

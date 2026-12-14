@@ -5,6 +5,20 @@ spring:
     url: ${DB_URL:jdbc:postgresql://localhost:5432/momishere}
     username: ${DB_USERNAME:momishere}
     password: ${DB_PASSWORD:momishere}
+  data:
+    redis:
+      # refresh token 저장소 (ADR 0014). 운영 준비는 docs/setup/redis.md.
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+      ssl:
+        enabled: ${REDIS_SSL_ENABLED:false}
+      # Redis가 느리거나 죽었을 때 로그인·재발급 요청이 오래 매달리지 않게 한다.
+      connect-timeout: 2s
+      timeout: 2s
+      # StringRedisTemplate으로만 쓴다. JPA 리포지토리를 Redis 리포지토리 후보로 훑지 않게 끈다.
+      repositories:
+        enabled: false
   jpa:
     open-in-view: false
     hibernate:
@@ -22,6 +36,14 @@ management:
         include: health
 
 ai:
+  # AI 서비스(mom-is-here-ai) 연결 (ai ADR 0002). 값은 환경 변수로만 넣는다.
+  service:
+    # 비어 있으면 AI 서비스를 쓰는 API만 503으로 응답한다.
+    base-url: ${AI_BASE_URL:}
+    service-token: ${AI_SERVICE_TOKEN:}
+    # 실시간 통화 티켓 서명 키. AI 서비스의 CALL_TICKET_SECRET과 같은 값이고 서비스 토큰과 달라야 한다. 32바이트 이상.
+    # 비어 있으면 통화 티켓 발급이 503이다.
+    call-ticket-secret: ${CALL_TICKET_SECRET:}
   anthropic:
     # 키는 환경 변수로만 넣는다. 비어 있으면 AI 답변 API가 503으로 응답한다.
     api-key: ${ANTHROPIC_API_KEY:}
@@ -71,6 +93,8 @@ oauth:
     team-id: ${APPLE_TEAM_ID:}
     key-id: ${APPLE_KEY_ID:}
     private-key: ${APPLE_PRIVATE_KEY:}
+    # refresh token을 DB에 암호화해 넣는 AES-256 키(32바이트의 base64). 비어 있으면 refresh token을 저장하지 않는다.
+    refresh-token-key: ${APPLE_REFRESH_TOKEN_KEY:}
   # 음성 클로닝 등록 같은 민감한 작업에서 다시 로그인한 ID 토큰을 받아들이는 시간
   reauth-max-age: ${OAUTH_REAUTH_MAX_AGE:5m}
 

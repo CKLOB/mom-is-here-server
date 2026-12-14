@@ -22,8 +22,8 @@ class OAuthAccount(
     /** 공급자 ID 토큰의 sub */
     @Column(nullable = false, length = 255)
     val subject: String,
-    /** Apple만. 탈퇴할 때 Apple 연결을 철회하는 데 쓴다. */
-    @Column(length = 500)
+    /** Apple만. AppleRefreshTokenCipher로 암호화한 값이다. 탈퇴할 때 Apple 연결을 철회하는 데 쓴다. */
+    @Column(length = 1000)
     var appleRefreshToken: String? = null,
     @Column(nullable = false)
     val createdAt: Instant = Instant.now(),

@@ -1,6 +1,8 @@
 package com.cklob.momishere.domain.auth
 
 import com.cklob.momishere.domain.auth.oauth.AppleAuthClient
+import com.cklob.momishere.domain.auth.oauth.AppleProperties
+import com.cklob.momishere.domain.auth.oauth.AppleRefreshTokenCipher
 import com.cklob.momishere.domain.auth.oauth.OAuthAccount
 import com.cklob.momishere.domain.auth.oauth.OAuthAccountRepository
 import com.cklob.momishere.domain.auth.oauth.OAuthIdTokenVerifier
@@ -19,10 +21,13 @@ import org.springframework.context.ApplicationEventPublisher
 import org.springframework.http.HttpStatus
 import java.time.Duration
 import java.time.Instant
+import java.util.Base64
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class AuthServiceImplTest {
@@ -30,18 +35,55 @@ class AuthServiceImplTest {
     private val oauthAccountRepository = mock(OAuthAccountRepository::class.java)
     private val verifier = mock(OAuthIdTokenVerifier::class.java)
     private val jwtProperties = JwtProperties("test-secret-key-for-jwt-provider-unit-test-only-32bytes", 30, 14)
-    private val service =
+    private val refreshTokenStore = FakeRefreshTokenStore()
+    private val appleAuthClient = mock(AppleAuthClient::class.java)
+    private val appleRefreshTokenCipher = cipherOf(Base64.getEncoder().encodeToString(ByteArray(32) { 1 }))
+    private val service = serviceWith(appleRefreshTokenCipher)
+
+    private fun cipherOf(key: String) = AppleRefreshTokenCipher(OAuthProperties(apple = AppleProperties(refreshTokenKey = key)))
+
+    private fun serviceWith(cipher: AppleRefreshTokenCipher) =
         AuthServiceImpl(
             memberRepository = memberRepository,
-            refreshTokenRepository = mock(RefreshTokenRepository::class.java),
+            refreshTokenStore = refreshTokenStore,
             oauthAccountRepository = oauthAccountRepository,
             oauthIdTokenVerifier = verifier,
             oauthProperties = OAuthProperties(reauthMaxAge = Duration.ofMinutes(5)),
-            appleAuthClient = mock(AppleAuthClient::class.java),
+            appleAuthClient = appleAuthClient,
+            appleRefreshTokenCipher = cipher,
             jwtProvider = JwtProvider(jwtProperties),
             jwtProperties = jwtProperties,
             eventPublisher = mock(ApplicationEventPublisher::class.java),
         )
+
+    @Test
+    fun `Apple refresh token은 암호화해서 저장한다`() {
+        val account = account(7L, OAuthProvider.APPLE, "a-1")
+        given(verifier.verify(OAuthProvider.APPLE, "token", null)).willReturn(identity(OAuthProvider.APPLE, "a-1"))
+        given(oauthAccountRepository.findByProviderAndSubject(OAuthProvider.APPLE, "a-1")).willReturn(account)
+        given(appleAuthClient.exchangeCode("code")).willReturn("apple-refresh-token")
+
+        service.loginWithOAuth(OAuthLoginReqDto(provider = OAuthProvider.APPLE, idToken = "token", authorizationCode = "code"))
+
+        val stored = requireNotNull(account.appleRefreshToken)
+        assertFalse(stored.contains("apple-refresh-token"))
+        assertEquals("apple-refresh-token", appleRefreshTokenCipher.decrypt(stored))
+    }
+
+    @Test
+    fun `암호화 키가 없으면 Apple refresh token을 저장하지 않고 로그인은 된다`() {
+        val account = account(7L, OAuthProvider.APPLE, "a-1")
+        given(verifier.verify(OAuthProvider.APPLE, "token", null)).willReturn(identity(OAuthProvider.APPLE, "a-1"))
+        given(oauthAccountRepository.findByProviderAndSubject(OAuthProvider.APPLE, "a-1")).willReturn(account)
+
+        val res =
+            serviceWith(cipherOf(""))
+                .loginWithOAuth(OAuthLoginReqDto(provider = OAuthProvider.APPLE, idToken = "token", authorizationCode = "code"))
+
+        assertTrue(res.accessToken.isNotBlank())
+        assertNull(account.appleRefreshToken)
+        verify(appleAuthClient, never()).exchangeCode("code")
+    }
 
     @Test
     fun `처음 보는 공급자 계정이면 회원을 만들고 newMember가 true다`() {
@@ -70,6 +112,53 @@ class AuthServiceImplTest {
 
         assertFalse(res.newMember)
         verify(memberRepository, never()).save(any(Member::class.java))
+    }
+
+    @Test
+    fun `로그인하면 refreshToken을 해시로 만료 기간만큼 저장한다`() {
+        val res = login(7L)
+
+        assertEquals(7L, refreshTokenStore.tokens[hashToken(res.refreshToken)])
+        assertEquals(Duration.ofDays(14), refreshTokenStore.lastTtl)
+    }
+
+    @Test
+    fun `재발급하면 새 토큰 쌍을 주고 쓴 refreshToken은 다시 쓸 수 없다`() {
+        val login = login(7L)
+
+        val reissued = service.reissue(ReissueReqDto(login.refreshToken))
+
+        assertNotEquals(login.refreshToken, reissued.refreshToken)
+        assertEquals(7L, refreshTokenStore.tokens[hashToken(reissued.refreshToken)])
+        assertUnauthorized { service.reissue(ReissueReqDto(login.refreshToken)) }
+    }
+
+    @Test
+    fun `저장소에 없는 refreshToken으로 재발급하면 401이다`() {
+        assertUnauthorized { service.reissue(ReissueReqDto("unknown")) }
+    }
+
+    @Test
+    fun `로그아웃하면 그 회원의 refreshToken만 모두 무효가 된다`() {
+        val first = login(7L)
+        val second = login(7L)
+        val other = login(8L)
+
+        service.logout(7L)
+
+        assertUnauthorized { service.reissue(ReissueReqDto(first.refreshToken)) }
+        assertUnauthorized { service.reissue(ReissueReqDto(second.refreshToken)) }
+        service.reissue(ReissueReqDto(other.refreshToken))
+    }
+
+    @Test
+    fun `탈퇴하면 그 회원의 refreshToken이 모두 무효가 된다`() {
+        val login = login(7L)
+
+        service.withdraw(7L)
+
+        assertUnauthorized { service.reissue(ReissueReqDto(login.refreshToken)) }
+        verify(memberRepository).deleteById(7L)
     }
 
     @Test
@@ -110,6 +199,15 @@ class AuthServiceImplTest {
         assertUnauthorized { service.verifyReauthentication(7L, OAuthProvider.APPLE, "old") }
     }
 
+    private fun login(memberId: Long): OAuthLoginResDto {
+        val subject = "g-$memberId"
+        given(verifier.verify(OAuthProvider.GOOGLE, "token-$memberId", null)).willReturn(identity(OAuthProvider.GOOGLE, subject))
+        given(
+            oauthAccountRepository.findByProviderAndSubject(OAuthProvider.GOOGLE, subject),
+        ).willReturn(account(memberId, OAuthProvider.GOOGLE, subject))
+        return service.loginWithOAuth(OAuthLoginReqDto(provider = OAuthProvider.GOOGLE, idToken = "token-$memberId"))
+    }
+
     private fun assertUnauthorized(block: () -> Unit) {
         assertEquals(HttpStatus.UNAUTHORIZED, assertFailsWith<ExpectedException> { block() }.status)
     }
@@ -125,4 +223,24 @@ class AuthServiceImplTest {
         provider: OAuthProvider,
         subject: String,
     ) = OAuthAccount(memberId = memberId, provider = provider, subject = subject)
+}
+
+private class FakeRefreshTokenStore : RefreshTokenStore {
+    val tokens = mutableMapOf<String, Long>()
+    var lastTtl: Duration? = null
+
+    override fun save(
+        tokenHash: String,
+        memberId: Long,
+        ttl: Duration,
+    ) {
+        tokens[tokenHash] = memberId
+        lastTtl = ttl
+    }
+
+    override fun consume(tokenHash: String): Long? = tokens.remove(tokenHash)
+
+    override fun deleteAllByMemberId(memberId: Long) {
+        tokens.values.removeIf { it == memberId }
+    }
 }

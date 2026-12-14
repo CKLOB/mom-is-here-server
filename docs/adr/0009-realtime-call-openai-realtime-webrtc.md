@@ -1,6 +1,6 @@
 # 0009. AI 엄빠 통화: OpenAI Realtime API에 앱이 WebRTC로 직접 연결
 
-- 상태: 제안
+- 상태: Superseded by [0015](0015-server-ai-role-split.md)
 - 날짜: 2026-12-09
 
 ## Context
