@@ -8,21 +8,19 @@ import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
 import org.springframework.test.web.client.MockRestServiceServer
 import org.springframework.test.web.client.match.MockRestRequestMatchers.content
-import org.springframework.test.web.client.match.MockRestRequestMatchers.jsonPath
 import org.springframework.test.web.client.match.MockRestRequestMatchers.method
 import org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo
 import org.springframework.test.web.client.response.MockRestResponseCreators.withStatus
 import org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess
 import org.springframework.web.client.RestClient
 import kotlin.test.Test
-import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 
 class ElevenLabsVoiceCloneClientTest {
     private val builder = RestClient.builder().baseUrl("https://api.elevenlabs.test")
     private val server = MockRestServiceServer.bindTo(builder).build()
-    private val properties = ElevenLabsProperties(apiKey = "test-key", ttsModel = "tts-model")
+    private val properties = ElevenLabsProperties(apiKey = "test-key")
     private val client = ElevenLabsVoiceCloneClient(builder.build(), properties)
     private val sample = AudioFile(bytes = byteArrayOf(1, 2, 3), filename = "sample.m4a", contentType = "audio/m4a")
 
@@ -37,19 +35,6 @@ class ElevenLabsVoiceCloneClientTest {
             .andRespond(withSuccess("""{"voice_id":"v-123","requires_verification":false}""", MediaType.APPLICATION_JSON))
 
         assertEquals("v-123", client.createVoice("member-7", sample))
-        server.verify()
-    }
-
-    @Test
-    fun `등록한 음색으로 텍스트를 합성한다`() {
-        server
-            .expect(requestTo("https://api.elevenlabs.test/v1/text-to-speech/v-123?output_format=mp3_44100_128"))
-            .andExpect(method(HttpMethod.POST))
-            .andExpect(jsonPath("$.text").value("밥은 먹었니?"))
-            .andExpect(jsonPath("$.model_id").value("tts-model"))
-            .andRespond(withSuccess(byteArrayOf(9, 8, 7), MediaType.parseMediaType("audio/mpeg")))
-
-        assertContentEquals(byteArrayOf(9, 8, 7), client.synthesize("v-123", "밥은 먹었니?"))
         server.verify()
     }
 
@@ -85,7 +70,7 @@ class ElevenLabsVoiceCloneClientTest {
     fun `키가 없으면 공급자를 부르지 않고 503으로 응답한다`() {
         val noKey = ElevenLabsVoiceCloneClient(builder.build(), ElevenLabsProperties(apiKey = ""))
 
-        val e = assertFailsWith<ExpectedException> { noKey.synthesize("v-123", "안녕") }
+        val e = assertFailsWith<ExpectedException> { noKey.deleteVoice("v-123") }
 
         assertEquals(HttpStatus.SERVICE_UNAVAILABLE, e.status)
     }

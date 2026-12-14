@@ -5,6 +5,7 @@ import io.swagger.v3.oas.annotations.tags.Tag
 import jakarta.validation.Valid
 import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
+import org.springframework.security.core.annotation.AuthenticationPrincipal
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestMapping
@@ -26,24 +27,26 @@ class VoiceController(
     )
     @PostMapping("/transcriptions", consumes = [MediaType.MULTIPART_FORM_DATA_VALUE])
     fun transcribe(
+        @AuthenticationPrincipal memberId: Long,
         @RequestPart("audio") audio: MultipartFile,
     ): TranscriptResDto {
         validateAudioUpload(audio.size, audio.contentType)
         val file = AudioFile(audio.bytes, audio.originalFilename?.takeIf { it.isNotBlank() } ?: "audio", audio.contentType!!)
-        return voiceService.transcribe(TranscribeVoiceReqDto(file))
+        return voiceService.transcribe(memberId, TranscribeVoiceReqDto(file))
     }
 
     @Operation(summary = "텍스트를 기본 합성 음성으로 변환", description = "텍스트를 기본 합성 음성으로 읽은 mp3를 돌려줍니다. 저장하지 않습니다.")
     // produces를 걸면 오류 응답(JSON)을 쓸 수 없어 성공 응답에만 형식을 붙인다.
     @PostMapping("/speech")
     fun synthesize(
+        @AuthenticationPrincipal memberId: Long,
         @Valid @RequestBody reqDto: SynthesizeSpeechReqDto,
     ): ResponseEntity<ByteArray> =
         ResponseEntity
             .ok()
             .contentType(AUDIO_MPEG)
             .header(SYNTHETIC_VOICE_HEADER, "true")
-            .body(voiceService.synthesize(reqDto))
+            .body(voiceService.synthesize(memberId, reqDto))
 }
 
 private val AUDIO_MPEG = MediaType.parseMediaType("audio/mpeg")

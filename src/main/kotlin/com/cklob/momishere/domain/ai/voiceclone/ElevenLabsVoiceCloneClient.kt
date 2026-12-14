@@ -25,7 +25,6 @@ import java.time.Duration
 data class ElevenLabsProperties(
     val apiKey: String = "",
     val baseUrl: String = "https://api.elevenlabs.io",
-    val ttsModel: String = "eleven_multilingual_v2",
     val timeout: Duration = Duration.ofSeconds(60),
 )
 
@@ -44,7 +43,7 @@ class ElevenLabsConfig {
             .build()
 }
 
-/** ElevenLabs 즉시 음성 클로닝 API로 음색을 만들고, 그 음색으로 합성하고, 지운다. 오류는 내부 내용을 숨긴 ExpectedException으로 바꾼다. */
+/** ElevenLabs 즉시 음성 클로닝 API로 음색을 만들고 지운다(합성은 AI 서비스, ADR 0015). 오류는 내부 내용을 숨긴 ExpectedException으로 바꾼다. */
 @Component
 class ElevenLabsVoiceCloneClient(
     private val elevenLabsRestClient: RestClient,
@@ -81,24 +80,6 @@ class ElevenLabsVoiceCloneClient(
                     .body(JsonNode::class.java)
             }
         return response?.path("voice_id")?.asText()?.takeIf { it.isNotBlank() } ?: throw failed()
-    }
-
-    /** 등록한 음색으로 읽은 mp3 바이트를 돌려준다. */
-    fun synthesize(
-        voiceId: String,
-        text: String,
-    ): ByteArray {
-        requireApiKey()
-        val body = mapOf("text" to text, "model_id" to properties.ttsModel)
-        return call {
-            elevenLabsRestClient
-                .post()
-                .uri("/v1/text-to-speech/{voiceId}?output_format=mp3_44100_128", voiceId)
-                .contentType(MediaType.APPLICATION_JSON)
-                .body(body)
-                .retrieve()
-                .body(ByteArray::class.java)
-        }?.takeIf { it.isNotEmpty() } ?: throw failed()
     }
 
     /** 이미 없는 음색(404)은 지운 것으로 본다. */
