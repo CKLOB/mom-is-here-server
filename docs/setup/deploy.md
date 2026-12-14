@@ -13,6 +13,8 @@
 - [ ] 개인 키(`~/.ssh/cklob-deploy`) 내용을 **화면에 출력하지 않고** GitHub Secret에 등록 (아래 2번)
 - [ ] 등록 후 로컬 개인 키 파일을 안전하게 보관하거나 삭제 (GitHub Secret에만 있으면 된다)
 
+> 배포 키는 `authorized_keys`의 `command=`로 묶지 않는다. CD가 같은 키로 `docker-compose.prod.yml`을 scp로 올리기 때문이다. 대신 CD의 외부 Action은 커밋 SHA로 고정해 키가 바뀐 Action 코드로 새지 않게 한다 (`.github/workflows/cd.yml`).
+
 ## 2. GitHub 저장소 Secrets 등록
 
 저장소 Settings → Secrets and variables → Actions → New repository secret. 4개 모두 필요하다.
