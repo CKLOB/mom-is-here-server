@@ -28,7 +28,7 @@ import java.time.ZoneId
 @Transactional(readOnly = true)
 class VoiceCloneServiceImpl(
     private val voiceCloneRepository: VoiceCloneRepository,
-    private val elevenLabsVoiceCloneClient: ElevenLabsVoiceCloneClient,
+    private val aiVoiceCloneClient: AiVoiceCloneClient,
     private val aiSpeechClient: AiSpeechClient,
     private val consentService: ConsentService,
     private val connectionRepository: ConnectionRepository,
@@ -49,7 +49,7 @@ class VoiceCloneServiceImpl(
         if (voiceCloneRepository.findByMemberId(reqDto.memberId) != null) {
             throw ExpectedException("이미 등록한 음색이 있습니다. 삭제한 뒤 다시 등록해 주세요.", HttpStatus.CONFLICT)
         }
-        val voiceId = elevenLabsVoiceCloneClient.createVoice("member-${reqDto.memberId}", reqDto.sample)
+        val voiceId = aiVoiceCloneClient.createVoice(reqDto.memberId, reqDto.sample)
         deleteProviderVoiceOnRollback(reqDto.memberId, voiceId)
         val clone = voiceCloneRepository.save(VoiceClone(memberId = reqDto.memberId, providerVoiceId = voiceId))
         return clone.toResDto()
@@ -76,7 +76,7 @@ class VoiceCloneServiceImpl(
     @Transactional
     fun onMemberWithdrawn(event: MemberWithdrawnEvent) = delete(event.memberId)
 
-    // 공급자 호출(최대 60초) 동안 DB 트랜잭션을 잡지 않는다. 횟수 기록은 recordCloneSynthesis가 먼저 커밋한다.
+    // AI 서비스 호출(최대 60초) 동안 DB 트랜잭션을 잡지 않는다. 횟수 기록은 recordCloneSynthesis가 먼저 커밋한다.
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     override fun synthesize(reqDto: SynthesizeClonedSpeechReqDto): SynthesizedSpeechResDto {
         val clone = voiceCloneRepository.findByMemberId(reqDto.ownerId)
@@ -129,9 +129,9 @@ class VoiceCloneServiceImpl(
         voiceId: String,
     ) {
         try {
-            elevenLabsVoiceCloneClient.deleteVoice(voiceId)
+            aiVoiceCloneClient.deleteVoice(memberId, voiceId)
         } catch (e: ExpectedException) {
-            log.error("Failed to delete ElevenLabs voice memberId={} voiceId={}", memberId, voiceId, e)
+            log.error("Failed to delete AI service voice memberId={} voiceId={}", memberId, voiceId, e)
         }
     }
 
