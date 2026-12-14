@@ -27,7 +27,7 @@ data class IssuedCallTicket(
  * AI 서비스 `/v1/calls` WebSocket 통화 티켓을 발급한다 (ai ADR 0002 §2, ai docs/api/calls-websocket.md).
  *
  * HS256 JWT이고 클레임은 생성 모델 `CallTicket`이다. `ctxHash`는 `context` 문자열 UTF-8 바이트의 SHA-256이라,
- * 앱은 `context`를 다시 직렬화하지 않고 그대로 첫 메시지로 보내야 한다. 1회용(jti) 검사는 AI 서비스가 한다.
+ * 앱은 `context`를 다시 직렬화하지 않고 그대로 첫 메시지로 보내야 한다. `persona`는 통화 페르소나이고, `voiceId`는 동의받은 복제 음색일 때만 넣는다. 1회용(jti) 검사는 AI 서비스가 한다.
  * CALL_TICKET_SECRET이 비어 있으면 503이다.
  */
 @Component
@@ -48,6 +48,7 @@ class CallTicketIssuer(
         userId: Long,
         callSessionId: String,
         context: CallContext,
+        persona: CallTicket.Persona?,
         voiceId: String?,
     ): IssuedCallTicket {
         val signingKey =
@@ -65,6 +66,7 @@ class CallTicketIssuer(
                 jti = UUID.randomUUID().toString(),
                 exp = BigDecimal.valueOf(expiresAt.epochSecond),
                 ctxHash = sha256Hex(contextJson),
+                persona = persona,
                 voiceId = voiceId,
             )
         val ticket =
