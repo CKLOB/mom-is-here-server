@@ -49,7 +49,7 @@ class ChatServiceImpl(
         val clone =
             reqDto.cloneId
                 ?.let { cloneService.findUsableClone(FindUsableProfileReqDto(reqDto.memberId, it)) }
-                ?.let { ChatParent(it.parentId, it.profile) }
+                ?.let { ChatParent(it.parentId, it.profile, it.parentLabel) }
         val parent = pickChatParent(clone, connectService.listConnections(reqDto.memberId))
         val request = buildChatRequest(reqDto.question, history, style, parent)
         val result = aiServiceClient.call(reqDto.memberId) { readChat(it, request) }

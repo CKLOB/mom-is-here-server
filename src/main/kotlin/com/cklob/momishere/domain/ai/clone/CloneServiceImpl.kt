@@ -38,7 +38,7 @@ class CloneServiceImpl(
         if (parentCloneRepository.existsByChildIdAndParentIdAndStatusNot(reqDto.childId, parentId, CloneStatus.RELEASED)) {
             throw ExpectedException("이미 진행 중인 클론이 있습니다.", HttpStatus.CONFLICT)
         }
-        return parentCloneRepository.save(ParentClone(childId = reqDto.childId, parentId = parentId)).toResDto()
+        return parentCloneRepository.save(ParentClone(childId = reqDto.childId, parentId = parentId, parentLabel = reqDto.parentLabel)).toResDto()
     }
 
     override fun list(reqDto: ListClonesReqDto): List<CloneResDto> =
@@ -138,7 +138,7 @@ class CloneServiceImpl(
                 connectService.listConnections(clone.childId).any {
                     it.counterpartMemberId == clone.parentId && it.relationType == RelationType.PARENT
                 }
-        return if (usable) UsableClone(clone.parentId, clone.approvedProfile) else null
+        return if (usable) UsableClone(clone.parentId, clone.parentLabel, clone.approvedProfile) else null
     }
 
     // 참여하지 않은 클론은 있는지도 드러내지 않도록 404로 응답한다.

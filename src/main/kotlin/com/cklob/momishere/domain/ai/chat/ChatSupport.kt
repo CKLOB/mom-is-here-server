@@ -2,15 +2,14 @@ package com.cklob.momishere.domain.ai.chat
 
 import com.cklob.momishere.domain.ai.AiStyle
 import com.cklob.momishere.domain.ai.clone.CloneProfileItem
-import com.cklob.momishere.domain.ai.clone.ProfileCategory
+import com.cklob.momishere.domain.ai.clone.ParentLabel
+import com.cklob.momishere.domain.ai.clone.buildParentProfile
 import com.cklob.momishere.domain.connect.ConnectionResDto
 import com.cklob.momishere.domain.connect.isCounterpartParent
 import com.cklob.momishere.global.ai.client.models.AskParent
 import com.cklob.momishere.global.ai.client.models.ChatDelta
 import com.cklob.momishere.global.ai.client.models.ChatRequest
 import com.cklob.momishere.global.ai.client.models.ChatTurn
-import com.cklob.momishere.global.ai.client.models.ParentProfile
-import com.cklob.momishere.global.ai.client.models.ParentProfileItem
 import com.cklob.momishere.global.ai.client.models.Problem
 import com.cklob.momishere.global.ai.client.models.ProfileSource
 import com.cklob.momishere.global.ai.client.models.TaskCandidate
@@ -70,6 +69,8 @@ private const val MAX_TURN_LENGTH = 4000
 data class ChatParent(
     val memberId: Long,
     val profile: List<CloneProfileItem>,
+    /** 클론의 부모 호칭. 프로필을 보내지 않는 부모는 null이다. */
+    val label: ParentLabel? = null,
 )
 
 /** ADR 0015 열린 질문 1: 자녀에게 부모가 둘이어도 요청마다 부모 한 명을 고른다. */
@@ -91,9 +92,6 @@ fun AiStyle.toAiStyle(): ChatRequest.Style =
         AiStyle.PRACTICAL -> ChatRequest.Style.PRACTICAL
     }
 
-// ponytail: 서버는 부모의 성별을 모른다. 호칭은 '엄마'로 고정한다. 회원 프로필에 부모 호칭이 생기면 거기서 가져온다.
-private val PARENT_LABEL = ParentProfile.Label.엄마
-
 fun buildChatRequest(
     question: String,
     history: List<AiMessage>,
@@ -104,26 +102,9 @@ fun buildChatRequest(
         message = question,
         style = style.toAiStyle(),
         history = toChatTurns(history),
-        parentProfile = parent?.profile?.takeIf { it.isNotEmpty() }?.let(::toParentProfile),
+        parentProfile = parent?.label?.let { buildParentProfile(it, parent.profile) },
         familyId = parent?.memberId?.toString(),
     )
-
-private fun toParentProfile(items: List<CloneProfileItem>): ParentProfile {
-    fun of(category: ProfileCategory) =
-        items.filter { it.category == category }.map {
-            ParentProfileItem(
-                id = it.id.toString(),
-                text = it.summary,
-                quotes = listOf(it.quote),
-            )
-        }
-    return ParentProfile(
-        label = PARENT_LABEL,
-        lifestyleTips = of(ProfileCategory.LIFESTYLE),
-        advice = of(ProfileCategory.ADVICE),
-        expressionTraits = of(ProfileCategory.EXPRESSION),
-    )
-}
 
 /** 최신순 메시지를 오래된 순 대화 이력으로 바꾼다. 이력은 사용자 질문으로 시작해야 하므로 맨 앞의 AI 답변은 뺀다. */
 fun toChatTurns(newestFirst: List<AiMessage>): List<ChatTurn> =

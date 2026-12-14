@@ -22,6 +22,14 @@ enum class CloneStatus {
     RELEASED,
 }
 
+/** 클론이 된 부모의 호칭. AI 서비스 `ParentProfile.label`(엄마·아빠)로 보낸다. */
+enum class ParentLabel(
+    val label: String,
+) {
+    MOM("엄마"),
+    DAD("아빠"),
+}
+
 enum class ProfileCategory(
     val label: String,
 ) {
@@ -47,6 +55,9 @@ class ParentClone(
     val childId: Long,
     @Column(nullable = false)
     val parentId: Long,
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 10)
+    val parentLabel: ParentLabel,
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     var status: CloneStatus = CloneStatus.INVITED,

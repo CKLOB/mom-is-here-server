@@ -2,12 +2,14 @@ package com.cklob.momishere.domain.ai.chat
 
 import com.cklob.momishere.domain.ai.AiStyle
 import com.cklob.momishere.domain.ai.clone.CloneProfileItem
+import com.cklob.momishere.domain.ai.clone.ParentLabel
 import com.cklob.momishere.domain.ai.clone.ProfileCategory
 import com.cklob.momishere.domain.connect.ConnectionResDto
 import com.cklob.momishere.domain.connect.RelationType
 import com.cklob.momishere.global.ai.client.infrastructure.Serializer
 import com.cklob.momishere.global.ai.client.models.ChatRequest
 import com.cklob.momishere.global.ai.client.models.ChatTurn
+import com.cklob.momishere.global.ai.client.models.ParentProfile
 import com.cklob.momishere.global.exception.ExpectedException
 import org.springframework.http.HttpStatus
 import kotlin.test.Test
@@ -144,6 +146,7 @@ class ChatSupportTest {
         val parent =
             ChatParent(
                 memberId = 7,
+                label = ParentLabel.DAD,
                 profile = listOf(profileItem(1, "밥 챙겨", ProfileCategory.ADVICE), profileItem(2, "아이고", ProfileCategory.EXPRESSION)),
             )
 
@@ -151,6 +154,7 @@ class ChatSupportTest {
 
         assertEquals(ChatRequest.Style.THOROUGH, request.style)
         assertEquals("7", request.familyId)
+        assertEquals(ParentProfile.Label.아빠, request.parentProfile?.label)
         assertEquals(listOf("1"), request.parentProfile?.advice?.map { it.id })
         assertEquals(
             listOf("밥 챙겨"),

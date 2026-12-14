@@ -30,7 +30,11 @@ class CloneController(
     fun request(
         @AuthenticationPrincipal memberId: Long,
         @Valid @RequestBody reqDto: RequestCloneBodyReqDto,
-    ): CloneResDto = cloneService.request(RequestCloneReqDto(childId = memberId, connectionId = requireNotNull(reqDto.connectionId)))
+    ): CloneResDto = cloneService.request(RequestCloneReqDto(
+            childId = memberId,
+            connectionId = requireNotNull(reqDto.connectionId),
+            parentLabel = requireNotNull(reqDto.parentLabel),
+        ))
 
     @Operation(summary = "내 클론 목록 조회", description = "자녀나 부모로 참여한 클론을 최신순으로 돌려줍니다.")
     @GetMapping

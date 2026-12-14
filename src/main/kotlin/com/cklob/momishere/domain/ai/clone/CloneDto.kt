@@ -11,11 +11,15 @@ data class RequestCloneBodyReqDto(
     @Schema(description = "부모와 맺은 연결 ID입니다. 관계가 PARENT인 연결만 쓸 수 있습니다.")
     @field:NotNull(message = "connectionId는 필수입니다.")
     val connectionId: Long?,
+    @Schema(description = "부모 호칭입니다. MOM은 엄마, DAD는 아빠입니다. AI 답변이 부모 발언의 출처를 밝힐 때 씁니다.")
+    @field:NotNull(message = "parentLabel은 필수입니다.")
+    val parentLabel: ParentLabel?,
 )
 
 data class RequestCloneReqDto(
     val childId: Long,
     val connectionId: Long,
+    val parentLabel: ParentLabel,
 )
 
 data class ListClonesReqDto(
@@ -63,6 +67,8 @@ data class CloneResDto(
     val id: Long,
     val childMemberId: Long,
     val parentMemberId: Long,
+    @Schema(description = "부모 호칭입니다. MOM은 엄마, DAD는 아빠입니다.")
+    val parentLabel: ParentLabel,
     val status: CloneStatus,
     val createdAt: Instant,
     val updatedAt: Instant,
@@ -106,6 +112,7 @@ fun ParentClone.toResDto() =
         id = requireNotNull(id),
         childMemberId = childId,
         parentMemberId = parentId,
+        parentLabel = parentLabel,
         status = status,
         createdAt = createdAt,
         updatedAt = updatedAt,
@@ -125,5 +132,6 @@ fun CloneProfileItem.toResDto() =
 /** 지금 쓸 수 있는 클론의 부모와 승인된 프로필. */
 data class UsableClone(
     val parentId: Long,
+    val parentLabel: ParentLabel,
     val profile: List<CloneProfileItem>,
 )
