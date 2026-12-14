@@ -44,22 +44,19 @@ ai:
     # 실시간 통화 티켓 서명 키. AI 서비스의 CALL_TICKET_SECRET과 같은 값이고 서비스 토큰과 달라야 한다. 32바이트 이상.
     # 비어 있으면 통화 티켓 발급이 503이다.
     call-ticket-secret: ${CALL_TICKET_SECRET:}
+  # 가족 지식 색인 동기화 (ADR 0017)
+  knowledge-index:
+    # true로 띄우면 색인 전체 재구축 작업을 한 번 쌓는다. 끝나면 false로 되돌린다.
+    rebuild: ${AI_KNOWLEDGE_INDEX_REBUILD:false}
   openai:
     # 키는 환경 변수로만 넣는다. 비어 있으면 음성 API가 503으로 응답한다.
     api-key: ${OPENAI_API_KEY:}
-    stt-model: ${OPENAI_STT_MODEL:gpt-4o-mini-transcribe}
-    tts-model: ${OPENAI_TTS_MODEL:gpt-4o-mini-tts}
-    voice: ${OPENAI_TTS_VOICE:coral}
     # AI 엄빠 통화(Realtime API). 키는 위 OPENAI_API_KEY를 같이 쓴다.
     realtime-model: ${OPENAI_REALTIME_MODEL:gpt-realtime-2.1}
     mom-voice: ${OPENAI_REALTIME_MOM_VOICE:marin}
     dad-voice: ${OPENAI_REALTIME_DAD_VOICE:cedar}
     # 앱이 종료를 보내지 않은 통화는 시작 후 임시 키 유효 시간(60초)과 이 시간이 지나면 서버가 닫는다.
     realtime-max-call-duration: ${OPENAI_REALTIME_MAX_CALL_DURATION:60m}
-  elevenlabs:
-    # 키는 환경 변수로만 넣는다. 비어 있으면 음성 클로닝 API가 503으로 응답한다.
-    api-key: ${ELEVENLABS_API_KEY:}
-    tts-model: ${ELEVENLABS_TTS_MODEL:eleven_multilingual_v2}
   voice-clone:
     # 등록한 음색(CLONED) 합성의 최근 24시간 한도. 넘으면 429다.
     rate-limit:
