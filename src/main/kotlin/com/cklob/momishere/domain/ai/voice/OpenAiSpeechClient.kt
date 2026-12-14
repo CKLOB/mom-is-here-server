@@ -7,14 +7,11 @@ import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
-import org.springframework.core.io.ByteArrayResource
-import org.springframework.http.HttpEntity
 import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
 import org.springframework.http.client.JdkClientHttpRequestFactory
 import org.springframework.stereotype.Component
-import org.springframework.util.LinkedMultiValueMap
 import org.springframework.web.client.RestClient
 import org.springframework.web.client.RestClientException
 import org.springframework.web.client.RestClientResponseException
@@ -25,9 +22,6 @@ import java.time.Instant
 data class OpenAiSpeechProperties(
     val apiKey: String = "",
     val baseUrl: String = "https://api.openai.com",
-    val sttModel: String = "gpt-4o-mini-transcribe",
-    val ttsModel: String = "gpt-4o-mini-tts",
-    val voice: String = "coral",
     // AI 엄빠 통화(#20). Realtime API 모델과 엄마·아빠 음성이다.
     val realtimeModel: String = "gpt-realtime-2.1",
     val momVoice: String = "marin",
@@ -64,68 +58,13 @@ class RealtimeClientSecret(
     val expiresAt: Instant,
 )
 
-/** OpenAI 오디오 API로 한국어 STT·TTS를 하고, 실시간 통화용 임시 키를 만든다. 오류는 내부 내용을 숨긴 ExpectedException으로 바꾼다. */
+/** OpenAI Realtime API 통화용 임시 키를 만든다(#85가 AI 서비스 통화로 바꾼다). 오류는 내부 내용을 숨긴 ExpectedException으로 바꾼다. */
 @Component
 class OpenAiSpeechClient(
     private val openAiSpeechRestClient: RestClient,
     private val properties: OpenAiSpeechProperties,
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
-
-    fun transcribe(audio: AudioFile): String {
-        requireApiKey()
-        val filePart =
-            HttpEntity(
-                object : ByteArrayResource(audio.bytes) {
-                    override fun getFilename() = audio.filename
-                },
-                HttpHeaders().apply { contentType = MediaType.parseMediaType(audio.contentType) },
-            )
-        val body =
-            LinkedMultiValueMap<String, Any>().apply {
-                add("file", filePart)
-                add("model", properties.sttModel)
-                add("language", "ko")
-                add("response_format", "json")
-            }
-        val response =
-            call {
-                openAiSpeechRestClient
-                    .post()
-                    .uri("/v1/audio/transcriptions")
-                    .contentType(MediaType.MULTIPART_FORM_DATA)
-                    .body(body)
-                    .retrieve()
-                    .body(JsonNode::class.java)
-            }
-        return response
-            ?.path("text")
-            ?.asText()
-            ?.trim()
-            ?.takeIf { it.isNotEmpty() }
-            ?: throw ExpectedException("음성에서 말을 알아듣지 못했습니다. 다시 말해 주세요.", HttpStatus.UNPROCESSABLE_ENTITY)
-    }
-
-    /** 기본 합성 음성으로 읽은 mp3 바이트를 돌려준다. */
-    fun synthesize(text: String): ByteArray {
-        requireApiKey()
-        val body =
-            mapOf(
-                "model" to properties.ttsModel,
-                "voice" to properties.voice,
-                "input" to text,
-                "response_format" to "mp3",
-            )
-        return call {
-            openAiSpeechRestClient
-                .post()
-                .uri("/v1/audio/speech")
-                .contentType(MediaType.APPLICATION_JSON)
-                .body(body)
-                .retrieve()
-                .body(ByteArray::class.java)
-        }?.takeIf { it.isNotEmpty() } ?: throw failed()
-    }
 
     /** 세션 설정을 담은 임시 키를 만든다. 서버의 API 키는 앱에 주지 않는다. */
     fun createRealtimeClientSecret(body: Map<String, Any?>): RealtimeClientSecret {

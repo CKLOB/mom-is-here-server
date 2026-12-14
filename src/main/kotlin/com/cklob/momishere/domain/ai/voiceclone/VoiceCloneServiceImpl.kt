@@ -1,7 +1,7 @@
 package com.cklob.momishere.domain.ai.voiceclone
 
 import com.cklob.momishere.domain.ai.chat.ChatService
-import com.cklob.momishere.domain.ai.voice.OpenAiSpeechClient
+import com.cklob.momishere.domain.ai.voice.AiSpeechClient
 import com.cklob.momishere.domain.auth.AuthService
 import com.cklob.momishere.domain.auth.MemberWithdrawnEvent
 import com.cklob.momishere.domain.connect.ConnectionRepository
@@ -29,7 +29,7 @@ import java.time.ZoneId
 class VoiceCloneServiceImpl(
     private val voiceCloneRepository: VoiceCloneRepository,
     private val elevenLabsVoiceCloneClient: ElevenLabsVoiceCloneClient,
-    private val openAiSpeechClient: OpenAiSpeechClient,
+    private val aiSpeechClient: AiSpeechClient,
     private val consentService: ConsentService,
     private val connectionRepository: ConnectionRepository,
     private val authService: AuthService,
@@ -97,11 +97,8 @@ class VoiceCloneServiceImpl(
             reqDto.aiMessageId,
             text.length,
         )
-        val audio =
-            when (source) {
-                VoiceSource.CLONED -> elevenLabsVoiceCloneClient.synthesize(clone!!.providerVoiceId, text)
-                VoiceSource.DEFAULT -> openAiSpeechClient.synthesize(text)
-            }
+        val voiceId = if (source == VoiceSource.CLONED) clone!!.providerVoiceId else null
+        val audio = aiSpeechClient.synthesize(reqDto.requesterId, text, voiceId)
         return SynthesizedSpeechResDto(audio, source)
     }
 
