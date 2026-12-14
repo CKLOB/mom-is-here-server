@@ -55,11 +55,12 @@ class AiServiceClient(
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
 
+    private val httpClient = HttpClient.newBuilder().connectTimeout(properties.connectTimeout).build()
+
     private val restClient: RestClient? =
         if (properties.baseUrl.isBlank() || properties.serviceToken.isBlank()) {
             null
         } else {
-            val httpClient = HttpClient.newBuilder().connectTimeout(properties.connectTimeout).build()
             builder
                 .baseUrl(properties.baseUrl)
                 .defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer ${properties.serviceToken}")
@@ -72,8 +73,10 @@ class AiServiceClient(
         }
 
     // ponytail: 재시도 없이 한 번만 부른다. retryable 오류가 잦으면 여기서 짧은 재시도를 붙인다.
+    // readTimeout을 주면 이 호출만 그 시간으로 기다린다. 정해진 시각에 도는 스케줄러·브리핑처럼 오래 막히면 안 되는 호출이 쓴다.
     fun <T> call(
         userId: Long,
+        readTimeout: Duration? = null,
         request: (RestClient) -> T,
     ): T {
         val base =
@@ -82,12 +85,15 @@ class AiServiceClient(
                 throw unavailable()
             }
         val requestId = UUID.randomUUID().toString()
-        val client =
+        val clientBuilder =
             base
                 .mutate()
                 .defaultHeader(USER_ID_HEADER, userId.toString())
                 .defaultHeader(REQUEST_ID_HEADER, requestId)
-                .build()
+        if (readTimeout != null) {
+            clientBuilder.requestFactory(JdkClientHttpRequestFactory(httpClient).apply { setReadTimeout(readTimeout) })
+        }
+        val client = clientBuilder.build()
         return try {
             request(client)
         } catch (e: RestClientResponseException) {
