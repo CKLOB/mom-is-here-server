@@ -28,14 +28,22 @@ services:
 
   # AI 서비스. server만 내부망으로 부르고, 앱은 proxy를 거쳐 /v1/calls에만 붙는다.
   # ai 레포가 private라 서버에서 ghcr.io 로그인이 한 번 필요하다 (docs/setup/deploy.md).
+  # server 비밀(JWT·OAuth 등)이 넘어가지 않게 .env 전체가 아니라 필요한 값만 넘긴다
   ai:
     image: ghcr.io/cklob/mom-is-here-ai:latest
-    env_file: .env
     environment:
       SERVICE_TOKEN: ${AI_SERVICE_TOKEN:?AI_SERVICE_TOKEN을 .env에 넣어야 한다}
       CALL_TICKET_SECRET: ${CALL_TICKET_SECRET:?CALL_TICKET_SECRET을 .env에 넣어야 한다}
       CALL_MAX_SECONDS: ${AI_CALL_MAX_SECONDS:-1800}
-      DATABASE_URL: postgresql://${DB_USERNAME}:${DB_PASSWORD}@db:5432/${AI_DB_NAME:-momishere_ai}
+      # ai 전용 계정. ai DB만 소유하고 server DB에는 접속하지 못한다 (ai-initdb)
+      DATABASE_URL: postgresql://ai:${AI_DB_PASSWORD:?AI_DB_PASSWORD를 .env에 넣어야 한다}@db:5432/${AI_DB_NAME:-momishere_ai}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      LIGHT_MODEL: ${LIGHT_MODEL:-claude-haiku-5-5}
+      VOYAGE_API_KEY: ${VOYAGE_API_KEY:-}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-voyage-4}
+      ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY:-}
+      CALL_MOM_VOICE_ID: ${CALL_MOM_VOICE_ID:-}
+      CALL_DAD_VOICE_ID: ${CALL_DAD_VOICE_ID:-}
     depends_on:
       db:
         condition: service_healthy
@@ -84,9 +92,16 @@ configs:
         reverse_proxy /v1/calls* ai:8000
         reverse_proxy app:8080
       }
+  # ai 전용 계정이 ai DB를 소유한다. vector 확장은 여기서 슈퍼유저로 만든다. server DB는 PUBLIC 접속을 막는다
   ai-initdb:
     content: |
-      CREATE DATABASE ${AI_DB_NAME:-momishere_ai};
+      CREATE ROLE ai LOGIN PASSWORD '${AI_DB_PASSWORD}';
+      CREATE DATABASE ${AI_DB_NAME:-momishere_ai} OWNER ai;
+      REVOKE CONNECT ON DATABASE ${DB_NAME:-momishere} FROM PUBLIC;
+      REVOKE CONNECT ON DATABASE ${AI_DB_NAME:-momishere_ai} FROM PUBLIC;
+      GRANT CONNECT ON DATABASE ${AI_DB_NAME:-momishere_ai} TO ai;
+      \c ${AI_DB_NAME:-momishere_ai}
+      CREATE EXTENSION IF NOT EXISTS vector;
 
 volumes:
   db-data:

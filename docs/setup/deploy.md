@@ -37,14 +37,14 @@
 - [ ] 최초 1회는 `docker-compose.prod.yml`을 서버의 `~/mom-is-here-server`에 수동으로 올려 둔다 (이후로는 CD가 매번 갱신한다)
 - [ ] AI 서비스 값도 같은 `.env`에 채운다: `AI_SERVICE_TOKEN`(예: `openssl rand -hex 32`), `CALL_TICKET_SECRET`(32바이트 이상, 서비스 토큰과 다른 값), `ANTHROPIC_API_KEY`, `VOYAGE_API_KEY`, `ELEVENLABS_API_KEY`, `CALL_MOM_VOICE_ID`·`CALL_DAD_VOICE_ID`(비우면 기본 음성). compose가 ai 컨테이너에 그대로 넘긴다
 - [ ] `AI_CALL_WS_URL=ws://<외부 주소>:8080/v1/calls`. 외부 포트 8080은 proxy(Caddy)가 받아 `/v1/calls`만 ai로, 나머지는 app으로 보낸다
-- [ ] `DB_PASSWORD`에는 URL 특수문자(`@ : / #`)를 쓰지 않는다. ai가 `postgresql://` URL로 접속한다
+- [ ] `AI_DB_PASSWORD`(ai 전용 DB 계정)를 채운다. URL·SQL 특수문자(`@ : / # '`)는 쓰지 않는다 (예: `openssl rand -hex 24`). ai 컨테이너에는 server 비밀이 넘어가지 않고 compose가 고른 값만 간다
 
 ## 3-1. AI 서비스 이미지 준비 (ai 레포가 private)
 
 - [ ] 서버에서 GHCR 로그인 한 번: `read:packages` 권한만 있는 PAT로 `docker login ghcr.io -u <GitHub 사용자> --password-stdin`
 - [ ] ai 레포(CKLOB/mom-is-here-ai)에도 위 2번의 Secrets 4개를 등록한다. ai의 `CD`가 main 머지 때 이미지를 올리고 서버의 ai 컨테이너만 다시 띄운다
 - [ ] **ai를 server보다 먼저 main에 머지한다.** `ghcr.io/cklob/mom-is-here-ai` 이미지가 없으면 server CD의 `docker compose pull`이 실패한다
-- [ ] 이미 띄운 DB 볼륨이 있으면 ai DB를 한 번 만든다 (빈 볼륨이면 compose가 자동으로 만든다): `docker compose -f docker-compose.prod.yml exec db createdb -U <DB_USERNAME> momishere_ai`
+- [ ] 이미 띄운 DB 볼륨이 있으면 ai 계정·DB를 한 번 만든다 (빈 볼륨이면 compose가 자동으로 만든다). `docker-compose.prod.yml`의 `ai-initdb` 내용을 `docker compose -f docker-compose.prod.yml exec -T db psql -U <DB_USERNAME> -d postgres`에 넣어 실행한다
 - [ ] 첫 배포 뒤 공통 지식 적재 (다시 돌려도 결과가 같다): `docker compose -f docker-compose.prod.yml exec ai python -m scripts.ingest_knowledge`
 
 ## 4. 동작 확인
