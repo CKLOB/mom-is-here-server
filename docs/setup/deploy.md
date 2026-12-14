@@ -1,0 +1,43 @@
+# 서버 배포 준비 계획서 (cklob)
+
+코드 밖에서 사람이 해야 하는 일을 정리한다. 결정 배경은 [ADR 0016](../adr/0016-deployment-docker-compose-ghcr.md). 서버 접속 정보는 별도로 공유된 접속 정보 문서를 따른다.
+
+- 서버 PR: `Dockerfile`, `docker-compose.prod.yml`, `.env.example`, `.github/workflows/cd.yml`까지 끝났다. **아래 단계가 끝나야 실제로 자동 배포가 동작한다.**
+
+## 1. 배포 전용 SSH 키 등록
+
+개인 키(`~/.ssh/cklob`)는 CI에 넣지 않는다. 새 키페어를 만들어 공개키만 서버에 등록한다.
+
+- [ ] 로컬에서 새 키페어 생성 (예: `ssh-keygen -t ed25519 -f ~/.ssh/cklob-deploy -C "cklob-cd" -N ""`)
+- [ ] 공개키(`~/.ssh/cklob-deploy.pub`)를 서버 `ubuntu` 계정의 `~/.ssh/authorized_keys`에 추가 (기존 줄은 지우지 않고 한 줄 추가)
+- [ ] 개인 키(`~/.ssh/cklob-deploy`) 내용을 **화면에 출력하지 않고** GitHub Secret에 등록 (아래 2번)
+- [ ] 등록 후 로컬 개인 키 파일을 안전하게 보관하거나 삭제 (GitHub Secret에만 있으면 된다)
+
+## 2. GitHub 저장소 Secrets 등록
+
+저장소 Settings → Secrets and variables → Actions → New repository secret. 4개 모두 필요하다.
+
+| Secret 이름 | 값 |
+|---|---|
+| `DEPLOY_SSH_HOST` | `ssh.gsmsv.site` |
+| `DEPLOY_SSH_PORT` | `24106` |
+| `DEPLOY_SSH_USER` | `ubuntu` |
+| `DEPLOY_SSH_KEY` | 1번에서 만든 배포 전용 **개인 키** 전체 내용 |
+
+- [ ] 4개 Secret 등록 완료
+- [ ] `gh secret set DEPLOY_SSH_KEY < ~/.ssh/cklob-deploy` 처럼 CLI로 등록하면 터미널에 키 내용이 출력되지 않아 더 안전하다
+
+## 3. 서버에 배포 디렉터리와 `.env` 준비
+
+- [ ] 서버에 `~/mom-is-here-server` 디렉터리 생성
+- [ ] `.env.example`을 참고해 같은 위치에 `.env` 작성. 모든 `API_KEY`, `JWT_SECRET`, OAuth 관련 값은 실제 운영 값으로 채운다
+- [ ] `.env`는 git에 올리지 않는다 (`.gitignore`에 이미 포함). 서버에서 직접 작성하거나, 안전한 채널로만 전달한다
+- [ ] 최초 1회는 `docker-compose.prod.yml`을 서버의 `~/mom-is-here-server`에 수동으로 올려 둔다 (이후로는 CD가 매번 갱신한다)
+
+## 4. 동작 확인
+
+- [ ] `main` 브랜치에 push (PR 머지) → GitHub Actions `CD` 워크플로의 `build-and-push`, `deploy` 잡이 성공하는지 확인
+- [ ] GHCR 패키지(`ghcr.io/cklob/mom-is-here-server`)가 생성되고 공개 상태인지 확인
+- [ ] 서버에서 `docker compose -f docker-compose.prod.yml ps`로 `app`, `db`, `redis` 모두 떠 있는지 확인
+- [ ] 서버에서 `curl -s localhost:8080/actuator/health`로 `{"status":"UP"}` 확인
+- [ ] 외부(인터넷)에서 서버 8080 포트로 실제 접근되는지 확인 (학교 네트워크·GSM SV 플랫폼의 포트포워딩 설정은 이 문서 범위 밖이다)
