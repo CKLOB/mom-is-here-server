@@ -14,6 +14,7 @@ class FamilyRecipeServiceImpl(
     private val familyRecipeIngredientRepository: FamilyRecipeIngredientRepository,
     private val familyRecipeStepRepository: FamilyRecipeStepRepository,
     private val connectService: ConnectService,
+    private val indexService: FamilyKnowledgeIndexService,
 ) : FamilyRecipeService {
     @Transactional
     override fun register(
@@ -97,10 +98,16 @@ class FamilyRecipeServiceImpl(
         decision: ApprovalStatus,
     ): FamilyRecipeResDto {
         val recipe = findById(recipeId)
-        requireReviewable(memberId, recipe.authorMemberId, connectedIds(memberId), recipe.status)
+        val connections = connectService.listConnections(memberId)
+        requireReviewable(memberId, recipe.authorMemberId, connections.map { it.counterpartMemberId }, recipe.status)
         recipe.status = decision
         recipe.reviewedByMemberId = memberId
         recipe.reviewedAt = Instant.now()
+        // AI 가족 지식 색인: 승인하면 올리고 반려하면 뺀다 (ADR 0017). 실제 전송은 FamilyKnowledgeIndexWorker가 한다.
+        val parentMemberId = connections.first { it.counterpartMemberId == recipe.authorMemberId }.parentMemberId
+        val familyId = indexFamilyIdOf(memberId, parentMemberId)
+        recipe.indexFamilyId = if (decision == ApprovalStatus.APPROVED) familyId else null
+        indexService.enqueueItem(familyId, requireNotNull(recipe.id))
         return toResDtos(listOf(recipe)).single()
     }
 

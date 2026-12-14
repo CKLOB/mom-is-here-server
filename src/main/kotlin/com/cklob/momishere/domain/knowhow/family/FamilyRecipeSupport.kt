@@ -1,7 +1,11 @@
 package com.cklob.momishere.domain.knowhow.family
 
+import com.cklob.momishere.global.ai.client.models.AppKnowledgeSchemasFamilyRecipe
+import com.cklob.momishere.global.ai.client.models.FamilyTip
+import com.cklob.momishere.global.ai.client.models.Ingredient
 import com.cklob.momishere.global.exception.ExpectedException
 import org.springframework.http.HttpStatus
+import java.time.Duration
 
 /** 작성자와 연결된 가족만, 대기 중인 레시피를 승인·거절할 수 있다. 연결되지 않은 사람에게는 없는 레시피로 보인다. */
 fun requireReviewable(
@@ -56,3 +60,32 @@ fun rankByIngredientMatch(
         .sortedByDescending { it.second }
         .map { it.first }
 }
+
+/** AI 색인의 familyId. PARENT 연결이면 부모 쪽 회원, 아니면 승인한 사람이다 (ADR 0017). */
+fun indexFamilyIdOf(
+    reviewerId: Long,
+    parentMemberId: Long?,
+): Long = parentMemberId ?: reviewerId
+
+/** AI 색인에 올릴 항목(FamilyTip 또는 AppKnowledgeSchemasFamilyRecipe). AI는 content가 비면 받지 않으므로 레시피 설명이 없으면 제목을 쓴다. */
+fun toIndexItem(
+    recipe: FamilyRecipe,
+    ingredients: List<FamilyRecipeIngredient>,
+    steps: List<FamilyRecipeStep>,
+): Any =
+    when (recipe.kind) {
+        FamilyRecipeKind.TIP -> FamilyTip(kind = FamilyTip.Kind.TIP, title = recipe.title, content = recipe.body)
+        FamilyRecipeKind.RECIPE ->
+            AppKnowledgeSchemasFamilyRecipe(
+                kind = AppKnowledgeSchemasFamilyRecipe.Kind.RECIPE,
+                title = recipe.title,
+                content = recipe.body.ifBlank { recipe.title },
+                ingredients = ingredients.map { Ingredient(name = it.name, amount = it.quantity) },
+                steps = steps.sortedBy { it.stepOrder }.map { it.content },
+            )
+    }
+
+/** 색인 작업 재시도 간격: 30초에서 시작해 두 배씩, 최대 1시간. */
+fun indexRetryDelay(attempts: Int): Duration = Duration.ofSeconds(30L shl attempts.coerceIn(0, 7)).coerceAtMost(Duration.ofHours(1))
+
+private fun Duration.coerceAtMost(max: Duration): Duration = if (this > max) max else this
