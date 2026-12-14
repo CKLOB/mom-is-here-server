@@ -30,6 +30,9 @@ class FamilyRecipe(
     var reviewedByMemberId: Long? = null,
     @Column
     var reviewedAt: Instant? = null,
+    /** AI 가족 지식 색인에 올린 familyId(부모 회원 ID). 올리지 않았으면 null이다 (ADR 0017). */
+    @Column
+    var indexFamilyId: Long? = null,
     @Column(nullable = false)
     val createdAt: Instant = Instant.now(),
     @Id
