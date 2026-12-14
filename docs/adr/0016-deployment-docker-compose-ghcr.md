@@ -1,4 +1,4 @@
-# 0014. 배포: Docker Compose + GHCR + GitHub Actions CD
+# 0016. 배포: Docker Compose + GHCR + GitHub Actions CD
 
 - 상태: 제안
 - 날짜: 2026-12-14
@@ -12,7 +12,7 @@
 ## Decision
 
 - **빌드는 GitHub Actions 러너에서, 서버는 이미지를 pull만 한다.** CI 러너에서 Docker 이미지를 빌드해 GHCR(`ghcr.io/cklob/mom-is-here-server`)에 올린다. 레포와 패키지가 공개라 서버에 레지스트리 로그인(PAT)이 필요 없다.
-- **오케스트레이션은 Docker Compose.** 단일 VM에 `app`(Spring Boot) + `db`(PostgreSQL 17) 두 컨테이너만 있고 트래픽도 작아, k8s 같은 별도 오케스트레이터는 과하다고 보고 제외했다. 운영용 정의는 `docker-compose.prod.yml`로 분리하고, 기존 `docker-compose.yml`(로컬 DB 전용)은 그대로 둔다.
+- **오케스트레이션은 Docker Compose.** 단일 VM에 `app`(Spring Boot) + `db`(PostgreSQL 17) + `redis`(refresh token 저장소, [0014](0014-refresh-token-store-redis.md)) 세 컨테이너만 있고 트래픽도 작아, k8s 같은 별도 오케스트레이터는 과하다고 보고 제외했다. 운영용 정의는 `docker-compose.prod.yml`로 분리하고, 기존 `docker-compose.yml`(로컬 DB 전용)은 그대로 둔다.
 - **CD는 GitHub Actions, `main` push 트리거.** `.github/workflows/cd.yml`이 이미지를 빌드·push한 뒤 SSH로 서버에 접속해 `docker compose pull && up -d`를 실행한다. 블루/그린 같은 무중단 전환은 지금 규모에서 필요하지 않다고 보고 제외했다 — 재기동 중 짧은 다운타임은 감수한다.
 - **시크릿은 서버의 `.env` 파일로.** `ANTHROPIC_API_KEY`, `JWT_SECRET` 등은 GitHub Actions가 다루지 않고, 서버에만 있는 `.env`를 컨테이너가 `env_file`로 읽는다. 키 목록은 `.env.example`로 레포에 남긴다.
 - **배포 전용 SSH 키.** CI가 서버에 접속하는 키는 사용자 개인 키(`~/.ssh/cklob`)와 분리된 별도 키페어를 쓴다. 유출 시 영향 범위를 좁히기 위해서다.

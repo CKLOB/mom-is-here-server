@@ -1,6 +1,6 @@
 # 서버 배포 준비 계획서 (cklob)
 
-코드 밖에서 사람이 해야 하는 일을 정리한다. 결정 배경은 [ADR 0014](../adr/0014-deployment-docker-compose-ghcr.md). 서버 접속 정보는 별도로 공유된 접속 정보 문서를 따른다.
+코드 밖에서 사람이 해야 하는 일을 정리한다. 결정 배경은 [ADR 0016](../adr/0016-deployment-docker-compose-ghcr.md). 서버 접속 정보는 별도로 공유된 접속 정보 문서를 따른다.
 
 - 서버 PR: `Dockerfile`, `docker-compose.prod.yml`, `.env.example`, `.github/workflows/cd.yml`까지 끝났다. **아래 단계가 끝나야 실제로 자동 배포가 동작한다.**
 
@@ -38,6 +38,6 @@
 
 - [ ] `main` 브랜치에 push (PR 머지) → GitHub Actions `CD` 워크플로의 `build-and-push`, `deploy` 잡이 성공하는지 확인
 - [ ] GHCR 패키지(`ghcr.io/cklob/mom-is-here-server`)가 생성되고 공개 상태인지 확인
-- [ ] 서버에서 `docker compose -f docker-compose.prod.yml ps`로 `app`, `db` 둘 다 떠 있는지 확인
+- [ ] 서버에서 `docker compose -f docker-compose.prod.yml ps`로 `app`, `db`, `redis` 모두 떠 있는지 확인
 - [ ] 서버에서 `curl -s localhost:8080/actuator/health`로 `{"status":"UP"}` 확인
 - [ ] 외부(인터넷)에서 서버 8080 포트로 실제 접근되는지 확인 (학교 네트워크·GSM SV 플랫폼의 포트포워딩 설정은 이 문서 범위 밖이다)
