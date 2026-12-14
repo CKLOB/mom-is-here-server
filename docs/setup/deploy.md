@@ -35,11 +35,23 @@
 - [ ] `.env.example`을 참고해 같은 위치에 `.env` 작성. 모든 `API_KEY`, `JWT_SECRET`, OAuth 관련 값은 실제 운영 값으로 채운다
 - [ ] `.env`는 git에 올리지 않는다 (`.gitignore`에 이미 포함). 서버에서 직접 작성하거나, 안전한 채널로만 전달한다
 - [ ] 최초 1회는 `docker-compose.prod.yml`을 서버의 `~/mom-is-here-server`에 수동으로 올려 둔다 (이후로는 CD가 매번 갱신한다)
+- [ ] AI 서비스 값도 같은 `.env`에 채운다: `AI_SERVICE_TOKEN`(예: `openssl rand -hex 32`), `CALL_TICKET_SECRET`(32바이트 이상, 서비스 토큰과 다른 값), `ANTHROPIC_API_KEY`, `VOYAGE_API_KEY`, `ELEVENLABS_API_KEY`, `CALL_MOM_VOICE_ID`·`CALL_DAD_VOICE_ID`(비우면 기본 음성). compose가 ai 컨테이너에 그대로 넘긴다
+- [ ] `AI_CALL_WS_URL=ws://<외부 주소>:8080/v1/calls`. 외부 포트 8080은 proxy(Caddy)가 받아 `/v1/calls`만 ai로, 나머지는 app으로 보낸다
+- [ ] `DB_PASSWORD`에는 URL 특수문자(`@ : / #`)를 쓰지 않는다. ai가 `postgresql://` URL로 접속한다
+
+## 3-1. AI 서비스 이미지 준비 (ai 레포가 private)
+
+- [ ] 서버에서 GHCR 로그인 한 번: `read:packages` 권한만 있는 PAT로 `docker login ghcr.io -u <GitHub 사용자> --password-stdin`
+- [ ] ai 레포(CKLOB/mom-is-here-ai)에도 위 2번의 Secrets 4개를 등록한다. ai의 `CD`가 main 머지 때 이미지를 올리고 서버의 ai 컨테이너만 다시 띄운다
+- [ ] **ai를 server보다 먼저 main에 머지한다.** `ghcr.io/cklob/mom-is-here-ai` 이미지가 없으면 server CD의 `docker compose pull`이 실패한다
+- [ ] 이미 띄운 DB 볼륨이 있으면 ai DB를 한 번 만든다 (빈 볼륨이면 compose가 자동으로 만든다): `docker compose -f docker-compose.prod.yml exec db createdb -U <DB_USERNAME> momishere_ai`
+- [ ] 첫 배포 뒤 공통 지식 적재 (다시 돌려도 결과가 같다): `docker compose -f docker-compose.prod.yml exec ai python -m scripts.ingest_knowledge`
 
 ## 4. 동작 확인
 
 - [ ] `main` 브랜치에 push (PR 머지) → GitHub Actions `CD` 워크플로의 `build-and-push`, `deploy` 잡이 성공하는지 확인
-- [ ] GHCR 패키지(`ghcr.io/cklob/mom-is-here-server`)가 생성되고 공개 상태인지 확인
-- [ ] 서버에서 `docker compose -f docker-compose.prod.yml ps`로 `app`, `db`, `redis` 모두 떠 있는지 확인
+- [ ] GHCR 패키지(`ghcr.io/cklob/mom-is-here-server`, `ghcr.io/cklob/mom-is-here-ai`)가 생성됐는지 확인. server는 공개, ai는 private이다
+- [ ] 서버에서 `docker compose -f docker-compose.prod.yml ps`로 `proxy`, `app`, `ai`, `db`, `redis` 모두 떠 있는지 확인 (ai는 `healthy`)
 - [ ] 서버에서 `curl -s localhost:8080/actuator/health`로 `{"status":"UP"}` 확인
+- [ ] `curl -s localhost:8080/v1/calls`가 ai의 Problem Details(`"code":"NOT_FOUND"`)를 돌려주는지 확인 (proxy가 ai로 보냈다는 뜻)
 - [ ] 외부(인터넷)에서 서버 8080 포트로 실제 접근되는지 확인 (학교 네트워크·GSM SV 플랫폼의 포트포워딩 설정은 이 문서 범위 밖이다)
