@@ -51,9 +51,6 @@ ai:
   openai:
     # 키는 환경 변수로만 넣는다. 비어 있으면 음성 API가 503으로 응답한다.
     api-key: ${OPENAI_API_KEY:}
-    stt-model: ${OPENAI_STT_MODEL:gpt-4o-mini-transcribe}
-    tts-model: ${OPENAI_TTS_MODEL:gpt-4o-mini-tts}
-    voice: ${OPENAI_TTS_VOICE:coral}
     # AI 엄빠 통화(Realtime API). 키는 위 OPENAI_API_KEY를 같이 쓴다.
     realtime-model: ${OPENAI_REALTIME_MODEL:gpt-realtime-2.1}
     mom-voice: ${OPENAI_REALTIME_MOM_VOICE:marin}
@@ -63,7 +60,6 @@ ai:
   elevenlabs:
     # 키는 환경 변수로만 넣는다. 비어 있으면 음성 클로닝 API가 503으로 응답한다.
     api-key: ${ELEVENLABS_API_KEY:}
-    tts-model: ${ELEVENLABS_TTS_MODEL:eleven_multilingual_v2}
   voice-clone:
     # 등록한 음색(CLONED) 합성의 최근 24시간 한도. 넘으면 429다.
     rate-limit:
