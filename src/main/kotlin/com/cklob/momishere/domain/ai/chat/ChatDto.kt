@@ -50,6 +50,8 @@ data class ChatMessageResDto(
     val familySources: List<FamilySource>,
     @Schema(description = "답변에서 제안한 집안일입니다. 저장되지 않습니다.")
     val suggestedTasks: List<SuggestedTask>,
+    @Schema(description = "부모에게 질문을 전달하자는 AI의 제안입니다. 사용자가 승인한 뒤에만 부모 질문 API로 보냅니다. 없으면 null입니다.")
+    val askParent: AskParentSuggestion?,
     val createdAt: Instant,
 )
 
@@ -63,5 +65,6 @@ fun AiMessage.toResDto(usableCloneIds: Set<Long>) =
         sources = sources,
         familySources = visibleFamilySources(cloneId, familySources, usableCloneIds),
         suggestedTasks = suggestedTasks,
+        askParent = askParent,
         createdAt = createdAt,
     )
