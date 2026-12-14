@@ -1,5 +1,7 @@
 package com.cklob.momishere.domain.ai.clone
 
+import com.cklob.momishere.global.ai.client.models.ProfileDraft
+import com.cklob.momishere.global.ai.client.models.ProfileItem
 import com.cklob.momishere.global.exception.ExpectedException
 import org.springframework.http.HttpStatus
 import kotlin.test.Test
@@ -93,4 +95,35 @@ class CloneSupportTest {
         quote: String,
         summary: String = "요약",
     ) = DraftProfileItem(category = ProfileCategory.ADVICE, summary = summary, quote = quote, questionNo = questionNo)
+
+    @Test
+    fun `프로필 초안은 부모 답변에 그대로 있는 첫 인용을 쓰고 그 답변 번호를 붙인다`() {
+        val answers =
+            listOf(
+                CloneInterviewAnswer(cloneId = 1, questionNo = 1, question = "q1", answer = "빨래는 뒤집어서 빨아라"),
+                CloneInterviewAnswer(cloneId = 1, questionNo = 5, question = "q5", answer = "밥은 챙겨 먹었니"),
+            )
+        val draft =
+            ProfileDraft(
+                lifestyleTips = listOf(ProfileItem("뒤집어 빨기", listOf("지어낸 말", "뒤집어서 빨아라"))),
+                advice = listOf(ProfileItem("답변에 없음", listOf("지어낸 말"))),
+                expressionTraits = listOf(ProfileItem("밥 챙김", listOf("밥은 챙겨 먹었니"))),
+            )
+
+        assertEquals(
+            listOf(
+                DraftProfileItem(ProfileCategory.LIFESTYLE, "뒤집어 빨기", "뒤집어서 빨아라", 1),
+                DraftProfileItem(ProfileCategory.EXPRESSION, "밥 챙김", "밥은 챙겨 먹었니", 5),
+            ),
+            toDraftItems(draft, answers),
+        )
+    }
+
+    @Test
+    fun `인터뷰 답변을 질문과 함께 AI 서비스 요청으로 바꾼다`() {
+        val turns = toInterviewTurns(listOf(CloneInterviewAnswer(cloneId = 1, questionNo = 2, question = "자주 하는 잔소리는?", answer = "밥 먹었니")))
+
+        assertEquals("자주 하는 잔소리는?", turns.single().question)
+        assertEquals("밥 먹었니", turns.single().answer)
+    }
 }

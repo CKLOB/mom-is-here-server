@@ -31,4 +31,7 @@ interface CloneService {
      * 아니면 빈 목록을 돌려주어 기본 AI로 답하게 한다.
      */
     fun findUsableProfile(reqDto: FindUsableProfileReqDto): List<CloneProfileItem>
+
+    /** [findUsableProfile]과 같은 조건에서 클론의 부모 회원 ID와 승인된 프로필을 함께 돌려준다. 쓸 수 없으면 null이다. */
+    fun findUsableClone(reqDto: FindUsableProfileReqDto): UsableClone?
 }

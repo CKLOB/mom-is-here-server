@@ -121,3 +121,9 @@ fun ParentClone.toProfileResDto() =
 
 fun CloneProfileItem.toResDto() =
     CloneProfileItemResDto(id = id, category = category, quote = quote, aiSummary = summary, questionNo = questionNo)
+
+/** 지금 쓸 수 있는 클론의 부모와 승인된 프로필. */
+data class UsableClone(
+    val parentId: Long,
+    val profile: List<CloneProfileItem>,
+)
