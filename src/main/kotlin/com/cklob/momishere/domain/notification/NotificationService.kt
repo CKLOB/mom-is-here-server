@@ -19,10 +19,11 @@ interface NotificationService {
         reqDto: RegisterDeviceTokenReqDto,
     )
 
-    /** 끄기·미루기·조용한 시간·중복·일일 한도를 모두 통과해야 실제로 보낸다. */
+    /** 끄기·미루기·조용한 시간·중복·일일 한도를 모두 통과해야 실제로 보낸다. 문구는 AI 서비스가 만들고, 실패하면 템플릿 문구를 쓴다. */
     fun sendNagging(
         memberId: Long,
         activityKey: String,
+        overdueDays: Int = 0,
     )
 
     /** 잔소리가 아닌 알림(가족 질문·답변 등)을 보낸다. 알림을 끈 회원에게는 보내지 않는다. */
