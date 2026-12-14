@@ -23,18 +23,19 @@ class AiCallController(
     @Operation(
         summary = "AI 엄빠 통화 시작",
         description =
-            "OpenAI Realtime API 임시 키를 돌려줍니다. 앱은 clientSecret을 Bearer 토큰으로 connectUrl에 SDP offer를 보내 WebRTC로 연결하고, " +
-                "연결 직후 response.create를 보내 AI가 notice를 먼저 말하게 합니다. 발화 중단은 세션 설정(semantic_vad)이 처리합니다. " +
-                "통화는 녹음하지 않고, 서버는 음성과 대화 내용을 저장하지 않습니다.",
+            "통화 맥락 문자열(context), 통화 티켓(ticket), AI 서비스 WebSocket 주소(connectUrl)를 돌려줍니다. " +
+                "앱은 connectUrl에 Authorization: Bearer <ticket> 헤더로 연결하고, 10초 안에 context 문자열을 바꾸지 않고 그대로 첫 텍스트 메시지로 보냅니다. " +
+                "이후 마이크 PCM 프레임을 보내고 AI 음성을 받습니다. 발화 중단은 AI 서비스가 처리합니다. 통화는 녹음하지 않고, 서버는 음성과 대화 내용을 저장하지 않습니다.",
     )
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     fun start(
         @AuthenticationPrincipal memberId: Long,
         @Valid @RequestBody reqDto: StartAiCallBodyReqDto,
-    ): AiCallStartResDto = aiCallService.start(StartAiCallReqDto(memberId, requireNotNull(reqDto.persona)))
+    ): AiCallStartResDto =
+        aiCallService.start(StartAiCallReqDto(memberId, requireNotNull(reqDto.persona), reqDto.cloneId, reqDto.voiceOwnerId))
 
-    @Operation(summary = "AI 엄빠 통화 종료", description = "앱이 잰 턴별 응답 지연과 발화 중단 횟수를 기록하고 통화를 닫습니다.")
+    @Operation(summary = "AI 엄빠 통화 종료", description = "AI 서비스가 보낸 턴별 Latency와 발화 중단(Interrupt) 수를 앱이 모아 기록하고 통화를 닫습니다.")
     @PostMapping("/{callId}/end")
     fun end(
         @AuthenticationPrincipal memberId: Long,
@@ -44,7 +45,7 @@ class AiCallController(
 
     @Operation(
         summary = "통화 중 제안된 작업 등록",
-        description = "AI가 propose_task 도구로 제안한 작업을 사용자가 앱에서 확인했을 때만 부릅니다. 확인 전에는 아무것도 저장하지 않습니다.",
+        description = "AI 서비스가 통화 종료 때 보낸 요약(CallSummaryMessage)의 작업 후보를 사용자가 앱에서 확인했을 때만 부릅니다. 확인 전에는 아무것도 저장하지 않습니다.",
     )
     @PostMapping("/{callId}/tasks")
     @ResponseStatus(HttpStatus.CREATED)

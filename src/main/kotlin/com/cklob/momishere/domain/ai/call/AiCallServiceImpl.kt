@@ -2,54 +2,109 @@ package com.cklob.momishere.domain.ai.call
 
 import com.cklob.momishere.domain.ai.AiStyleService
 import com.cklob.momishere.domain.ai.GetAiStyleReqDto
-import com.cklob.momishere.domain.ai.voice.OpenAiSpeechClient
-import com.cklob.momishere.domain.ai.voice.OpenAiSpeechProperties
+import com.cklob.momishere.domain.ai.clone.CloneService
+import com.cklob.momishere.domain.ai.clone.FindUsableProfileReqDto
+import com.cklob.momishere.domain.ai.clone.ListClonesReqDto
+import com.cklob.momishere.domain.ai.voiceclone.VoiceCloneService
+import com.cklob.momishere.domain.connect.ConnectService
+import com.cklob.momishere.domain.connect.RelationType
 import com.cklob.momishere.domain.routine.RoutineResDto
 import com.cklob.momishere.domain.routine.RoutineService
+import com.cklob.momishere.global.ai.AiServiceProperties
+import com.cklob.momishere.global.ai.CallTicketIssuer
+import com.cklob.momishere.global.ai.client.models.CallContext
 import com.cklob.momishere.global.exception.ExpectedException
 import org.slf4j.LoggerFactory
 import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
+import org.springframework.transaction.support.TransactionTemplate
 import java.time.Instant
+
+// 통화 기록의 model 열 값. 음성·대화 모델은 AI 서비스가 고르므로 server는 알지 못한다.
+private const val AI_CALL_MODEL = "ai-service"
 
 @Service
 class AiCallServiceImpl(
     private val aiCallRepository: AiCallRepository,
     private val aiStyleService: AiStyleService,
     private val routineService: RoutineService,
-    private val openAiSpeechClient: OpenAiSpeechClient,
-    private val properties: OpenAiSpeechProperties,
+    private val cloneService: CloneService,
+    private val connectService: ConnectService,
+    private val voiceCloneService: VoiceCloneService,
+    private val callTicketIssuer: CallTicketIssuer,
+    private val properties: AiServiceProperties,
+    private val transactionTemplate: TransactionTemplate,
 ) : AiCallService {
     private val log = LoggerFactory.getLogger(javaClass)
 
-    // 공급자 호출은 트랜잭션 밖에서 하고, 저장은 save 한 번으로 끝낸다.
+    // 통화 기록 저장과 티켓 발급을 한 트랜잭션으로 묶어, 티켓을 못 만들면(503) 열린 통화가 남지 않게 한다.
     override fun start(reqDto: StartAiCallReqDto): AiCallStartResDto {
-        val voice = if (reqDto.persona == CallPersona.MOM) properties.momVoice else properties.dadVoice
-        val instructions =
-            buildCallInstructions(reqDto.persona, aiStyleService.getPromptInstruction(GetAiStyleReqDto(reqDto.memberId)))
         val startedNanos = System.nanoTime()
-        val secret = openAiSpeechClient.createRealtimeClientSecret(buildClientSecretRequest(properties.realtimeModel, voice, instructions))
-        val setupLatencyMs = ((System.nanoTime() - startedNanos) / 1_000_000).toInt()
-        val call =
-            aiCallRepository.save(
-                AiCall(
-                    memberId = reqDto.memberId,
-                    persona = reqDto.persona,
-                    model = properties.realtimeModel,
-                    setupLatencyMs = setupLatencyMs,
-                ),
+        val connectUrl =
+            properties.callWsUrl.takeIf { it.isNotBlank() } ?: run {
+                log.warn("AI_CALL_WS_URL is not set")
+                throw ExpectedException("통화를 잠시 사용할 수 없습니다. 잠시 후 다시 시도해 주세요.", HttpStatus.SERVICE_UNAVAILABLE)
+            }
+        val profile =
+            reqDto.cloneId?.let { cloneService.findUsableProfile(FindUsableProfileReqDto(reqDto.memberId, it)) } ?: emptyList()
+        val context =
+            CallContext(
+                style = aiStyleService.get(GetAiStyleReqDto(reqDto.memberId)).style.toCallStyle(),
+                parentProfile = toParentProfile(reqDto.persona, profile),
+                familyId = findFamilyParentId(reqDto.memberId, reqDto.cloneId.takeIf { profile.isNotEmpty() })?.toString(),
             )
-        log.info("AI call started callId={} setupLatencyMs={}", call.id, setupLatencyMs)
+        val voiceId = reqDto.voiceOwnerId?.let { voiceCloneService.findCallVoiceId(reqDto.memberId, it) }
+        val (call, issued) =
+            requireNotNull(
+                transactionTemplate.execute {
+                    val saved =
+                        aiCallRepository.save(
+                            AiCall(
+                                memberId = reqDto.memberId,
+                                persona = reqDto.persona,
+                                model = AI_CALL_MODEL,
+                                setupLatencyMs = ((System.nanoTime() - startedNanos) / 1_000_000).toInt(),
+                            ),
+                        )
+                    saved to
+                        callTicketIssuer.issue(
+                            userId = reqDto.memberId,
+                            callSessionId = requireNotNull(saved.id).toString(),
+                            context = context,
+                            persona = reqDto.persona.toTicketPersona(),
+                            voiceId = voiceId,
+                        )
+                },
+            )
+        log.info(
+            "AI call started callId={} setupLatencyMs={} clone={} voice={}",
+            call.id,
+            call.setupLatencyMs,
+            profile.isNotEmpty(),
+            voiceId != null,
+        )
         return AiCallStartResDto(
             callId = requireNotNull(call.id),
             notice = AI_CALL_NOTICE,
-            clientSecret = secret.value,
-            clientSecretExpiresAt = secret.expiresAt,
-            connectUrl = "${properties.baseUrl}/v1/realtime/calls",
-            model = properties.realtimeModel,
+            connectUrl = connectUrl,
+            ticket = issued.ticket,
+            ticketExpiresAt = issued.expiresAt,
+            context = issued.context,
         )
     }
+
+    // familyId: 클론을 쓰면 그 클론의 부모, 아니면 가장 먼저 연결된 부모다. 부모 연결이 없으면 null이라 공통 지식만 쓴다.
+    private fun findFamilyParentId(
+        memberId: Long,
+        usableCloneId: Long?,
+    ): Long? =
+        usableCloneId?.let { id -> cloneService.list(ListClonesReqDto(memberId)).firstOrNull { it.id == id }?.parentMemberId }
+            ?: connectService
+                .listConnections(memberId)
+                .filter { it.relationType == RelationType.PARENT && it.parentMemberId == it.counterpartMemberId }
+                .minByOrNull { it.id }
+                ?.counterpartMemberId
 
     @Transactional
     override fun end(reqDto: EndAiCallReqDto): AiCallResDto {
@@ -74,9 +129,10 @@ class AiCallServiceImpl(
 
     @Transactional
     override fun endStaleCalls(): Int {
-        val maxCallDuration = properties.realtimeMaxCallDuration
-        val calls = aiCallRepository.findAllByEndedAtIsNullAndStartedAtBefore(staleCallCutoff(Instant.now(), maxCallDuration))
-        calls.forEach { it.autoEnd(maxCallDuration) }
+        val ticketTtl = properties.callTicketTtl
+        val maxCallDuration = properties.callMaxDuration
+        val calls = aiCallRepository.findAllByEndedAtIsNullAndStartedAtBefore(staleCallCutoff(Instant.now(), ticketTtl, maxCallDuration))
+        calls.forEach { it.autoEnd(latestCallEnd(it.startedAt, ticketTtl, maxCallDuration)) }
         if (calls.isNotEmpty()) log.info("AI calls auto-ended count={}", calls.size)
         return calls.size
     }

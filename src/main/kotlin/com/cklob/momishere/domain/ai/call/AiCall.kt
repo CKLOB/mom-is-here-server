@@ -8,7 +8,6 @@ import jakarta.persistence.GeneratedValue
 import jakarta.persistence.GenerationType
 import jakarta.persistence.Id
 import jakarta.persistence.Table
-import java.time.Duration
 import java.time.Instant
 
 /** AI 엄빠 통화 한 번의 기록. 음성과 대화 내용은 저장하지 않고 시간과 응답 지연 지표만 남긴다. */
@@ -72,9 +71,9 @@ class AiCall(
     }
 
     /** 앱이 종료를 보내지 않은 통화를 닫는다. 실제 종료 시각을 모르므로 가능한 마지막 종료 시각을 넣고 지연 지표는 비워 둔다. */
-    fun autoEnd(maxCallDuration: Duration) {
+    fun autoEnd(latestEnd: Instant) {
         if (this.endedAt != null) return
-        this.endedAt = latestCallEnd(startedAt, maxCallDuration)
+        this.endedAt = latestEnd
         this.autoEnded = true
     }
 }
