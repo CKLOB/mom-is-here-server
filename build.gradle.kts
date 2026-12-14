@@ -34,7 +34,6 @@ dependencies {
     implementation("org.springdoc:springdoc-openapi-starter-webmvc-ui:2.8.9")
     implementation("com.fasterxml.jackson.module:jackson-module-kotlin")
     implementation("org.jetbrains.kotlin:kotlin-reflect")
-    implementation("com.anthropic:anthropic-java:3.18.0")
     implementation("io.jsonwebtoken:jjwt-api:0.12.6")
     runtimeOnly("io.jsonwebtoken:jjwt-impl:0.12.6")
     runtimeOnly("io.jsonwebtoken:jjwt-jackson:0.12.6")
@@ -59,7 +58,7 @@ allOpen {
 }
 
 // AI 서비스 클라이언트 (ai ADR 0002 §5). 스키마 원천은 mom-is-here-ai의 openapi.json이다.
-// 고정한 커밋: CKLOB/mom-is-here-ai@989ac5bc1a4823c3ca0f1964ce69acc30d9bf5bb (develop).
+// 고정한 커밋: CKLOB/mom-is-here-ai@93058e536ba2330cd29780e63320c60f46b05e6fd496f74797727ed502ba3ce4 (develop).
 // 올릴 때는 그 커밋의 openapi.json으로 src/main/openapi/ai-openapi.json을 바꾸고 위 커밋을 고친다.
 val aiClientDir = layout.buildDirectory.dir("generated/ai-client")
 

@@ -44,10 +44,6 @@ ai:
     # 실시간 통화 티켓 서명 키. AI 서비스의 CALL_TICKET_SECRET과 같은 값이고 서비스 토큰과 달라야 한다. 32바이트 이상.
     # 비어 있으면 통화 티켓 발급이 503이다.
     call-ticket-secret: ${CALL_TICKET_SECRET:}
-  anthropic:
-    # 키는 환경 변수로만 넣는다. 비어 있으면 AI 답변 API가 503으로 응답한다.
-    api-key: ${ANTHROPIC_API_KEY:}
-    model: ${ANTHROPIC_MODEL:claude-opus-5-5}
   openai:
     # 키는 환경 변수로만 넣는다. 비어 있으면 음성 API가 503으로 응답한다.
     api-key: ${OPENAI_API_KEY:}
