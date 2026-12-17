@@ -42,7 +42,16 @@ class AuthServiceImpl(
         val identity = oauthIdTokenVerifier.verify(reqDto.provider, reqDto.idToken, reqDto.nonce)
         // ponytail: 같은 계정으로 동시에 처음 로그인하면 UNIQUE 위반으로 한쪽이 500이 된다. 앱이 다시 시도하면 로그인된다.
         val existing = oauthAccountRepository.findByProviderAndSubject(identity.provider, identity.subject)
-        val account = existing ?: signUp(identity, reqDto.nickname)
+        val (account, member) =
+            if (existing != null) {
+                val existingMember =
+                    memberRepository.findById(existing.memberId).orElseThrow {
+                        ExpectedException("회원을 찾을 수 없습니다.", HttpStatus.NOT_FOUND)
+                    }
+                existing to existingMember
+            } else {
+                signUp(identity, reqDto.nickname)
+            }
         if (identity.provider == OAuthProvider.APPLE && !reqDto.authorizationCode.isNullOrBlank()) {
             storeAppleRefreshToken(account, reqDto.authorizationCode)
         }
@@ -51,6 +60,7 @@ class AuthServiceImpl(
             accessToken = tokens.accessToken,
             refreshToken = tokens.refreshToken,
             newMember = existing == null,
+            onboardingCompletedAt = member.onboardingCompletedAt,
         )
     }
 
@@ -108,7 +118,7 @@ class AuthServiceImpl(
     private fun signUp(
         identity: OAuthIdentity,
         requestedNickname: String?,
-    ): OAuthAccount {
+    ): Pair<OAuthAccount, Member> {
         val member =
             memberRepository.save(
                 Member(
@@ -116,13 +126,15 @@ class AuthServiceImpl(
                     nickname = resolveNickname(requestedNickname, identity.name),
                 ),
             )
-        return oauthAccountRepository.save(
-            OAuthAccount(
-                memberId = requireNotNull(member.id),
-                provider = identity.provider,
-                subject = identity.subject,
-            ),
-        )
+        val account =
+            oauthAccountRepository.save(
+                OAuthAccount(
+                    memberId = requireNotNull(member.id),
+                    provider = identity.provider,
+                    subject = identity.subject,
+                ),
+            )
+        return account to member
     }
 
     private fun issueTokens(memberId: Long): TokenResDto {

@@ -4,6 +4,7 @@ import com.cklob.momishere.domain.auth.oauth.OAuthProvider
 import io.swagger.v3.oas.annotations.media.Schema
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.Size
+import java.time.Instant
 
 data class OAuthLoginReqDto(
     @Schema(description = "로그인한 공급자입니다.")
@@ -45,4 +46,6 @@ data class OAuthLoginResDto(
     val refreshToken: String,
     @Schema(description = "이번 로그인으로 회원이 새로 만들어졌는지입니다. true면 앱은 약관 동의와 온보딩으로 보냅니다.")
     val newMember: Boolean,
+    @Schema(description = "온보딩 완료 시각입니다. null이면 아직 온보딩을 마치지 않은 상태입니다.")
+    val onboardingCompletedAt: Instant?,
 )

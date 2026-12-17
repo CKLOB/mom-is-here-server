@@ -19,7 +19,17 @@ class Member(
     val nickname: String,
     @Column(nullable = false)
     val createdAt: Instant = Instant.now(),
+    @Column
+    var onboardingCompletedAt: Instant? = null,
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     val id: Long? = null,
-)
+) {
+    /** 온보딩을 완료 처리한다. 이미 완료됐으면 기존 완료 시각을 유지한다. */
+    fun completeOnboarding(completedAt: Instant = Instant.now()): Instant {
+        val existing = onboardingCompletedAt
+        if (existing != null) return existing
+        onboardingCompletedAt = completedAt
+        return completedAt
+    }
+}

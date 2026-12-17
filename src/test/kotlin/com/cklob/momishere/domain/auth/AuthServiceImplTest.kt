@@ -22,6 +22,7 @@ import org.springframework.http.HttpStatus
 import java.time.Duration
 import java.time.Instant
 import java.util.Base64
+import java.util.Optional
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -61,6 +62,7 @@ class AuthServiceImplTest {
         val account = account(7L, OAuthProvider.APPLE, "a-1")
         given(verifier.verify(OAuthProvider.APPLE, "token", null)).willReturn(identity(OAuthProvider.APPLE, "a-1"))
         given(oauthAccountRepository.findByProviderAndSubject(OAuthProvider.APPLE, "a-1")).willReturn(account)
+        given(memberRepository.findById(7L)).willReturn(Optional.of(member(7L)))
         given(appleAuthClient.exchangeCode("code")).willReturn("apple-refresh-token")
 
         service.loginWithOAuth(OAuthLoginReqDto(provider = OAuthProvider.APPLE, idToken = "token", authorizationCode = "code"))
@@ -75,6 +77,7 @@ class AuthServiceImplTest {
         val account = account(7L, OAuthProvider.APPLE, "a-1")
         given(verifier.verify(OAuthProvider.APPLE, "token", null)).willReturn(identity(OAuthProvider.APPLE, "a-1"))
         given(oauthAccountRepository.findByProviderAndSubject(OAuthProvider.APPLE, "a-1")).willReturn(account)
+        given(memberRepository.findById(7L)).willReturn(Optional.of(member(7L)))
 
         val res =
             serviceWith(cipherOf(""))
@@ -86,7 +89,7 @@ class AuthServiceImplTest {
     }
 
     @Test
-    fun `처음 보는 공급자 계정이면 회원을 만들고 newMember가 true다`() {
+    fun `처음 보는 공급자 계정이면 회원을 만들고 newMember가 true이고 onboardingCompletedAt은 null이다`() {
         given(verifier.verify(OAuthProvider.KAKAO, "token", null)).willReturn(identity(OAuthProvider.KAKAO, "k-1"))
         given(memberRepository.save(any(Member::class.java))).willAnswer {
             val m = it.getArgument<Member>(0)
@@ -97,21 +100,39 @@ class AuthServiceImplTest {
         val res = service.loginWithOAuth(OAuthLoginReqDto(provider = OAuthProvider.KAKAO, idToken = "token"))
 
         assertTrue(res.newMember)
+        assertNull(res.onboardingCompletedAt)
         assertTrue(res.accessToken.isNotBlank())
         verify(oauthAccountRepository).save(any(OAuthAccount::class.java))
     }
 
     @Test
-    fun `이미 있는 공급자 계정이면 회원을 만들지 않고 newMember가 false다`() {
+    fun `이미 있는 공급자 계정이면 회원을 만들지 않고 newMember가 false이고 온보딩 완료 시각을 내려준다`() {
+        val completedAt = Instant.parse("2026-12-01T09:00:00Z")
         given(verifier.verify(OAuthProvider.GOOGLE, "token", null)).willReturn(identity(OAuthProvider.GOOGLE, "g-1"))
         given(
             oauthAccountRepository.findByProviderAndSubject(OAuthProvider.GOOGLE, "g-1"),
         ).willReturn(account(7L, OAuthProvider.GOOGLE, "g-1"))
+        given(memberRepository.findById(7L)).willReturn(Optional.of(member(7L, onboardingCompletedAt = completedAt)))
 
         val res = service.loginWithOAuth(OAuthLoginReqDto(provider = OAuthProvider.GOOGLE, idToken = "token"))
 
         assertFalse(res.newMember)
+        assertEquals(completedAt, res.onboardingCompletedAt)
         verify(memberRepository, never()).save(any(Member::class.java))
+    }
+
+    @Test
+    fun `이미 가입했지만 온보딩을 마치지 않은 회원이 로그인하면 onboardingCompletedAt이 null이다`() {
+        given(verifier.verify(OAuthProvider.GOOGLE, "token", null)).willReturn(identity(OAuthProvider.GOOGLE, "g-2"))
+        given(
+            oauthAccountRepository.findByProviderAndSubject(OAuthProvider.GOOGLE, "g-2"),
+        ).willReturn(account(8L, OAuthProvider.GOOGLE, "g-2"))
+        given(memberRepository.findById(8L)).willReturn(Optional.of(member(8L, onboardingCompletedAt = null)))
+
+        val res = service.loginWithOAuth(OAuthLoginReqDto(provider = OAuthProvider.GOOGLE, idToken = "token"))
+
+        assertFalse(res.newMember)
+        assertNull(res.onboardingCompletedAt)
     }
 
     @Test
@@ -205,8 +226,19 @@ class AuthServiceImplTest {
         given(
             oauthAccountRepository.findByProviderAndSubject(OAuthProvider.GOOGLE, subject),
         ).willReturn(account(memberId, OAuthProvider.GOOGLE, subject))
+        given(memberRepository.findById(memberId)).willReturn(Optional.of(member(memberId)))
         return service.loginWithOAuth(OAuthLoginReqDto(provider = OAuthProvider.GOOGLE, idToken = "token-$memberId"))
     }
+
+    private fun member(
+        id: Long,
+        onboardingCompletedAt: Instant? = null,
+    ) = Member(
+        email = "same@example.com",
+        nickname = "민지",
+        onboardingCompletedAt = onboardingCompletedAt,
+        id = id,
+    )
 
     private fun assertUnauthorized(block: () -> Unit) {
         assertEquals(HttpStatus.UNAUTHORIZED, assertFailsWith<ExpectedException> { block() }.status)
