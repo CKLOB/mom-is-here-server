@@ -104,3 +104,17 @@ weather:
 notification:
   # 알림 이력 보관 기간(일). 지난 이력은 정리 스케줄러가 매일 새벽 4시에 지운다.
   history-retention-days: ${NOTIFICATION_HISTORY_RETENTION_DAYS:30}
+
+# 초대 유니버설 링크(iOS)·앱 링크(Android). 설정 방법은 docs/setup/universal-link.md.
+# 비어 있어도 서버는 정상 기동한다. 도메인이 없으면 InviteResDto.shareUrl은 null, 플랫폼 값이 없으면 각 well-known은 404다.
+app-link:
+  base-url: ${APP_LINK_BASE_URL:}
+  app-scheme: ${APP_LINK_SCHEME:ummawatda}
+  ios:
+    team-id: ${APP_LINK_IOS_TEAM_ID:${APPLE_TEAM_ID:}}
+    bundle-id: ${APP_LINK_IOS_BUNDLE_ID:}
+    store-url: ${APP_LINK_IOS_STORE_URL:}
+  android:
+    package-name: ${APP_LINK_ANDROID_PACKAGE_NAME:}
+    sha256-cert-fingerprints: ${APP_LINK_ANDROID_SHA256_FINGERPRINTS:}
+    store-url: ${APP_LINK_ANDROID_STORE_URL:}

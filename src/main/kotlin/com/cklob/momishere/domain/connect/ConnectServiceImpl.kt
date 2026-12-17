@@ -16,6 +16,7 @@ class ConnectServiceImpl(
     private val connectionInviteRepository: ConnectionInviteRepository,
     private val connectionRepository: ConnectionRepository,
     private val eventPublisher: ApplicationEventPublisher,
+    private val inviteLinkProperties: InviteLinkProperties = InviteLinkProperties(),
 ) : ConnectService {
     @Transactional
     override fun createInvite(
@@ -31,7 +32,7 @@ class ConnectServiceImpl(
                     expiresAt = Instant.now().plusSeconds(INVITE_EXPIRATION_DAYS * 24 * 60 * 60),
                 ),
             )
-        return invite.toResDto()
+        return invite.toResDto(shareUrl = inviteLinkProperties.buildInviteUrl(invite.code))
     }
 
     @Transactional
@@ -98,6 +99,8 @@ class ConnectServiceImpl(
         connectionRepository.delete(connection)
         eventPublisher.publishEvent(ConnectionDeletedEvent(connection.memberLowId, connection.memberHighId))
     }
+
+    override fun getInvitePageStatus(code: String): InvitePageStatus = resolveInvitePageStatus(connectionInviteRepository.findByCode(code))
 
     private fun findUsableInvite(code: String): ConnectionInvite {
         val invite =

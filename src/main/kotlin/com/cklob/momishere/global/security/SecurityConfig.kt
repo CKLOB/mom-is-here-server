@@ -15,6 +15,9 @@ private val PUBLIC_PATHS =
     arrayOf(
         "/v1/auth/**",
         "/v1/knowledge-documents/**",
+        "/.well-known/apple-app-site-association",
+        "/.well-known/assetlinks.json",
+        "/invite/*",
         "/actuator/health",
         "/swagger-ui/**",
         "/v3/api-docs/**",

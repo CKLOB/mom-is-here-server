@@ -14,6 +14,8 @@ data class InviteResDto(
     val relationType: RelationType,
     val status: InviteStatus,
     val expiresAt: Instant,
+    /** 초대 공유용 HTTPS 링크. 도메인(APP_LINK_BASE_URL)이 설정되지 않았으면 null이다. */
+    val shareUrl: String? = null,
 )
 
 data class UpdateSharePermissionReqDto(
@@ -29,10 +31,11 @@ data class ConnectionResDto(
     val parentMemberId: Long? = null,
 )
 
-fun ConnectionInvite.toResDto() =
+fun ConnectionInvite.toResDto(shareUrl: String? = null) =
     InviteResDto(
         code = code,
         relationType = relationType,
         status = status,
         expiresAt = expiresAt,
+        shareUrl = shareUrl,
     )
