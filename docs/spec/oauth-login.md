@@ -86,7 +86,8 @@
 | ---------------------------------------- | ----------------------------------------------------------------------------------------- |
 | `POST /v1/auth/token/reissue`            | `{ refreshToken }` → `{ accessToken, refreshToken }`. 쓴 refreshToken은 무효가 된다. 실패 401 |
 | `POST /v1/auth/logout`                   | 이 회원의 refreshToken을 모두 무효화. `204`                                               |
-| `GET /v1/members/me`                     | 내 정보 조회 (`id`, `email`, `nickname`, `createdAt`, `onboardingCompletedAt`). `200`     |
+| `GET /v1/members/me`                     | 내 정보 조회 (`id`, `email`, `nickname`, `displayName`, `createdAt`, `onboardingCompletedAt`). `200` |
+| `PATCH /v1/members/me`                   | 내 표시 이름 수정 (`{ displayName }`). 앞뒤 공백 제외 1~50자. `200`                                 |
 | `POST /v1/members/me/onboarding/complete`| 온보딩 완료 처리(멱등). 이미 완료됐으면 기존 `onboardingCompletedAt`을 유지해 반환. `200` |
 | `DELETE /v1/members/me`                  | 회원과 데이터 삭제 후 공급자 연결을 끊는다 (5장). `204`                                   |
 

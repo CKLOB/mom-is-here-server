@@ -1,5 +1,6 @@
 package com.cklob.momishere.domain.connect
 
+import com.cklob.momishere.domain.auth.MemberService
 import com.cklob.momishere.global.exception.ExpectedException
 import org.springframework.context.ApplicationEventPublisher
 import org.springframework.http.HttpStatus
@@ -15,6 +16,7 @@ private const val CODE_GENERATION_MAX_ATTEMPTS = 5
 class ConnectServiceImpl(
     private val connectionInviteRepository: ConnectionInviteRepository,
     private val connectionRepository: ConnectionRepository,
+    private val memberService: MemberService,
     private val eventPublisher: ApplicationEventPublisher,
     private val inviteLinkProperties: InviteLinkProperties = InviteLinkProperties(),
 ) : ConnectService {
@@ -59,7 +61,7 @@ class ConnectServiceImpl(
                         parentMemberId = parentMemberIdOnAccept(invite.relationType, memberId),
                     ),
                 )
-        return connection.toResDto(memberId)
+        return connection.toResDto(memberId, memberService.findDisplayName(connection.counterpartOf(memberId)))
     }
 
     @Transactional
@@ -76,8 +78,11 @@ class ConnectServiceImpl(
         invite.respondedAt = Instant.now()
     }
 
-    override fun listConnections(memberId: Long): List<ConnectionResDto> =
-        connectionRepository.findAllByMemberLowIdOrMemberHighId(memberId, memberId).map { it.toResDto(memberId) }
+    override fun listConnections(memberId: Long): List<ConnectionResDto> {
+        val connections = connectionRepository.findAllByMemberLowIdOrMemberHighId(memberId, memberId)
+        val displayNames = memberService.findDisplayNames(connections.map { it.counterpartOf(memberId) })
+        return connections.map { it.toResDto(memberId, displayNames[it.counterpartOf(memberId)]) }
+    }
 
     @Transactional
     override fun updateSharePermission(
@@ -87,7 +92,7 @@ class ConnectServiceImpl(
     ): ConnectionResDto {
         val connection = findOwnedConnection(memberId, connectionId)
         connection.canShareDaily = reqDto.canShareDaily
-        return connection.toResDto(memberId)
+        return connection.toResDto(memberId, memberService.findDisplayName(connection.counterpartOf(memberId)))
     }
 
     @Transactional
@@ -135,11 +140,16 @@ class ConnectServiceImpl(
     }
 }
 
-private fun Connection.toResDto(viewerId: Long) =
-    ConnectionResDto(
-        id = requireNotNull(id),
-        counterpartMemberId = if (memberLowId == viewerId) memberHighId else memberLowId,
-        relationType = relationType,
-        canShareDaily = canShareDaily,
-        parentMemberId = parentMemberId,
-    )
+private fun Connection.counterpartOf(viewerId: Long): Long = if (memberLowId == viewerId) memberHighId else memberLowId
+
+private fun Connection.toResDto(
+    viewerId: Long,
+    displayName: String?,
+) = ConnectionResDto(
+    id = requireNotNull(id),
+    counterpartMemberId = counterpartOf(viewerId),
+    relationType = relationType,
+    canShareDaily = canShareDaily,
+    parentMemberId = parentMemberId,
+    displayName = displayName,
+)

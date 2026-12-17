@@ -16,7 +16,7 @@ class Member(
     @Column(length = 255)
     val email: String?,
     @Column(nullable = false, length = 50)
-    val nickname: String,
+    var nickname: String,
     @Column(nullable = false)
     val createdAt: Instant = Instant.now(),
     @Column

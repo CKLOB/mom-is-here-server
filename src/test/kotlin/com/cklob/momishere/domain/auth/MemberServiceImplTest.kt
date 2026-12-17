@@ -3,6 +3,8 @@ package com.cklob.momishere.domain.auth
 import com.cklob.momishere.global.exception.ExpectedException
 import org.mockito.BDDMockito.given
 import org.mockito.Mockito.mock
+import org.mockito.Mockito.never
+import org.mockito.Mockito.verify
 import org.springframework.http.HttpStatus
 import java.time.Instant
 import java.util.Optional
@@ -27,6 +29,7 @@ class MemberServiceImplTest {
         assertEquals(1L, res.id)
         assertEquals("user@example.com", res.email)
         assertEquals("민지", res.nickname)
+        assertEquals("민지", res.displayName)
         assertEquals(createdAt, res.createdAt)
         assertNull(res.onboardingCompletedAt)
     }
@@ -39,6 +42,7 @@ class MemberServiceImplTest {
 
         val res = service.getMe(2L)
 
+        assertEquals("민지", res.displayName)
         assertEquals(completedAt, res.onboardingCompletedAt)
     }
 
@@ -79,5 +83,74 @@ class MemberServiceImplTest {
 
         val ex = assertFailsWith<ExpectedException> { service.completeOnboarding(99L) }
         assertEquals(HttpStatus.NOT_FOUND, ex.status)
+    }
+
+    @Test
+    fun `표시 이름을 수정하면 앞뒤 공백을 지우고 저장하며 온보딩 완료 시각을 유지한다`() {
+        val completedAt = Instant.parse("2026-12-02T10:00:00Z")
+        val member = Member(email = null, nickname = "회원", onboardingCompletedAt = completedAt, id = 7L)
+        given(memberRepository.findById(7L)).willReturn(Optional.of(member))
+
+        val res = service.updateProfile(7L, UpdateMemberReqDto(displayName = "  민지 엄마  "))
+
+        assertEquals("민지 엄마", res.displayName)
+        assertEquals("민지 엄마", res.nickname)
+        assertEquals("민지 엄마", member.nickname)
+        assertEquals(completedAt, res.onboardingCompletedAt)
+    }
+
+    @Test
+    fun `공백만 있는 표시 이름으로 수정하면 400이다`() {
+        val member = Member(email = null, nickname = "민지", id = 7L)
+        given(memberRepository.findById(7L)).willReturn(Optional.of(member))
+
+        val ex = assertFailsWith<ExpectedException> { service.updateProfile(7L, UpdateMemberReqDto(displayName = "   ")) }
+
+        assertEquals(HttpStatus.BAD_REQUEST, ex.status)
+        assertEquals("민지", member.nickname)
+    }
+
+    @Test
+    fun `50자를 넘는 표시 이름으로 수정하면 400이다`() {
+        val member = Member(email = null, nickname = "민지", id = 7L)
+        given(memberRepository.findById(7L)).willReturn(Optional.of(member))
+
+        val ex =
+            assertFailsWith<ExpectedException> {
+                service.updateProfile(7L, UpdateMemberReqDto(displayName = "가".repeat(51)))
+            }
+
+        assertEquals(HttpStatus.BAD_REQUEST, ex.status)
+        assertEquals("민지", member.nickname)
+    }
+
+    @Test
+    fun `여러 회원의 표시 이름을 중복 없이 한 번에 조회한다`() {
+        given(memberRepository.findAllById(listOf(1L, 2L)))
+            .willReturn(
+                listOf(
+                    Member(email = null, nickname = "엄마", id = 1L),
+                    Member(email = null, nickname = "민지", id = 2L),
+                ),
+            )
+
+        val names = service.findDisplayNames(listOf(1L, 2L, 1L))
+
+        assertEquals(mapOf(1L to "엄마", 2L to "민지"), names)
+    }
+
+    @Test
+    fun `빈 목록으로 표시 이름을 조회하면 DB를 부르지 않는다`() {
+        val names = service.findDisplayNames(emptyList())
+
+        assertEquals(emptyMap(), names)
+        verify(memberRepository, never()).findAllById(emptyList())
+    }
+
+    @Test
+    fun `없는 회원의 표시 이름을 조회하면 null이다`() {
+        given(memberRepository.findById(99L)).willReturn(Optional.empty())
+
+        assertNull(service.findDisplayName(99L))
     }
 }

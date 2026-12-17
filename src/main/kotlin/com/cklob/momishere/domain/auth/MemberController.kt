@@ -2,11 +2,14 @@ package com.cklob.momishere.domain.auth
 
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.tags.Tag
+import jakarta.validation.Valid
 import org.springframework.http.ResponseEntity
 import org.springframework.security.core.annotation.AuthenticationPrincipal
 import org.springframework.web.bind.annotation.DeleteMapping
 import org.springframework.web.bind.annotation.GetMapping
+import org.springframework.web.bind.annotation.PatchMapping
 import org.springframework.web.bind.annotation.PostMapping
+import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RestController
 
@@ -17,11 +20,18 @@ class MemberController(
     private val authService: AuthService,
     private val memberService: MemberService,
 ) {
-    @Operation(summary = "내 정보 조회", description = "로그인한 회원의 기본 정보와 온보딩 완료 시각을 조회합니다.")
+    @Operation(summary = "내 정보 조회", description = "로그인한 회원의 표시 이름, 기본 정보, 온보딩 완료 시각을 조회합니다.")
     @GetMapping("/me")
     fun getMe(
         @AuthenticationPrincipal memberId: Long,
     ): MemberResDto = memberService.getMe(memberId)
+
+    @Operation(summary = "내 프로필 수정", description = "연결된 가족에게 보이는 표시 이름을 바꿉니다.")
+    @PatchMapping("/me")
+    fun updateMe(
+        @AuthenticationPrincipal memberId: Long,
+        @Valid @RequestBody reqDto: UpdateMemberReqDto,
+    ): MemberResDto = memberService.updateProfile(memberId, reqDto)
 
     @Operation(
         summary = "온보딩 완료 처리",
