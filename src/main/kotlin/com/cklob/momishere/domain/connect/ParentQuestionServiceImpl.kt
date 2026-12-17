@@ -5,6 +5,7 @@ import com.cklob.momishere.domain.ai.chat.FindAiAnswerReqDto
 import com.cklob.momishere.domain.knowhow.family.CreateFamilyRecipeReqDto
 import com.cklob.momishere.domain.knowhow.family.FamilyRecipeKind
 import com.cklob.momishere.domain.knowhow.family.FamilyRecipeService
+import com.cklob.momishere.domain.notification.NotificationKind
 import com.cklob.momishere.domain.notification.NotificationService
 import com.cklob.momishere.global.exception.ExpectedException
 import org.springframework.http.HttpStatus
@@ -37,7 +38,13 @@ class ParentQuestionServiceImpl(
                     aiAnswer = aiAnswer,
                 ),
             )
-        notificationService.sendNotice(reqDto.parentMemberId, "엄빠", "자녀가 생활 질문을 보냈어요. 답변을 남겨 주세요.")
+        notificationService.sendNotice(
+            memberId = reqDto.parentMemberId,
+            title = "엄빠",
+            body = "자녀가 생활 질문을 보냈어요. 답변을 남겨 주세요.",
+            kind = NotificationKind.FAMILY,
+            deepLink = question.id?.let { "/family/questions/$it" },
+        )
         return question.toResDto()
     }
 
@@ -64,7 +71,13 @@ class ParentQuestionServiceImpl(
                         CreateFamilyRecipeReqDto(kind = FamilyRecipeKind.TIP, title = familyTipTitle(question.question), body = answer),
                     ).id
         }
-        notificationService.sendNotice(question.askerMemberId, "엄빠", "부모님이 질문에 답했어요.")
+        notificationService.sendNotice(
+            memberId = question.askerMemberId,
+            title = "엄빠",
+            body = "부모님이 질문에 답했어요.",
+            kind = NotificationKind.FAMILY,
+            deepLink = question.id?.let { "/family/questions/$it" },
+        )
         return question.toResDto()
     }
 

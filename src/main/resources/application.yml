@@ -100,3 +100,7 @@ weather:
     connect-timeout: ${WEATHER_KMA_CONNECT_TIMEOUT:2s}
     read-timeout: ${WEATHER_KMA_READ_TIMEOUT:5s}
     cache-ttl: ${WEATHER_CACHE_TTL:1h}
+
+notification:
+  # 알림 이력 보관 기간(일). 지난 이력은 정리 스케줄러가 매일 새벽 4시에 지운다.
+  history-retention-days: ${NOTIFICATION_HISTORY_RETENTION_DAYS:30}
