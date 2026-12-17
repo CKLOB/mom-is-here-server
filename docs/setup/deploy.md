@@ -38,6 +38,7 @@
 - [ ] AI 서비스 값도 같은 `.env`에 채운다: `AI_SERVICE_TOKEN`(예: `openssl rand -hex 32`), `CALL_TICKET_SECRET`(32바이트 이상, 서비스 토큰과 다른 값), `ANTHROPIC_API_KEY`, `VOYAGE_API_KEY`, `ELEVENLABS_API_KEY`, `CALL_MOM_VOICE_ID`·`CALL_DAD_VOICE_ID`(비우면 기본 음성). compose가 ai 컨테이너에 그대로 넘긴다
 - [ ] `AI_CALL_WS_URL=ws://<외부 주소>:8080/v1/calls`. 외부 포트 8080은 proxy(Caddy)가 받아 `/v1/calls`만 ai로, 나머지는 app으로 보낸다
 - [ ] `AI_DB_PASSWORD`(ai 전용 DB 계정)를 채운다. URL·SQL 특수문자(`@ : / # '`)는 쓰지 않는다 (예: `openssl rand -hex 24`). ai 컨테이너에는 server 비밀이 넘어가지 않고 compose가 고른 값만 간다
+- [ ] FCM 푸시를 쓰려면 `FCM_CREDENTIALS_BASE64`에 운영 Firebase 서비스 계정 키 JSON의 base64 값을 넣는다 (비어 있으면 로그만 남기는 `LoggingPushSender`로 동작한다. 준비 방법은 [docs/setup/fcm-push.md](fcm-push.md))
 
 ## 3-1. AI 서비스 이미지 준비 (ai 레포가 private)
 

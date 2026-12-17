@@ -19,6 +19,8 @@ services:
     env_file: .env
     environment:
       AI_BASE_URL: http://ai:8000
+      FCM_CREDENTIALS_BASE64: ${FCM_CREDENTIALS_BASE64:-}
+      FCM_MAX_RETRIES: ${FCM_MAX_RETRIES:-2}
     depends_on:
       db:
         condition: service_healthy
