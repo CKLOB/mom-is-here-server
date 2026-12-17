@@ -6,4 +6,6 @@ interface DeviceTokenRepository : JpaRepository<DeviceToken, Long> {
     fun findAllByMemberId(memberId: Long): List<DeviceToken>
 
     fun findByToken(token: String): DeviceToken?
+
+    fun deleteByToken(token: String)
 }
