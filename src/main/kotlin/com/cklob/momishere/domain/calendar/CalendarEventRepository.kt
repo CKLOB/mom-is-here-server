@@ -10,5 +10,11 @@ interface CalendarEventRepository : JpaRepository<CalendarEvent, Long> {
         startAtTo: Instant,
     ): List<CalendarEvent>
 
+    fun findAllByMemberIdAndStartAtGreaterThanEqualAndStartAtLessThanOrderByStartAtAsc(
+        memberId: Long,
+        startAtFrom: Instant,
+        startAtToExclusive: Instant,
+    ): List<CalendarEvent>
+
     fun deleteAllByMemberId(memberId: Long)
 }
