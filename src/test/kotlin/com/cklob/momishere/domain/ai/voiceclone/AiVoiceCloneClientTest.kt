@@ -77,9 +77,62 @@ class AiVoiceCloneClientTest {
     }
 
     @Test
+    fun `AI 서비스가 샘플을 422 INVALID_INPUT으로 거절하면 422로 알린다`() {
+        respond(
+            422,
+            problem(422, "INVALID_INPUT", "음성 샘플로 음색을 만들 수 없습니다.", retryable = false),
+            "application/problem+json",
+        )
+
+        val e = assertFailsWith<ExpectedException> { client.createVoice(7L, sample) }
+
+        assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, e.status)
+        assertTrue(e.message.contains("음성 샘플"))
+    }
+
+    @Test
+    fun `AI 서비스가 재시도 불가 400을 주면 422로 알린다`() {
+        respond(
+            400,
+            problem(400, "INVALID_INPUT", "잘못된 요청", retryable = false),
+            "application/problem+json",
+        )
+
+        assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, assertFailsWith<ExpectedException> { client.createVoice(7L, sample) }.status)
+    }
+
+    @Test
+    fun `AI 서비스가 401 인증 오류를 주면 502로 알린다`() {
+        respond(401, problem(401, "UNAUTHORIZED", "unauthorized", retryable = false), "application/problem+json")
+
+        assertEquals(HttpStatus.BAD_GATEWAY, assertFailsWith<ExpectedException> { client.createVoice(7L, sample) }.status)
+    }
+
+    @Test
+    fun `AI 서비스가 500 오류를 주면 502로 알린다`() {
+        respond(500, problem(500, "INTERNAL_ERROR", "error", retryable = false), "application/problem+json")
+
+        assertEquals(HttpStatus.BAD_GATEWAY, assertFailsWith<ExpectedException> { client.createVoice(7L, sample) }.status)
+    }
+
+    @Test
+    fun `AI 서비스가 504 타임아웃을 주면 504로 알린다`() {
+        respond(504, problem(504, "UPSTREAM_TIMEOUT", "timeout", retryable = true), "application/problem+json")
+
+        assertEquals(HttpStatus.GATEWAY_TIMEOUT, assertFailsWith<ExpectedException> { client.createVoice(7L, sample) }.status)
+    }
+
+    @Test
     fun `AI 서비스가 재시도 가능한 오류를 주면 503으로 알린다`() {
         respond(503, """{"code":"UPSTREAM_UNAVAILABLE","retryable":true}""", "application/problem+json")
 
         assertEquals(HttpStatus.SERVICE_UNAVAILABLE, assertFailsWith<ExpectedException> { client.deleteVoice(7L, "abc123") }.status)
     }
+
+    private fun problem(
+        status: Int,
+        code: String,
+        detail: String,
+        retryable: Boolean,
+    ) = """{"type":"about:blank","title":"t","status":$status,"detail":"$detail","code":"$code","retryable":$retryable,"requestId":null}"""
 }
