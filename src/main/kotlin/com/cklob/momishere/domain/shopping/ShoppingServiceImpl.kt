@@ -4,12 +4,14 @@ import com.cklob.momishere.global.exception.ExpectedException
 import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
+import java.time.Clock
 
 @Service
 @Transactional(readOnly = true)
 class ShoppingServiceImpl(
     private val shoppingItemRepository: ShoppingItemRepository,
     private val ownedItemRepository: OwnedItemRepository,
+    private val clock: Clock = Clock.systemUTC(),
 ) : ShoppingService {
     override fun listItems(memberId: Long): List<ShoppingItemResDto> =
         shoppingItemRepository.findAllByMemberId(memberId).map { it.toResDto() }
@@ -91,6 +93,12 @@ class ShoppingServiceImpl(
             throw ExpectedException("본인의 보유 물품만 바꿀 수 있습니다.", HttpStatus.FORBIDDEN)
         }
         ownedItemRepository.delete(ownedItem)
+    }
+
+    override fun listPantrySuggestions(memberId: Long): List<PantrySuggestionResDto> {
+        val shoppingItems = shoppingItemRepository.findAllByMemberId(memberId)
+        val ownedItems = ownedItemRepository.findAllByMemberId(memberId)
+        return buildPantrySuggestions(shoppingItems, ownedItems, clock.instant())
     }
 
     private fun findOwnedItem(

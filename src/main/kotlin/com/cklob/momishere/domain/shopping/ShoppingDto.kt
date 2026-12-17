@@ -1,5 +1,6 @@
 package com.cklob.momishere.domain.shopping
 
+import io.swagger.v3.oas.annotations.media.Schema
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.NotEmpty
 import jakarta.validation.constraints.Size
@@ -74,3 +75,12 @@ fun OwnedItem.toResDto() =
         name = name,
         confirmedAt = confirmedAt,
     )
+
+data class PantrySuggestionResDto(
+    @Schema(description = "보유 여부를 물어볼 재료 이름입니다.")
+    val name: String,
+    @Schema(description = "사용자에게 표시할 추천 이유입니다.")
+    val reason: String,
+    @Schema(description = "연관된 레시피 ID입니다. 레시피 ID가 없으면 비어 있습니다.")
+    val relatedRecipeId: Long? = null,
+)

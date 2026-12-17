@@ -97,4 +97,13 @@ class ShoppingController(
         shoppingService.deleteOwnedItem(memberId, ownedItemId)
         return ResponseEntity.noContent().build()
     }
+
+    @Operation(
+        summary = "재료 보유 확인 후보 조회",
+        description = "레시피에서 담은 미구매 재료와 과거 구매 후 시간이 지난 재료 중 보유 확인이 안 된 항목을 내려줍니다.",
+    )
+    @GetMapping("/pantry-suggestions")
+    fun listPantrySuggestions(
+        @AuthenticationPrincipal memberId: Long,
+    ): List<PantrySuggestionResDto> = shoppingService.listPantrySuggestions(memberId)
 }
