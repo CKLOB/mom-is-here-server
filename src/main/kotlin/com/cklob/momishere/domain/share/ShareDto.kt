@@ -1,5 +1,6 @@
 package com.cklob.momishere.domain.share
 
+import io.swagger.v3.oas.annotations.media.Schema
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.NotEmpty
 import jakarta.validation.constraints.Size
@@ -25,14 +26,19 @@ data class SharedPostResDto(
     val hasImage: Boolean,
     val targetMemberIds: List<Long>,
     val createdAt: Instant,
+    @Schema(description = "글 작성자의 표시 이름입니다.")
+    val displayName: String? = null,
 )
 
-fun SharedPost.toResDto(targetMemberIds: List<Long>) =
-    SharedPostResDto(
-        id = requireNotNull(id),
-        authorMemberId = authorMemberId,
-        caption = caption,
-        hasImage = imageData != null,
-        targetMemberIds = targetMemberIds,
-        createdAt = createdAt,
-    )
+fun SharedPost.toResDto(
+    targetMemberIds: List<Long>,
+    displayName: String? = null,
+) = SharedPostResDto(
+    id = requireNotNull(id),
+    authorMemberId = authorMemberId,
+    caption = caption,
+    hasImage = imageData != null,
+    targetMemberIds = targetMemberIds,
+    createdAt = createdAt,
+    displayName = displayName,
+)

@@ -37,9 +37,11 @@ data class ParentQuestionResDto(
     @Schema(description = "답변을 등록한 가족 생활 팁 ID입니다. 부모가 동의하지 않았으면 null입니다.")
     val familyRecipeId: Long?,
     val createdAt: Instant,
+    @Schema(description = "질문 상대의 표시 이름입니다. 내가 보낸 질문이면 부모 이름, 내가 받은 질문이면 질문한 자녀 이름입니다. 연결이 끊겼으면 null입니다.")
+    val displayName: String? = null,
 )
 
-fun ParentQuestion.toResDto() =
+fun ParentQuestion.toResDto(displayName: String? = null) =
     ParentQuestionResDto(
         id = requireNotNull(id),
         askerMemberId = askerMemberId,
@@ -50,4 +52,5 @@ fun ParentQuestion.toResDto() =
         answeredAt = answeredAt,
         familyRecipeId = familyRecipeId,
         createdAt = createdAt,
+        displayName = displayName,
     )

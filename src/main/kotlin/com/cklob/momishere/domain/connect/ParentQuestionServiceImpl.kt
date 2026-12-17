@@ -27,7 +27,8 @@ class ParentQuestionServiceImpl(
         memberId: Long,
         reqDto: AskParentReqDto,
     ): ParentQuestionResDto {
-        requireAskable(reqDto.parentMemberId, connectService.listConnections(memberId))
+        val connections = connectService.listConnections(memberId)
+        requireAskable(reqDto.parentMemberId, connections)
         val aiAnswer = reqDto.aiMessageId?.let { chatService.findAiAnswer(FindAiAnswerReqDto(memberId = memberId, messageId = it)) }
         val question =
             parentQuestionRepository.save(
@@ -45,7 +46,8 @@ class ParentQuestionServiceImpl(
             kind = NotificationKind.FAMILY,
             deepLink = question.id?.let { "/family/questions/$it" },
         )
-        return question.toResDto()
+        val displayName = connections.firstOrNull { it.counterpartMemberId == reqDto.parentMemberId }?.displayName
+        return question.toResDto(displayName)
     }
 
     @Transactional
@@ -55,8 +57,9 @@ class ParentQuestionServiceImpl(
         reqDto: AnswerParentQuestionReqDto,
     ): ParentQuestionResDto {
         val question = findById(questionId)
+        val connections = connectService.listConnections(memberId)
         val stillConnected =
-            connectService.listConnections(memberId).any {
+            connections.any {
                 it.counterpartMemberId == question.askerMemberId && it.relationType == RelationType.PARENT
             }
         requireAnswerable(memberId, question.parentMemberId, question.parentAnswer != null, stillConnected)
@@ -78,7 +81,8 @@ class ParentQuestionServiceImpl(
             kind = NotificationKind.FAMILY,
             deepLink = question.id?.let { "/family/questions/$it" },
         )
-        return question.toResDto()
+        val displayName = connections.firstOrNull { it.counterpartMemberId == question.askerMemberId }?.displayName
+        return question.toResDto(displayName)
     }
 
     override fun get(
@@ -89,14 +93,31 @@ class ParentQuestionServiceImpl(
         if (memberId != question.askerMemberId && memberId != question.parentMemberId) {
             throw ExpectedException("존재하지 않는 질문입니다.", HttpStatus.NOT_FOUND)
         }
-        return question.toResDto()
+        val counterpartId = if (memberId == question.askerMemberId) question.parentMemberId else question.askerMemberId
+        val displayName =
+            connectService
+                .listConnections(memberId)
+                .firstOrNull { it.counterpartMemberId == counterpartId }
+                ?.displayName
+        return question.toResDto(displayName)
     }
 
-    override fun listSent(memberId: Long): List<ParentQuestionResDto> =
-        parentQuestionRepository.findAllByAskerMemberIdOrderByIdDesc(memberId).map { it.toResDto() }
+    override fun listSent(memberId: Long): List<ParentQuestionResDto> {
+        val displayNames = connectedDisplayNames(memberId)
+        return parentQuestionRepository.findAllByAskerMemberIdOrderByIdDesc(memberId).map {
+            it.toResDto(displayNames[it.parentMemberId])
+        }
+    }
 
-    override fun listReceived(memberId: Long): List<ParentQuestionResDto> =
-        parentQuestionRepository.findAllByParentMemberIdOrderByIdDesc(memberId).map { it.toResDto() }
+    override fun listReceived(memberId: Long): List<ParentQuestionResDto> {
+        val displayNames = connectedDisplayNames(memberId)
+        return parentQuestionRepository.findAllByParentMemberIdOrderByIdDesc(memberId).map {
+            it.toResDto(displayNames[it.askerMemberId])
+        }
+    }
+
+    private fun connectedDisplayNames(memberId: Long): Map<Long, String?> =
+        connectService.listConnections(memberId).associate { it.counterpartMemberId to it.displayName }
 
     private fun findById(questionId: Long): ParentQuestion =
         parentQuestionRepository.findById(questionId).orElseThrow {

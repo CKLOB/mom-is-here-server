@@ -1,5 +1,6 @@
 package com.cklob.momishere.domain.connect
 
+import io.swagger.v3.oas.annotations.media.Schema
 import jakarta.validation.constraints.NotNull
 import java.time.Instant
 
@@ -29,6 +30,8 @@ data class ConnectionResDto(
     val canShareDaily: Boolean,
     /** PARENT 연결에서 부모 쪽 회원. 다른 관계는 null이다. */
     val parentMemberId: Long? = null,
+    @Schema(description = "연결된 상대의 표시 이름입니다.")
+    val displayName: String? = null,
 )
 
 fun ConnectionInvite.toResDto(shareUrl: String? = null) =

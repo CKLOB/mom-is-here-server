@@ -1,7 +1,9 @@
 package com.cklob.momishere.domain.share
 
+import com.cklob.momishere.domain.auth.MemberService
 import com.cklob.momishere.domain.connect.ConnectService
 import com.cklob.momishere.domain.connect.ConnectionDeletedEvent
+import com.cklob.momishere.domain.connect.ConnectionResDto
 import com.cklob.momishere.global.exception.ExpectedException
 import org.springframework.context.event.EventListener
 import org.springframework.http.HttpStatus
@@ -14,6 +16,7 @@ class ShareServiceImpl(
     private val sharedPostRepository: SharedPostRepository,
     private val sharedPostTargetRepository: SharedPostTargetRepository,
     private val connectService: ConnectService,
+    private val memberService: MemberService,
 ) : ShareService {
     @Transactional
     override fun createPost(
@@ -23,7 +26,7 @@ class ShareServiceImpl(
         requireAllSharing(memberId, reqDto.targetMemberIds)
         val post = sharedPostRepository.save(SharedPost(authorMemberId = memberId, caption = reqDto.caption))
         val targetIds = saveTargets(requireNotNull(post.id), reqDto.targetMemberIds)
-        return post.toResDto(targetIds)
+        return post.toResDto(targetIds, memberService.findDisplayName(memberId))
     }
 
     @Transactional
@@ -42,7 +45,7 @@ class ShareServiceImpl(
         val post = findAuthoredPost(memberId, postId)
         post.imageData = imageBytes
         post.imageContentType = imageType
-        return sharedPostRepository.save(post).toResDto(targetIdsOf(postId))
+        return sharedPostRepository.save(post).toResDto(targetIdsOf(postId), memberService.findDisplayName(memberId))
     }
 
     @Transactional
@@ -55,7 +58,7 @@ class ShareServiceImpl(
         requireAllSharing(memberId, reqDto.targetMemberIds)
         sharedPostTargetRepository.deleteAllByPostId(postId)
         val targetIds = saveTargets(postId, reqDto.targetMemberIds)
-        return post.toResDto(targetIds)
+        return post.toResDto(targetIds, memberService.findDisplayName(memberId))
     }
 
     @Transactional
@@ -72,29 +75,42 @@ class ShareServiceImpl(
         viewerMemberId: Long,
         postId: Long,
     ): SharedPostResDto {
-        val post = findVisiblePost(viewerMemberId, postId)
-        return post.toResDto(targetIdsOf(postId))
+        val connections = connectService.listConnections(viewerMemberId)
+        val post = findVisiblePost(viewerMemberId, postId, connections)
+        val displayName =
+            if (post.authorMemberId == viewerMemberId) {
+                memberService.findDisplayName(viewerMemberId)
+            } else {
+                connections.firstOrNull { it.counterpartMemberId == post.authorMemberId }?.displayName
+            }
+        return post.toResDto(targetIdsOf(postId), displayName)
     }
 
     override fun getImage(
         viewerMemberId: Long,
         postId: Long,
     ): ImageContent {
-        val post = findVisiblePost(viewerMemberId, postId)
+        val post = findVisiblePost(viewerMemberId, postId, connectService.listConnections(viewerMemberId))
         val bytes = post.imageData ?: throw ExpectedException("사진이 없는 글입니다.", HttpStatus.NOT_FOUND)
         return ImageContent(bytes = bytes, contentType = post.imageContentType ?: "application/octet-stream")
     }
 
-    override fun listSent(memberId: Long): List<SharedPostResDto> =
-        sharedPostRepository.findAllByAuthorMemberId(memberId).map { it.toResDto(targetIdsOf(requireNotNull(it.id))) }
+    override fun listSent(memberId: Long): List<SharedPostResDto> {
+        val displayName = memberService.findDisplayName(memberId)
+        return sharedPostRepository.findAllByAuthorMemberId(memberId).map {
+            it.toResDto(targetIdsOf(requireNotNull(it.id)), displayName)
+        }
+    }
 
     override fun listReceived(memberId: Long): List<SharedPostResDto> {
         val postIds = sharedPostTargetRepository.findAllByTargetMemberId(memberId).map { it.postId }.distinct()
-        val sharingIds = sharingMemberIdsOf(memberId)
+        val connections = connectService.listConnections(memberId)
+        val sharingIds = sharingMemberIdsOf(connections)
+        val displayNames = connections.associate { it.counterpartMemberId to it.displayName }
         return sharedPostRepository
             .findAllById(postIds)
             .filter { it.authorMemberId in sharingIds }
-            .map { it.toResDto(targetIdsOf(requireNotNull(it.id))) }
+            .map { it.toResDto(targetIdsOf(requireNotNull(it.id)), displayNames[it.authorMemberId]) }
     }
 
     /** 연결을 끊으면 두 사람 사이의 공개 대상을 지운다. 다시 연결해도 끊기 전의 글은 보이지 않는다. */
@@ -143,9 +159,10 @@ class ShareServiceImpl(
     private fun findVisiblePost(
         viewerMemberId: Long,
         postId: Long,
+        connections: List<ConnectionResDto>,
     ): SharedPost {
         val post = findById(postId)
-        if (!canView(viewerMemberId, post.authorMemberId, targetIdsOf(postId), sharingMemberIdsOf(viewerMemberId))) {
+        if (!canView(viewerMemberId, post.authorMemberId, targetIdsOf(postId), sharingMemberIdsOf(connections))) {
             throw ExpectedException("존재하지 않는 글입니다.", HttpStatus.NOT_FOUND)
         }
         return post
