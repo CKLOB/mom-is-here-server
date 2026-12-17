@@ -18,9 +18,9 @@
  │ 4. POST /v1/auth/oauth/login ─────────────────────────────────▶│
  │                                       │   5. 공개키로 토큰 검증 │
  │                                       │   6. 계정 조회·없으면 가입
- │◀──────────────────────── 7. accessToken, refreshToken, newMember
- │ 8. newMember = true  → 약관 동의 → 온보딩
- │    newMember = false → 홈
+ │◀──────────────────────── 7. accessToken, refreshToken, newMember, onboardingCompletedAt
+ │ 8. newMember = true 또는 onboardingCompletedAt = null → 약관 동의 / 온보딩
+ │    onboardingCompletedAt != null → 홈
 ```
 
 - 앱은 토큰을 `expo-secure-store`에 보관한다.
@@ -60,15 +60,17 @@
 {
   "accessToken": "eyJhbGciOi...",
   "refreshToken": "q2Vx...",
-  "newMember": true
+  "newMember": true,
+  "onboardingCompletedAt": null
 }
 ```
 
-| 필드           | 설명                                                    |
-| -------------- | ------------------------------------------------------- |
-| `accessToken`  | API 호출용. `Authorization: Bearer <accessToken>`. 30분 |
-| `refreshToken` | 재발급용. 14일. 재발급할 때마다 바뀐다.                 |
-| `newMember`    | 이번 호출로 회원이 만들어졌으면 `true`                  |
+| 필드                    | 설명                                                                  |
+| ----------------------- | --------------------------------------------------------------------- |
+| `accessToken`           | API 호출용. `Authorization: Bearer <accessToken>`. 30분               |
+| `refreshToken`          | 재발급용. 14일. 재발급할 때마다 바뀐다.                               |
+| `newMember`             | 이번 호출로 회원이 만들어졌으면 `true`                                |
+| `onboardingCompletedAt` | 온보딩 완료 시각(ISO-8601). `null`이면 온보딩 미완료 상태             |
 
 오류
 
@@ -78,13 +80,15 @@
 | 401  | 서명 불일치, 만료, 다른 앱에 발급된 토큰(`aud`), 발급자(`iss`) 불일치, nonce 불일치 | 공급자 로그인을 다시 한다.    |
 | 503  | 그 공급자의 서버 설정이 없음, 공급자 공개키를 받아 오지 못함                | 잠시 후 다시 시도 안내.       |
 
-### 3-2. 토큰 재발급 · 로그아웃 · 탈퇴 (기존과 같음)
+### 3-2. 토큰 재발급 · 로그아웃 · 내 정보 · 온보딩 · 탈퇴
 
-| API                              | 설명                                                                                      |
-| -------------------------------- | ----------------------------------------------------------------------------------------- |
-| `POST /v1/auth/token/reissue`    | `{ refreshToken }` → `{ accessToken, refreshToken }`. 쓴 refreshToken은 무효가 된다. 실패 401 |
-| `POST /v1/auth/logout`           | 이 회원의 refreshToken을 모두 무효화. `204`                                               |
-| `DELETE /v1/members/me`          | 회원과 데이터 삭제 후 공급자 연결을 끊는다 (5장). `204`                                   |
+| API                                      | 설명                                                                                      |
+| ---------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `POST /v1/auth/token/reissue`            | `{ refreshToken }` → `{ accessToken, refreshToken }`. 쓴 refreshToken은 무효가 된다. 실패 401 |
+| `POST /v1/auth/logout`                   | 이 회원의 refreshToken을 모두 무효화. `204`                                               |
+| `GET /v1/members/me`                     | 내 정보 조회 (`id`, `email`, `nickname`, `createdAt`, `onboardingCompletedAt`). `200`     |
+| `POST /v1/members/me/onboarding/complete`| 온보딩 완료 처리(멱등). 이미 완료됐으면 기존 `onboardingCompletedAt`을 유지해 반환. `200` |
+| `DELETE /v1/members/me`                  | 회원과 데이터 삭제 후 공급자 연결을 끊는다 (5장). `204`                                   |
 
 앱은 API가 401이면 재발급을 한 번 시도하고, 그것도 401이면 로그인 화면으로 보낸다. 로그아웃·탈퇴 뒤에는 공급자 SDK에서도 로그아웃한다.
 
