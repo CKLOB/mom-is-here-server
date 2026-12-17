@@ -3,9 +3,11 @@ package com.cklob.momishere.domain.calendar
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.tags.Tag
 import jakarta.validation.Valid
+import org.springdoc.core.annotations.ParameterObject
 import org.springframework.http.HttpStatus
 import org.springframework.security.core.annotation.AuthenticationPrincipal
 import org.springframework.web.bind.annotation.GetMapping
+import org.springframework.web.bind.annotation.ModelAttribute
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.PutMapping
 import org.springframework.web.bind.annotation.RequestBody
@@ -51,4 +53,17 @@ class CalendarController(
     fun getToday(
         @AuthenticationPrincipal memberId: Long,
     ): TodayResDto = calendarService.getToday(memberId)
+
+    @Operation(
+        summary = "월간 일정·집안일 조회",
+        description =
+            "해당 월의 연동 일정과 루틴 기반 집안일 예정일을 날짜별로 돌려줍니다. " +
+                "조회 범위는 현재 월 기준 전후 12개월이며, 일정·집안일이 모두 없는 날은 생략됩니다. " +
+                "캘린더 연동이 꺼져 있거나 동의가 없으면 일정은 제외됩니다.",
+    )
+    @GetMapping("/month")
+    fun getMonth(
+        @AuthenticationPrincipal memberId: Long,
+        @ParameterObject @Valid @ModelAttribute reqDto: CalendarMonthReqDto,
+    ): CalendarMonthResDto = calendarService.getMonth(memberId, reqDto)
 }
