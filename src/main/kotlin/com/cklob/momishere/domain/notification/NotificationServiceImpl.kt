@@ -6,7 +6,10 @@ import com.cklob.momishere.global.ai.AiServiceClient
 import com.cklob.momishere.global.ai.client.apis.NagsApi
 import com.cklob.momishere.global.ai.client.models.NagRequest
 import com.cklob.momishere.global.ai.client.models.NagSituation
+import com.cklob.momishere.global.exception.ExpectedException
 import org.slf4j.LoggerFactory
+import org.springframework.data.domain.PageRequest
+import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.time.Duration
@@ -14,6 +17,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
+import java.time.temporal.ChronoUnit
 
 @Service
 @Transactional(readOnly = true)
@@ -21,9 +25,11 @@ class NotificationServiceImpl(
     private val notificationSettingRepository: NotificationSettingRepository,
     private val deviceTokenRepository: DeviceTokenRepository,
     private val sentNotificationRepository: SentNotificationRepository,
+    private val notificationHistoryRepository: NotificationHistoryRepository,
     private val pushSender: PushSender,
     private val aiStyleService: AiStyleService,
     private val aiServiceClient: AiServiceClient,
+    private val notificationProperties: NotificationProperties,
 ) : NotificationService {
     private val log = LoggerFactory.getLogger(javaClass)
 
@@ -73,8 +79,6 @@ class NotificationServiceImpl(
         val setting = findOrCreateSetting(memberId)
         val now = Instant.now()
         if (!setting.enabled) return
-        if (setting.snoozeUntil?.isAfter(now) == true) return
-        if (isWithinQuietHours(LocalTime.now(ZoneId.systemDefault()), setting.quietHoursStart, setting.quietHoursEnd)) return
 
         val dedupKey = "$activityKey:${LocalDate.now(ZoneId.systemDefault())}"
         if (sentNotificationRepository.existsByMemberIdAndDedupKey(memberId, dedupKey)) return
@@ -83,20 +87,118 @@ class NotificationServiceImpl(
         if (sentNotificationRepository.countByMemberIdAndSentAtAfter(memberId, startOfToday) >= dailyLimitFor(setting.intensity)) return
 
         val message = nagMessage(memberId, activityKey, overdueDays, setting.intensity)
-        deviceTokenRepository.findAllByMemberId(memberId).forEach {
-            pushSender.send(it.token, it.platform, "엄빠", message)
-        }
+        notificationHistoryRepository.save(
+            NotificationHistory(
+                memberId = memberId,
+                kind = NotificationKind.CARE,
+                title = DEFAULT_TITLE,
+                body = message,
+                deepLink = NAGGING_DEEP_LINK,
+                createdAt = now,
+            ),
+        )
         sentNotificationRepository.save(SentNotification(memberId = memberId, dedupKey = dedupKey, sentAt = now))
+
+        if (!isPushSuppressed(setting, now)) {
+            deviceTokenRepository.findAllByMemberId(memberId).forEach {
+                pushSender.send(it.token, it.platform, DEFAULT_TITLE, message)
+            }
+        }
     }
 
-    // ponytail: 끄기만 따르고 조용한 시간·일일 한도는 잔소리에만 건다. 질문·답변 알림도 막아야 하면 그때 넣는다.
+    @Transactional
     override fun sendNotice(
         memberId: Long,
         title: String,
         body: String,
+        kind: NotificationKind,
+        deepLink: String?,
     ) {
-        if (notificationSettingRepository.findByMemberId(memberId)?.enabled == false) return
-        deviceTokenRepository.findAllByMemberId(memberId).forEach { pushSender.send(it.token, it.platform, title, body) }
+        val setting = notificationSettingRepository.findByMemberId(memberId)
+        if (setting?.enabled == false) return
+        val now = Instant.now()
+        notificationHistoryRepository.save(
+            NotificationHistory(
+                memberId = memberId,
+                kind = kind,
+                title = title,
+                body = body,
+                deepLink = deepLink,
+                createdAt = now,
+            ),
+        )
+        if (!isPushSuppressed(setting, now)) {
+            deviceTokenRepository.findAllByMemberId(memberId).forEach {
+                pushSender.send(it.token, it.platform, title, body)
+            }
+        }
+    }
+
+    override fun listNotifications(
+        memberId: Long,
+        reqDto: QueryNotificationHistoryReqDto,
+    ): NotificationHistoryListResDto {
+        val pageable = PageRequest.of(0, reqDto.size + 1)
+        val fetched =
+            if (reqDto.cursor == null) {
+                notificationHistoryRepository.findAllByMemberIdOrderByIdDesc(memberId, pageable)
+            } else {
+                notificationHistoryRepository.findAllByMemberIdAndIdLessThanOrderByIdDesc(memberId, reqDto.cursor, pageable)
+            }
+        val hasNext = fetched.size > reqDto.size
+        val items = fetched.take(reqDto.size).map { it.toResDto() }
+        val nextCursor = if (hasNext) items.lastOrNull()?.id else null
+        return NotificationHistoryListResDto(
+            items = items,
+            nextCursor = nextCursor,
+            hasNext = hasNext,
+        )
+    }
+
+    override fun getUnreadCount(memberId: Long): UnreadNotificationCountResDto =
+        UnreadNotificationCountResDto(
+            unreadCount = notificationHistoryRepository.countByMemberIdAndReadAtIsNull(memberId),
+        )
+
+    @Transactional
+    override fun markAsRead(
+        memberId: Long,
+        notificationId: Long,
+    ): NotificationHistoryResDto {
+        val history =
+            notificationHistoryRepository.findByIdAndMemberId(notificationId, memberId)
+                ?: throw ExpectedException("존재하지 않는 알림입니다.", HttpStatus.NOT_FOUND)
+        if (history.readAt == null) {
+            history.readAt = Instant.now()
+            notificationHistoryRepository.save(history)
+        }
+        return history.toResDto()
+    }
+
+    @Transactional
+    override fun markAllAsRead(memberId: Long): ReadAllNotificationsResDto =
+        ReadAllNotificationsResDto(
+            updatedCount = notificationHistoryRepository.markAllAsRead(memberId, Instant.now()),
+        )
+
+    @Transactional
+    override fun deleteExpiredHistories(): Int {
+        val retentionDays = notificationProperties.historyRetentionDays.coerceAtLeast(1)
+        val cutoff = Instant.now().minus(retentionDays, ChronoUnit.DAYS)
+        val deleted = notificationHistoryRepository.deleteAllByCreatedAtBefore(cutoff)
+        if (deleted > 0) {
+            log.info("Deleted {} expired notification histories older than {} days", deleted, retentionDays)
+        }
+        return deleted
+    }
+
+    private fun isPushSuppressed(
+        setting: NotificationSetting?,
+        now: Instant,
+    ): Boolean {
+        if (setting == null) return false
+        if (setting.snoozeUntil?.isAfter(now) == true) return true
+        return isWithinQuietHours(LocalTime.now(ZoneId.systemDefault()), setting.quietHoursStart, setting.quietHoursEnd)
     }
 
     // 조용한 시간·일일 한도는 위에서 이미 판단했다. AI 서비스가 실패해도 템플릿 문구로 보낸다 (ADR 0015 §3).
@@ -127,6 +229,9 @@ class NotificationServiceImpl(
             ?: notificationSettingRepository.save(NotificationSetting(memberId = memberId))
 
     private companion object {
+        const val DEFAULT_TITLE = "엄빠"
+        const val NAGGING_DEEP_LINK = "/routines"
+
         // 매시 스케줄러가 회원 수만큼 밀리지 않게 짧게 기다리고 템플릿 문구로 대체한다.
         val AI_READ_TIMEOUT: Duration = Duration.ofSeconds(10)
     }

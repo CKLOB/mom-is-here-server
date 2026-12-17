@@ -31,5 +31,24 @@ interface NotificationService {
         memberId: Long,
         title: String,
         body: String,
+        kind: NotificationKind = NotificationKind.FAMILY,
+        deepLink: String? = null,
     )
+
+    fun listNotifications(
+        memberId: Long,
+        reqDto: QueryNotificationHistoryReqDto,
+    ): NotificationHistoryListResDto
+
+    fun getUnreadCount(memberId: Long): UnreadNotificationCountResDto
+
+    fun markAsRead(
+        memberId: Long,
+        notificationId: Long,
+    ): NotificationHistoryResDto
+
+    fun markAllAsRead(memberId: Long): ReadAllNotificationsResDto
+
+    /** 보관 기간이 지난 알림 이력을 삭제하고 삭제 건수를 반환한다. */
+    fun deleteExpiredHistories(): Int
 }

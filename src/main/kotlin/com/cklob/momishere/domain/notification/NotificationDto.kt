@@ -1,5 +1,6 @@
 package com.cklob.momishere.domain.notification
 
+import jakarta.validation.constraints.Max
 import jakarta.validation.constraints.Min
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.NotNull
@@ -40,4 +41,47 @@ fun NotificationSetting.toResDto() =
         quietHoursStart = quietHoursStart,
         quietHoursEnd = quietHoursEnd,
         snoozeUntil = snoozeUntil,
+    )
+
+data class QueryNotificationHistoryReqDto(
+    @field:Min(1, message = "cursor는 1 이상이어야 합니다.")
+    val cursor: Long? = null,
+    @field:Min(1, message = "size는 1 이상이어야 합니다.")
+    @field:Max(100, message = "size는 100 이하여야 합니다.")
+    val size: Int = 20,
+)
+
+data class NotificationHistoryResDto(
+    val id: Long,
+    val kind: NotificationKind,
+    val title: String,
+    val body: String,
+    val deepLink: String?,
+    val readAt: Instant?,
+    val createdAt: Instant,
+)
+
+data class NotificationHistoryListResDto(
+    val items: List<NotificationHistoryResDto>,
+    val nextCursor: Long?,
+    val hasNext: Boolean,
+)
+
+data class UnreadNotificationCountResDto(
+    val unreadCount: Long,
+)
+
+data class ReadAllNotificationsResDto(
+    val updatedCount: Int,
+)
+
+fun NotificationHistory.toResDto() =
+    NotificationHistoryResDto(
+        id = requireNotNull(id) { "NotificationHistory id가 없습니다." },
+        kind = kind,
+        title = title,
+        body = body,
+        deepLink = deepLink,
+        readAt = readAt,
+        createdAt = createdAt,
     )
