@@ -19,12 +19,33 @@ import java.time.LocalDate
 class AiConversation(
     @Column(nullable = false)
     val memberId: Long,
+    @Column(nullable = false, length = 100)
+    var title: String = "",
+    @Column(nullable = false, length = 150)
+    var lastMessagePreview: String = "",
     @Column(nullable = false)
-    val createdAt: Instant = Instant.now(),
+    var lastMessageAt: Instant = Instant.now(),
+    var cloneId: Long? = null,
+    @Column(nullable = false)
+    val createdAt: Instant = lastMessageAt,
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     val id: Long? = null,
-)
+) {
+    fun recordActivity(
+        questionTitle: String,
+        lastMessagePreview: String,
+        lastMessageAt: Instant,
+        cloneId: Long?,
+    ) {
+        if (this.title.isBlank()) {
+            this.title = questionTitle
+        }
+        this.lastMessagePreview = lastMessagePreview
+        this.lastMessageAt = lastMessageAt
+        this.cloneId = cloneId
+    }
+}
 
 enum class ChatRole {
     USER,

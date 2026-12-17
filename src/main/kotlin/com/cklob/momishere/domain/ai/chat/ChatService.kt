@@ -10,16 +10,25 @@ import com.cklob.momishere.global.ai.client.infrastructure.Serializer
 import com.cklob.momishere.global.ai.client.models.ChatRequest
 import com.cklob.momishere.global.ai.client.models.Problem
 import com.cklob.momishere.global.exception.ExpectedException
+import org.springframework.data.domain.PageRequest
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import org.springframework.transaction.support.TransactionTemplate
 import org.springframework.web.client.RestClient
+import java.time.Instant
+import java.time.temporal.ChronoUnit
 
 interface ChatService {
     /** 질문에 대한 AI 답변을 받아 질문과 답변을 함께 저장하고 답변 메시지를 돌려준다. */
     fun send(reqDto: SendChatQuestionReqDto): ChatMessageResDto
+
+    /** 보관 기간 내 본인 대화 목록을 최근 활동 순으로 커서 기반 조회한다. */
+    fun listConversations(reqDto: ListConversationsReqDto): AiConversationListResDto
+
+    /** 본인의 대화와 메시지를 모두 삭제한다. */
+    fun deleteConversation(reqDto: DeleteConversationReqDto)
 
     fun queryMessages(reqDto: QueryChatMessagesReqDto): List<ChatMessageResDto>
 
@@ -36,6 +45,7 @@ class ChatServiceImpl(
     private val connectService: ConnectService,
     private val aiServiceClient: AiServiceClient,
     private val transactionTemplate: TransactionTemplate,
+    private val chatProperties: ChatProperties,
 ) : ChatService {
     // AI 서비스 호출은 수십 초 걸릴 수 있어 트랜잭션 밖에서 하고, 저장만 트랜잭션으로 묶는다.
     override fun send(reqDto: SendChatQuestionReqDto): ChatMessageResDto {
@@ -57,9 +67,36 @@ class ChatServiceImpl(
 
         return requireNotNull(
             transactionTemplate.execute {
-                val conversationId =
-                    reqDto.conversationId ?: requireNotNull(aiConversationRepository.save(AiConversation(memberId = reqDto.memberId)).id)
-                aiMessageRepository.save(AiMessage(conversationId = conversationId, role = ChatRole.USER, content = reqDto.question))
+                val now = Instant.now()
+                val usedCloneId = reqDto.cloneId.takeIf { request.parentProfile != null }
+                val title = buildConversationTitle(reqDto.question)
+                val preview = buildMessagePreview(result.answer)
+                val conversation =
+                    reqDto.conversationId?.let { id ->
+                        val existing =
+                            aiConversationRepository.findByIdAndMemberId(id, reqDto.memberId)
+                                ?: throw ExpectedException("대화를 찾을 수 없습니다.", HttpStatus.NOT_FOUND)
+                        existing.recordActivity(
+                            questionTitle = title,
+                            lastMessagePreview = preview,
+                            lastMessageAt = now,
+                            cloneId = usedCloneId,
+                        )
+                        aiConversationRepository.save(existing)
+                    } ?: aiConversationRepository.save(
+                        AiConversation(
+                            memberId = reqDto.memberId,
+                            title = title,
+                            lastMessagePreview = preview,
+                            lastMessageAt = now,
+                            cloneId = usedCloneId,
+                            createdAt = now,
+                        ),
+                    )
+                val conversationId = requireNotNull(conversation.id)
+                aiMessageRepository.save(
+                    AiMessage(conversationId = conversationId, role = ChatRole.USER, content = reqDto.question, createdAt = now),
+                )
                 aiMessageRepository
                     .save(
                         AiMessage(
@@ -68,11 +105,12 @@ class ChatServiceImpl(
                             content = result.answer,
                             sources = toChatSources(result.done),
                             familySources = citedFamilySources(family, result.done),
-                            cloneId = reqDto.cloneId.takeIf { request.parentProfile != null },
+                            cloneId = usedCloneId,
                             suggestedTasks = result.done.taskCandidates.map { SuggestedTask(it.title, it.dueHint) },
                             askParent = result.done.askParent?.let { AskParentSuggestion(it.question, it.reason) },
+                            createdAt = now,
                         ),
-                    ).toResDto(setOfNotNull(reqDto.cloneId))
+                    ).toResDto(setOfNotNull(usedCloneId))
             },
         )
     }
@@ -106,18 +144,66 @@ class ChatServiceImpl(
         )
 
     @Transactional(readOnly = true)
+    override fun listConversations(reqDto: ListConversationsReqDto): AiConversationListResDto {
+        val cursor = decodeConversationCursor(reqDto.cursor)
+        val retentionDays = chatProperties.retentionDays.coerceAtLeast(1)
+        val cutoff = Instant.now().minus(retentionDays, ChronoUnit.DAYS)
+        val pageable = PageRequest.of(0, reqDto.size + 1)
+        val fetched =
+            if (cursor == null) {
+                aiConversationRepository.findRecentByMemberId(reqDto.memberId, cutoff, pageable)
+            } else {
+                aiConversationRepository.findRecentByMemberIdBeforeCursor(
+                    memberId = reqDto.memberId,
+                    cutoff = cutoff,
+                    cursorAt = cursor.lastMessageAt,
+                    cursorId = cursor.conversationId,
+                    pageable = pageable,
+                )
+            }
+        val hasNext = fetched.size > reqDto.size
+        val page = fetched.take(reqDto.size)
+        val usableCloneIds = findUsableCloneIds(reqDto.memberId, page.mapNotNull { it.cloneId })
+        val items = page.map { it.toSummaryResDto(usableCloneIds) }
+        val nextCursor =
+            if (hasNext) {
+                items.lastOrNull()?.let { encodeConversationCursor(it.lastMessageAt, it.conversationId) }
+            } else {
+                null
+            }
+        return AiConversationListResDto(
+            items = items,
+            nextCursor = nextCursor,
+            hasNext = hasNext,
+        )
+    }
+
+    @Transactional
+    override fun deleteConversation(reqDto: DeleteConversationReqDto) {
+        val conversation =
+            aiConversationRepository.findByIdAndMemberId(reqDto.conversationId, reqDto.memberId)
+                ?: throw ExpectedException("대화를 찾을 수 없습니다.", HttpStatus.NOT_FOUND)
+        aiMessageRepository.deleteAllByConversationId(requireNotNull(conversation.id))
+        aiConversationRepository.delete(conversation)
+    }
+
+    @Transactional(readOnly = true)
     override fun queryMessages(reqDto: QueryChatMessagesReqDto): List<ChatMessageResDto> {
         checkOwner(reqDto.conversationId, reqDto.memberId)
         val messages = aiMessageRepository.findAllByConversationIdOrderByIdAsc(reqDto.conversationId)
         // 해제됐거나 동의가 철회된 클론은 프로필이 빈 목록이라 가족 출처를 가린다.
-        val usableCloneIds =
-            messages
-                .mapNotNull { it.cloneId }
-                .distinct()
-                .filter { cloneService.findUsableProfile(FindUsableProfileReqDto(reqDto.memberId, it)).isNotEmpty() }
-                .toSet()
+        val usableCloneIds = findUsableCloneIds(reqDto.memberId, messages.mapNotNull { it.cloneId })
         return messages.map { it.toResDto(usableCloneIds) }
     }
+
+    private fun findUsableCloneIds(
+        memberId: Long,
+        cloneIds: List<Long>,
+    ): Set<Long> =
+        cloneIds
+            .distinct()
+            .filter { cloneService.findUsableProfile(FindUsableProfileReqDto(memberId, it)).isNotEmpty() }
+            .toSet()
 
     @Transactional(readOnly = true)
     override fun findAiAnswer(reqDto: FindAiAnswerReqDto): String {
