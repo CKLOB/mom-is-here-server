@@ -17,6 +17,9 @@ import com.cklob.momishere.global.exception.ExpectedException
 import com.fasterxml.jackson.databind.ObjectMapper
 import org.springframework.http.HttpStatus
 import java.io.BufferedReader
+import java.nio.charset.StandardCharsets
+import java.time.Instant
+import java.util.Base64
 import com.cklob.momishere.global.ai.client.models.ChatSource as AiChatSource
 import com.cklob.momishere.global.ai.client.models.FamilySource as AiFamilySource
 
@@ -201,3 +204,57 @@ fun visibleFamilySources(
     familySources: List<FamilySource>,
     usableCloneIds: Set<Long>,
 ): List<FamilySource> = if (cloneId != null && cloneId in usableCloneIds) familySources else emptyList()
+
+/** 지금 쓸 수 있는 클론만 ID를 노출한다. 해제됐거나 동의가 철회된 클론은 null로 내린다. */
+fun visibleCloneId(
+    cloneId: Long?,
+    usableCloneIds: Set<Long>,
+): Long? = cloneId?.takeIf { it in usableCloneIds }
+
+private const val MAX_CONVERSATION_TITLE_LENGTH = 50
+private const val MAX_MESSAGE_PREVIEW_LENGTH = 100
+private val WHITESPACE_REGEX = Regex("\\s+")
+
+/** 첫 질문을 한 줄로 정리해 대화 제목으로 만든다. */
+fun buildConversationTitle(question: String): String = normalizeSingleLine(question, MAX_CONVERSATION_TITLE_LENGTH)
+
+/** 마지막 메시지를 한 줄로 정리해 목록 미리보기로 만든다. */
+fun buildMessagePreview(content: String): String = normalizeSingleLine(content, MAX_MESSAGE_PREVIEW_LENGTH)
+
+private fun normalizeSingleLine(
+    text: String,
+    maxLength: Int,
+): String = text.trim().replace(WHITESPACE_REGEX, " ").take(maxLength)
+
+/** 최근 활동 순(lastMessageAt DESC, id DESC) 커서 페이징용 커서 값. */
+data class ConversationCursor(
+    val lastMessageAt: Instant,
+    val conversationId: Long,
+)
+
+fun encodeConversationCursor(
+    lastMessageAt: Instant,
+    conversationId: Long,
+): String =
+    Base64
+        .getUrlEncoder()
+        .withoutPadding()
+        .encodeToString("${lastMessageAt.epochSecond}:${lastMessageAt.nano}:$conversationId".toByteArray(StandardCharsets.UTF_8))
+
+fun decodeConversationCursor(cursor: String?): ConversationCursor? {
+    if (cursor.isNullOrBlank()) return null
+    val raw =
+        runCatching { String(Base64.getUrlDecoder().decode(cursor), StandardCharsets.UTF_8) }
+            .getOrElse { throw invalidCursorException() }
+    val parts = raw.split(":")
+    if (parts.size != 3) throw invalidCursorException()
+    val epochSecond = parts[0].toLongOrNull() ?: throw invalidCursorException()
+    val nano = parts[1].toIntOrNull()?.takeIf { it in 0..999_999_999 } ?: throw invalidCursorException()
+    val conversationId = parts[2].toLongOrNull()?.takeIf { it >= 1L } ?: throw invalidCursorException()
+    return ConversationCursor(
+        lastMessageAt = Instant.ofEpochSecond(epochSecond, nano.toLong()),
+        conversationId = conversationId,
+    )
+}
+
+private fun invalidCursorException() = ExpectedException("올바르지 않은 cursor 형식입니다.", HttpStatus.BAD_REQUEST)

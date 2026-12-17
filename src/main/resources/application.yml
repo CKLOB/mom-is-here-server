@@ -57,6 +57,9 @@ ai:
     rate-limit:
       per-requester-daily: ${VOICE_CLONE_PER_REQUESTER_DAILY:30}
       per-owner-daily: ${VOICE_CLONE_PER_OWNER_DAILY:100}
+  chat:
+    # AI 대화 목록 보관 기간(일). 마지막 활동이 지난 대화는 목록에서 제외한다.
+    retention-days: ${AI_CHAT_RETENTION_DAYS:90}
 
 jwt:
   secret: ${JWT_SECRET:local-development-only-secret-key-please-rotate-before-production-32bytes}

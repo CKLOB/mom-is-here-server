@@ -1,8 +1,11 @@
 package com.cklob.momishere.domain.ai.voiceclone
 
+import com.cklob.momishere.domain.ai.chat.AiConversationListResDto
 import com.cklob.momishere.domain.ai.chat.ChatMessageResDto
 import com.cklob.momishere.domain.ai.chat.ChatService
+import com.cklob.momishere.domain.ai.chat.DeleteConversationReqDto
 import com.cklob.momishere.domain.ai.chat.FindAiAnswerReqDto
+import com.cklob.momishere.domain.ai.chat.ListConversationsReqDto
 import com.cklob.momishere.domain.ai.chat.QueryChatMessagesReqDto
 import com.cklob.momishere.domain.ai.chat.SendChatQuestionReqDto
 import com.cklob.momishere.global.exception.ExpectedException
@@ -156,6 +159,11 @@ class VoiceCloneSupportTest {
             }
 
             override fun send(reqDto: SendChatQuestionReqDto): ChatMessageResDto = throw UnsupportedOperationException()
+
+            override fun listConversations(reqDto: ListConversationsReqDto): AiConversationListResDto =
+                throw UnsupportedOperationException()
+
+            override fun deleteConversation(reqDto: DeleteConversationReqDto): Unit = throw UnsupportedOperationException()
 
             override fun queryMessages(reqDto: QueryChatMessagesReqDto): List<ChatMessageResDto> = throw UnsupportedOperationException()
         }

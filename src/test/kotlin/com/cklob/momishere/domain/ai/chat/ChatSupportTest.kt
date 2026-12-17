@@ -12,6 +12,7 @@ import com.cklob.momishere.global.ai.client.models.ChatTurn
 import com.cklob.momishere.global.ai.client.models.ParentProfile
 import com.cklob.momishere.global.exception.ExpectedException
 import org.springframework.http.HttpStatus
+import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -218,5 +219,39 @@ class ChatSupportTest {
         assertEquals(sources, visibleFamilySources(cloneId = 3, familySources = sources, usableCloneIds = setOf(3)))
         assertEquals(emptyList(), visibleFamilySources(cloneId = 3, familySources = sources, usableCloneIds = emptySet()))
         assertEquals(emptyList(), visibleFamilySources(cloneId = null, familySources = sources, usableCloneIds = setOf(3)))
+    }
+
+    @Test
+    fun `지금 쓸 수 있는 클론 ID만 노출하고 철회된 클론은 null로 내린다`() {
+        assertEquals(3L, visibleCloneId(cloneId = 3L, usableCloneIds = setOf(3L)))
+        assertNull(visibleCloneId(cloneId = 3L, usableCloneIds = emptySet()))
+        assertNull(visibleCloneId(cloneId = null, usableCloneIds = setOf(3L)))
+    }
+
+    @Test
+    fun `대화 제목과 미리보기는 공백과 줄바꿈을 한 칸으로 정리하고 길이를 제한한다`() {
+        assertEquals("흰옷에 묻은 김치 국물 빼는 법", buildConversationTitle("  흰옷에\n묻은\t김치   국물 빼는 법  "))
+        assertEquals(50, buildConversationTitle("가".repeat(80)).length)
+        assertEquals(100, buildMessagePreview("나".repeat(150)).length)
+    }
+
+    @Test
+    fun `대화 목록 커서를 인코딩하고 다시 디코딩한다`() {
+        val lastMessageAt = Instant.parse("2026-12-18T01:23:45.123456Z")
+        val encoded = encodeConversationCursor(lastMessageAt, 42L)
+        val decoded = decodeConversationCursor(encoded)
+
+        assertEquals(ConversationCursor(lastMessageAt, 42L), decoded)
+        assertNull(decodeConversationCursor(null))
+        assertNull(decodeConversationCursor("   "))
+    }
+
+    @Test
+    fun `형식이 잘못된 대화 목록 커서는 400 오류를 던진다`() {
+        val badBase64 = assertFailsWith<ExpectedException> { decodeConversationCursor("%%%") }
+        val badFormat = assertFailsWith<ExpectedException> { decodeConversationCursor("YWJj") }
+
+        assertEquals(HttpStatus.BAD_REQUEST, badBase64.status)
+        assertEquals(HttpStatus.BAD_REQUEST, badFormat.status)
     }
 }
