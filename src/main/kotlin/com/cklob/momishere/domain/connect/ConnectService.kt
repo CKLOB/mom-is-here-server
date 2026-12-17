@@ -30,4 +30,7 @@ interface ConnectService {
         memberId: Long,
         connectionId: Long,
     )
+
+    /** 초대 웹 안내 페이지(/invite/{code})에 표시할 초대 상태를 조회한다. */
+    fun getInvitePageStatus(code: String): InvitePageStatus
 }

@@ -22,7 +22,10 @@ import org.springframework.web.bind.annotation.RestController
 class ConnectController(
     private val connectService: ConnectService,
 ) {
-    @Operation(summary = "초대 코드 발급", description = "이미 아는 사람에게 전달할 초대 코드를 만듭니다. 7일 뒤 만료됩니다.")
+    @Operation(
+        summary = "초대 코드 발급",
+        description = "이미 아는 사람에게 전달할 초대 코드를 만듭니다. 7일 뒤 만료되며, 초대 링크 도메인이 설정돼 있으면 shareUrl을 함께 돌려줍니다.",
+    )
     @ResponseStatus(HttpStatus.CREATED)
     @PostMapping("/invites")
     fun createInvite(
