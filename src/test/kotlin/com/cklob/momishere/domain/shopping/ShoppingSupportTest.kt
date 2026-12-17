@@ -1,9 +1,13 @@
 package com.cklob.momishere.domain.shopping
 
+import java.time.Instant
+import java.time.temporal.ChronoUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class ShoppingSupportTest {
+    private val now = Instant.parse("2026-12-18T00:00:00Z")
+
     @Test
     fun `보유하지 않은 재료만 남긴다`() {
         val missing = missingIngredients(listOf("계란", "대파", "두부"), ownedNames = listOf("대파"))
@@ -42,5 +46,176 @@ class ShoppingSupportTest {
     @Test
     fun `상품 검색 링크는 이름을 URL 인코딩해 포함한다`() {
         assertEquals("https://search.shopping.naver.com/search/all?query=%EB%8C%80%ED%8C%8C", productSearchUrl("대파"))
+    }
+
+    @Test
+    fun `레시피 미구매 항목을 최신순으로 추천하고 보유 확인된 재료는 뺀다`() {
+        val shoppingItems =
+            listOf(
+                ShoppingItem(
+                    memberId = 1L,
+                    name = "김치",
+                    source = ItemSource.RECIPE,
+                    sourceName = "김치찌개",
+                    createdAt = now.minus(2, ChronoUnit.DAYS),
+                ),
+                ShoppingItem(
+                    memberId = 1L,
+                    name = "두부",
+                    source = ItemSource.RECIPE,
+                    sourceName = "된장찌개",
+                    createdAt = now.minus(1, ChronoUnit.DAYS),
+                ),
+                ShoppingItem(
+                    memberId = 1L,
+                    name = " 대파 ",
+                    source = ItemSource.RECIPE,
+                    sourceName = "김치찌개",
+                    createdAt = now,
+                ),
+            )
+        val ownedItems = listOf(OwnedItem(memberId = 1L, name = "대파", confirmedAt = now))
+
+        val suggestions = buildPantrySuggestions(shoppingItems, ownedItems, now)
+
+        assertEquals(
+            listOf(
+                PantrySuggestionResDto(name = "두부", reason = "된장찌개에 필요해요", relatedRecipeId = null),
+                PantrySuggestionResDto(name = "김치", reason = "김치찌개에 필요해요", relatedRecipeId = null),
+            ),
+            suggestions,
+        )
+    }
+
+    @Test
+    fun `과거 구매 완료 항목은 14일 이상 지난 것만 재확인 후보로 올린다`() {
+        val shoppingItems =
+            listOf(
+                ShoppingItem(
+                    memberId = 1L,
+                    name = "우유",
+                    checked = true,
+                    createdAt = now.minus(13, ChronoUnit.DAYS),
+                ),
+                ShoppingItem(
+                    memberId = 1L,
+                    name = "계란",
+                    checked = true,
+                    createdAt = now.minus(14, ChronoUnit.DAYS),
+                ),
+                ShoppingItem(
+                    memberId = 1L,
+                    name = "참기름",
+                    checked = true,
+                    createdAt = now.minus(35, ChronoUnit.DAYS),
+                ),
+                ShoppingItem(
+                    memberId = 1L,
+                    name = "고춧가루",
+                    checked = true,
+                    createdAt = now.minus(70, ChronoUnit.DAYS),
+                ),
+            )
+
+        val suggestions = buildPantrySuggestions(shoppingItems, emptyList(), now)
+
+        assertEquals(
+            listOf(
+                PantrySuggestionResDto(name = "계란", reason = "2주 전 구매 · 남았을까요?", relatedRecipeId = null),
+                PantrySuggestionResDto(name = "참기름", reason = "지난달 구매 · 남았을까요?", relatedRecipeId = null),
+                PantrySuggestionResDto(name = "고춧가루", reason = "2달 전 구매 · 남았을까요?", relatedRecipeId = null),
+            ),
+            suggestions,
+        )
+    }
+
+    @Test
+    fun `같은 재료를 최근에 다시 구매했으면 오래된 구매 이력으로 제안하지 않는다`() {
+        val shoppingItems =
+            listOf(
+                ShoppingItem(
+                    memberId = 1L,
+                    name = "계란",
+                    checked = true,
+                    createdAt = now.minus(40, ChronoUnit.DAYS),
+                ),
+                ShoppingItem(
+                    memberId = 1L,
+                    name = "계란",
+                    checked = true,
+                    createdAt = now.minus(3, ChronoUnit.DAYS),
+                ),
+            )
+
+        val suggestions = buildPantrySuggestions(shoppingItems, emptyList(), now)
+
+        assertEquals(emptyList(), suggestions)
+    }
+
+    @Test
+    fun `이미 미구매 수동 항목에 담긴 재료는 과거 구매 재확인 후보에서 뺀다`() {
+        val shoppingItems =
+            listOf(
+                ShoppingItem(
+                    memberId = 1L,
+                    name = "참기름",
+                    checked = true,
+                    createdAt = now.minus(35, ChronoUnit.DAYS),
+                ),
+                ShoppingItem(
+                    memberId = 1L,
+                    name = "참기름",
+                    checked = false,
+                    source = ItemSource.MANUAL,
+                    createdAt = now,
+                ),
+            )
+
+        val suggestions = buildPantrySuggestions(shoppingItems, emptyList(), now)
+
+        assertEquals(emptyList(), suggestions)
+    }
+
+    @Test
+    fun `레시피 항목과 과거 구매 항목에 같은 재료가 있으면 레시피 항목만 남기고 최대 개수를 넘기지 않는다`() {
+        val shoppingItems =
+            listOf(
+                ShoppingItem(
+                    memberId = 1L,
+                    name = "김치",
+                    checked = false,
+                    source = ItemSource.RECIPE,
+                    sourceName = "김치찌개",
+                    createdAt = now.minus(1, ChronoUnit.DAYS),
+                ),
+                ShoppingItem(
+                    memberId = 1L,
+                    name = "김치",
+                    checked = true,
+                    createdAt = now.minus(35, ChronoUnit.DAYS),
+                ),
+                ShoppingItem(
+                    memberId = 1L,
+                    name = "참기름",
+                    checked = true,
+                    createdAt = now.minus(35, ChronoUnit.DAYS),
+                ),
+                ShoppingItem(
+                    memberId = 1L,
+                    name = "고춧가루",
+                    checked = true,
+                    createdAt = now.minus(40, ChronoUnit.DAYS),
+                ),
+            )
+
+        val suggestions = buildPantrySuggestions(shoppingItems, emptyList(), now, limit = 2)
+
+        assertEquals(
+            listOf(
+                PantrySuggestionResDto(name = "김치", reason = "김치찌개에 필요해요", relatedRecipeId = null),
+                PantrySuggestionResDto(name = "참기름", reason = "지난달 구매 · 남았을까요?", relatedRecipeId = null),
+            ),
+            suggestions,
+        )
     }
 }

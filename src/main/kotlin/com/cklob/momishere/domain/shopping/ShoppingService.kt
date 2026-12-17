@@ -42,4 +42,6 @@ interface ShoppingService {
         memberId: Long,
         ownedItemId: Long,
     )
+
+    fun listPantrySuggestions(memberId: Long): List<PantrySuggestionResDto>
 }
