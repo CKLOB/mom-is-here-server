@@ -10,7 +10,7 @@
 | 저장소 | 브랜치 | 커밋 | PR |
 |---|---|---|---|
 | `mom-is-here-ai` | `feat/ai-hub-integration` | `51bcf86` | [#63](https://github.com/CKLOB/mom-is-here-ai/pull/63) |
-| `mom-is-here-server` | `feat/ai-hub-gsmsv-deployment` | `6b4887a`, `93028de` | [#128](https://github.com/CKLOB/mom-is-here-server/pull/128) |
+| `mom-is-here-server` | `feat/ai-hub-gsmsv-deployment` | `6b4887a`, `93028de`, `0875233`, `0eed783`, `169d7b3` | [#128](https://github.com/CKLOB/mom-is-here-server/pull/128) |
 
 두 PR은 `develop` 대상이며 열려 있다. **병합하지 않았다.** AI 저장소의 기존 `.idea/` 미추적 항목은 건드리지 않았다.
 
@@ -37,7 +37,7 @@ Spring Boot의 `AI_BASE_URL`은 내부 `http://ai:8000`이다. AI 서비스만 �
 | 범위 | 결과 |
 |---|---|
 | Python | `ruff check .`, `mypy app scripts` 통과; 전체 테스트 **532 passed, 14 skipped**. 로컬 pgvector 등 외부 환경 테스트는 건너뜀 |
-| Kotlin | JDK 21에서 Gradle `build` 통과(전체 서버 테스트 포함). 전역 JDK 25 설정은 Kotlin 컴파일러와 호환되지 않아 별도 Gradle 홈 사용 |
+| Kotlin | JDK 21에서 Gradle `build` 통과(전체 서버 테스트 포함). 서버 PR [CI](https://github.com/CKLOB/mom-is-here-server/actions/runs/50236298399)도 빌드·ktlint·테스트 통과. 전역 JDK 25 설정은 Kotlin 컴파일러와 호환되지 않아 별도 Gradle 홈 사용 |
 | Docker·Compose | AI 이미지 빌드, 단계·운영 Compose 구성 검증, 컨테이너 health 통과 |
 | FastAPI 인증 | 무인증 401, 유효 서비스 토큰과 잘못된 본문 422 |
 | 실제 `flash-next` | 한국어 텍스트 생성, 구조화 JSON, 동기·비동기 스트리밍 확인 |
@@ -61,6 +61,7 @@ Spring Boot의 `AI_BASE_URL`은 내부 `http://ai:8000`이다. AI 서비스만 �
 
 - **GHCR 게시 미완료:** 기존 CD는 `main` 병합 시에만 이미지를 게시한다. 이 PR은 병합하지 않았다. 커밋 태그의 로컬 이미지는 GSMSV에 남아 있고 Compose 재기동이 가능하다. GHCR 수동 게시 시도는 자동 승인 검토에서 `blocked by policy`로 거절되어 실행되지 않았다.
 - **운영 Compose·Caddy 전환 미실행:** 기존 8080 바인딩 및 데이터 보존을 위해 검증된 smoke+AI 오버레이를 실제 운영 상태로 유지한다. `docker-compose.prod.yml`은 구성 검증만 했다.
+- 서버 PR의 최신 통화 티켓 `history` 직렬화 보강은 로컬 빌드와 CI에서 검증했다. 실행 중인 Spring Boot는 기존 `develop-smoke` 이미지이므로 이 커밋 자체는 운영 이미지에 반영되지 않았다. 검증한 텍스트 대화 경로는 그 기존 이미지에서 실제 동작했다.
 - ElevenLabs STT·TTS·음성 클로닝 및 실시간 통화 전체 파이프라인은 실제 자격 증명·동의 조건을 확인하지 않아 검증하지 않았다. Supertonic은 STT·클로닝 대체 능력을 확인하지 못해 채택하지 않았다.
 - 실제 할당량 소진·키 만료는 유발하지 않았다. 오류 분기는 모의 응답 테스트로 확인했다. 계정 기준 LLM 일일 10,000 크레딧·동시 요청 1개, 임베딩 일일 1,000회, 키 기본 30일 유효기간을 운영에서 감시해야 한다.
 - 동시성 슬롯은 단일 FastAPI 프로세스 안에서만 공유된다. 같은 AI Hub 계정을 다른 프로세스가 사용하면 계정 전체 조율이 필요하다.
