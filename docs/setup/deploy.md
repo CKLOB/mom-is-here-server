@@ -1,5 +1,7 @@
 # 서버 배포 준비 계획서 (cklob)
 
+> AI Hub 단계 배포에서는 [ADR 0021](../adr/0021-ai-pgvector-isolation.md)에 따라 AI 전용 `ai-db`와 `ai-db-data`를 사용한다. 아래의 기존 공유 DB 초기화·pgvector 이미지 교체 절차는 적용하지 않는다. 운영 키는 서버 터미널에서만 입력하며 [AI Hub 절차](https://github.com/CKLOB/mom-is-here-ai/blob/develop/docs/setup/ai-hub-gsmsv.md)를 따른다.
+
 코드 밖에서 사람이 해야 하는 일을 정리한다. 결정 배경은 [ADR 0016](../adr/0016-deployment-docker-compose-ghcr.md). 서버 접속 정보는 별도로 공유된 접속 정보 문서를 따른다.
 
 - 서버 PR: `Dockerfile`, `docker-compose.prod.yml`, `.env.example`, `.github/workflows/cd.yml`까지 끝났다. **아래 단계가 끝나야 실제로 자동 배포가 동작한다.**
