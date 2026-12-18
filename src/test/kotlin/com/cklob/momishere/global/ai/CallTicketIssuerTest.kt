@@ -62,8 +62,8 @@ class CallTicketIssuerTest {
         assertEquals(now.plusSeconds(60), issued.expiresAt)
         val hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(issued.context.toByteArray()))
         assertEquals(hash, claims["ctxHash"])
-        // null 필드는 빠진다. AI는 history: null을 거부한다.
-        assertEquals("""{"style":"gentle","familyId":"family-1"}""", issued.context)
+        // 생성된 CallContext는 기본 빈 이력을 포함한다. AI는 history: null을 거부한다.
+        assertEquals("""{"style":"gentle","history":[],"familyId":"family-1"}""", issued.context)
     }
 
     @Test
