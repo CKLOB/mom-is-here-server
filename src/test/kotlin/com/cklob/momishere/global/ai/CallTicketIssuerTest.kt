@@ -62,8 +62,22 @@ class CallTicketIssuerTest {
         assertEquals(now.plusSeconds(60), issued.expiresAt)
         val hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(issued.context.toByteArray()))
         assertEquals(hash, claims["ctxHash"])
-        // null 필드는 빠진다. AI는 history: null을 거부한다.
-        assertEquals("""{"style":"gentle","familyId":"family-1"}""", issued.context)
+        // 생성된 CallContext는 기본 빈 이력을 포함한다. AI는 history: null을 거부한다.
+        val serializedContext = objectMapper.readValue<Map<String, Any?>>(issued.context)
+        assertEquals("gentle", serializedContext["style"])
+        assertEquals(emptyList<Any>(), serializedContext["history"])
+        assertEquals("family-1", serializedContext["familyId"])
+    }
+
+    @Test
+    fun `null 통화 이력은 빈 배열로 보낸다`() {
+        val issued = issuer.issue(7L, "call-1", context.copy(history = null), null, null)
+        val serializedContext = objectMapper.readValue<Map<String, Any?>>(issued.context)
+
+        assertEquals(emptyList<Any>(), serializedContext["history"])
+        val claims = decode(issued.ticket).second
+        val hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(issued.context.toByteArray()))
+        assertEquals(hash, claims["ctxHash"])
     }
 
     @Test

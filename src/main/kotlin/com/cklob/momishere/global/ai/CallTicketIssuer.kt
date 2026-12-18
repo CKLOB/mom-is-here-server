@@ -3,7 +3,10 @@ package com.cklob.momishere.global.ai
 import com.cklob.momishere.global.ai.client.infrastructure.Serializer
 import com.cklob.momishere.global.ai.client.models.CallContext
 import com.cklob.momishere.global.ai.client.models.CallTicket
+import com.cklob.momishere.global.ai.client.models.ChatTurn
 import com.cklob.momishere.global.exception.ExpectedException
+import com.fasterxml.jackson.databind.node.ArrayNode
+import com.fasterxml.jackson.databind.node.ObjectNode
 import io.jsonwebtoken.Jwts
 import io.jsonwebtoken.security.Keys
 import org.slf4j.LoggerFactory
@@ -57,7 +60,9 @@ class CallTicketIssuer(
                 throw ExpectedException("통화를 잠시 사용할 수 없습니다. 잠시 후 다시 시도해 주세요.", HttpStatus.SERVICE_UNAVAILABLE)
             }
         // 생성 Serializer는 null 필드를 뺀다. AI의 CallContext.history는 null을 받지 않는다.
-        val contextJson = Serializer.jacksonObjectMapper.writeValueAsString(context)
+        val contextNode = Serializer.jacksonObjectMapper.valueToTree<ObjectNode>(context)
+        contextNode.set<ArrayNode>("history", Serializer.jacksonObjectMapper.valueToTree(context.history ?: emptyList<ChatTurn>()))
+        val contextJson = Serializer.jacksonObjectMapper.writeValueAsString(contextNode)
         val expiresAt = clock.instant().plus(properties.callTicketTtl)
         val claims =
             CallTicket(

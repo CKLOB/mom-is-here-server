@@ -5,4 +5,5 @@ build/
 *.iml
 .kotlin/
 .env
+.ai-hub.env
 .DS_Store
