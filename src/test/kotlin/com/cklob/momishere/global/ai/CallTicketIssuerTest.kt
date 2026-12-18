@@ -70,6 +70,17 @@ class CallTicketIssuerTest {
     }
 
     @Test
+    fun `null 통화 이력은 빈 배열로 보낸다`() {
+        val issued = issuer.issue(7L, "call-1", context.copy(history = null), null, null)
+        val serializedContext = objectMapper.readValue<Map<String, Any?>>(issued.context)
+
+        assertEquals(emptyList<Any>(), serializedContext["history"])
+        val claims = decode(issued.ticket).second
+        val hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(issued.context.toByteArray()))
+        assertEquals(hash, claims["ctxHash"])
+    }
+
+    @Test
     fun `티켓마다 jti가 다르다`() {
         val first = decode(issuer.issue(7L, "call-1", context, null, null).ticket).second
         val second = decode(issuer.issue(7L, "call-1", context, null, null).ticket).second
