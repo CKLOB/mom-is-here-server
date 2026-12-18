@@ -63,7 +63,10 @@ class CallTicketIssuerTest {
         val hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(issued.context.toByteArray()))
         assertEquals(hash, claims["ctxHash"])
         // 생성된 CallContext는 기본 빈 이력을 포함한다. AI는 history: null을 거부한다.
-        assertEquals("""{"style":"gentle","history":[],"familyId":"family-1"}""", issued.context)
+        val serializedContext = objectMapper.readValue<Map<String, Any?>>(issued.context)
+        assertEquals("gentle", serializedContext["style"])
+        assertEquals(emptyList<Any>(), serializedContext["history"])
+        assertEquals("family-1", serializedContext["familyId"])
     }
 
     @Test
