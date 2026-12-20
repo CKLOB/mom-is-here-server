@@ -1,0 +1,47 @@
+# Apply with docker-compose.smoke.yml during the staged GSMSV rollout.
+# The existing app keeps port 8080; AI and PostgreSQL stay on the internal network.
+services:
+  app:
+    environment:
+      AI_BASE_URL: http://ai:8000
+
+  ai:
+    image: mom-is-here-ai:sha-51bcf86
+    env_file: .ai-hub.env
+    environment:
+      SERVICE_TOKEN: ${AI_SERVICE_TOKEN:?AI_SERVICE_TOKEN required}
+      CALL_TICKET_SECRET: ${CALL_TICKET_SECRET:?CALL_TICKET_SECRET required}
+      DATABASE_URL: postgresql://ai:${AI_DB_PASSWORD:?AI_DB_PASSWORD required}@ai-db:5432/momishere_ai
+      LLM_PROVIDER: ai_hub
+      EMBEDDING_PROVIDER: ai_hub
+      AI_HUB_BASE_URL: https://jeb.https.gsmsv.site/v1
+      MAIN_MODEL: flash-next
+      LIGHT_MODEL: flash-next
+      EMBEDDING_MODEL: embeddinggemma-2
+      EMBEDDING_DIMENSIONS: 768
+      ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY:-}
+    depends_on:
+      ai-db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/v1/health')"]
+      interval: 10s
+      retries: 5
+    restart: unless-stopped
+
+  ai-db:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: ai
+      POSTGRES_PASSWORD: ${AI_DB_PASSWORD:?AI_DB_PASSWORD required}
+      POSTGRES_DB: momishere_ai
+    volumes:
+      - ai-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ai -d momishere_ai"]
+      interval: 10s
+      retries: 5
+    restart: unless-stopped
+
+volumes:
+  ai-db-data:

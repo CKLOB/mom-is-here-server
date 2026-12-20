@@ -33,21 +33,29 @@ services:
   # server 비밀(JWT·OAuth 등)이 넘어가지 않게 .env 전체가 아니라 필요한 값만 넘긴다
   ai:
     image: ghcr.io/cklob/mom-is-here-ai:latest
+    env_file: .ai-hub.env
     environment:
       SERVICE_TOKEN: ${AI_SERVICE_TOKEN:?AI_SERVICE_TOKEN을 .env에 넣어야 한다}
       CALL_TICKET_SECRET: ${CALL_TICKET_SECRET:?CALL_TICKET_SECRET을 .env에 넣어야 한다}
       CALL_MAX_SECONDS: ${AI_CALL_MAX_SECONDS:-1800}
-      # ai 전용 계정. ai DB만 소유하고 server DB에는 접속하지 못한다 (ai-initdb)
-      DATABASE_URL: postgresql://ai:${AI_DB_PASSWORD:?AI_DB_PASSWORD를 .env에 넣어야 한다}@db:5432/${AI_DB_NAME:-momishere_ai}
+      # ai 전용 DB. 기존 server DB와 별도 컨테이너·볼륨을 쓴다.
+      DATABASE_URL: postgresql://ai:${AI_DB_PASSWORD:?AI_DB_PASSWORD를 .env에 넣어야 한다}@ai-db:5432/${AI_DB_NAME:-momishere_ai}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
-      LIGHT_MODEL: ${LIGHT_MODEL:-claude-haiku-5-5}
+      # 운영 기본값은 AI Hub로 고정한다. .env에 값이 없어도 Anthropic·Voyage로 조용히 넘어가지 않는다.
+      # 설정 기반 롤백이 필요하면 이 파일에서 직접 값을 바꾼다.
+      LLM_PROVIDER: ai_hub
+      EMBEDDING_PROVIDER: ai_hub
+      AI_HUB_BASE_URL: ${AI_HUB_BASE_URL:-https://jeb.https.gsmsv.site/v1}
+      MAIN_MODEL: flash-next
+      EMBEDDING_DIMENSIONS: "768"
+      LIGHT_MODEL: flash-next
       VOYAGE_API_KEY: ${VOYAGE_API_KEY:-}
-      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-voyage-4}
+      EMBEDDING_MODEL: embeddinggemma-2
       ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY:-}
       CALL_MOM_VOICE_ID: ${CALL_MOM_VOICE_ID:-}
       CALL_DAD_VOICE_ID: ${CALL_DAD_VOICE_ID:-}
     depends_on:
-      db:
+      ai-db:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/v1/health')"]
@@ -55,21 +63,31 @@ services:
       retries: 5
     restart: unless-stopped
 
-  # ai의 지식 색인이 pgvector를 쓴다. postgres:17과 데이터 디렉터리가 호환된다
+  # Keep the existing Spring Boot database image and volume.
   db:
-    image: pgvector/pgvector:pg17
+    image: postgres:17
     environment:
       POSTGRES_USER: ${DB_USERNAME}
       POSTGRES_PASSWORD: ${DB_PASSWORD}
       POSTGRES_DB: ${DB_NAME:-momishere}
-    configs:
-      # 볼륨이 비어 있을 때 한 번만 돈다. 이미 띄운 볼륨은 docs/setup/deploy.md의 명령으로 만든다
-      - source: ai-initdb
-        target: /docker-entrypoint-initdb.d/10-ai.sql
     volumes:
       - db-data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME}"]
+      interval: 10s
+      retries: 5
+    restart: unless-stopped
+
+  ai-db:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: ai
+      POSTGRES_PASSWORD: ${AI_DB_PASSWORD:?AI_DB_PASSWORD required}
+      POSTGRES_DB: ${AI_DB_NAME:-momishere_ai}
+    volumes:
+      - ai-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ai -d ${AI_DB_NAME:-momishere_ai}"]
       interval: 10s
       retries: 5
     restart: unless-stopped
@@ -94,17 +112,7 @@ configs:
         reverse_proxy /v1/calls* ai:8000
         reverse_proxy app:8080
       }
-  # ai 전용 계정이 ai DB를 소유한다. vector 확장은 여기서 슈퍼유저로 만든다. server DB는 PUBLIC 접속을 막는다
-  ai-initdb:
-    content: |
-      CREATE ROLE ai LOGIN PASSWORD '${AI_DB_PASSWORD}';
-      CREATE DATABASE ${AI_DB_NAME:-momishere_ai} OWNER ai;
-      REVOKE CONNECT ON DATABASE ${DB_NAME:-momishere} FROM PUBLIC;
-      REVOKE CONNECT ON DATABASE ${AI_DB_NAME:-momishere_ai} FROM PUBLIC;
-      GRANT CONNECT ON DATABASE ${AI_DB_NAME:-momishere_ai} TO ai;
-      \c ${AI_DB_NAME:-momishere_ai}
-      CREATE EXTENSION IF NOT EXISTS vector;
-
 volumes:
   db-data:
+  ai-db-data:
   redis-data:
