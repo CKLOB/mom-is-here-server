@@ -116,3 +116,10 @@ volumes:
   db-data:
   ai-db-data:
   redis-data:
+
+# 단계 배포(docker-compose.smoke.yml + docker-compose.ai-stage.yml)가 만든 기존 네트워크를 그대로 쓴다.
+# compose 파일 조합이 바뀔 때마다 네트워크를 재생성하려 하면 app/db/redis가 떠 있는 채로 실패한다.
+networks:
+  default:
+    name: mom-is-here-server_default
+    external: true
