@@ -50,6 +50,32 @@ class TipServiceImpl(
             .findSaved(command.memberId, TipReviewStatus.PUBLISHED, PageRequest.of(command.reqDto.page, command.reqDto.size))
             .map { it.toResDto() }
 
+    override fun queryMine(command: QueryMyTipCommand): Page<MyTipResDto> {
+        val page =
+            tipRepository.findByMemberIdOrderByIdDesc(
+                command.memberId,
+                PageRequest.of(command.reqDto.page, command.reqDto.size),
+            )
+        val tipIds = page.content.mapNotNull { it.id }
+        val savedCounts =
+            if (tipIds.isEmpty()) {
+                emptyMap()
+            } else {
+                tipSaveRepository
+                    .countByTipIdsExcludingMember(tipIds, command.memberId)
+                    .associate { it.tipId to it.saveCount }
+            }
+        return page.map { tip -> tip.toMyResDto(savedCount = savedCounts[tip.id] ?: 0L) }
+    }
+
+    @Transactional
+    override fun delete(reqDto: TipMemberReqDto) {
+        val tip = tipRepository.findByIdAndMemberId(reqDto.tipId, reqDto.memberId) ?: throw notFound()
+        tipSaveRepository.deleteAllByTipId(reqDto.tipId)
+        tipReportRepository.deleteAllByTipId(reqDto.tipId)
+        tipRepository.delete(tip)
+    }
+
     @Transactional
     override fun save(reqDto: TipMemberReqDto) {
         findPublic(reqDto.tipId)
@@ -76,7 +102,7 @@ class TipServiceImpl(
     @Transactional
     override fun review(command: ReviewTipCommand): TipResDto {
         val tip = tipRepository.findByIdOrNull(command.tipId) ?: throw notFound()
-        tip.review(command.reqDto.status, command.reqDto.unverified)
+        tip.review(command.reqDto.status, command.reqDto.unverified, command.reqDto.hiddenReason)
         return tip.toResDto()
     }
 

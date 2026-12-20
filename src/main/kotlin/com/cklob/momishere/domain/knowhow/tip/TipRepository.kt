@@ -33,6 +33,21 @@ interface TipRepository : JpaRepository<Tip, Long> {
         status: TipReviewStatus,
         pageable: Pageable,
     ): Page<Tip>
+
+    fun findByMemberIdOrderByIdDesc(
+        memberId: Long,
+        pageable: Pageable,
+    ): Page<Tip>
+
+    fun findByIdAndMemberId(
+        id: Long,
+        memberId: Long,
+    ): Tip?
+}
+
+interface TipSaveCountProjection {
+    val tipId: Long
+    val saveCount: Long
 }
 
 interface TipSaveRepository : JpaRepository<TipSave, Long> {
@@ -45,6 +60,22 @@ interface TipSaveRepository : JpaRepository<TipSave, Long> {
         tipId: Long,
         memberId: Long,
     )
+
+    fun deleteAllByTipId(tipId: Long)
+
+    @Query(
+        """
+        SELECT s.tipId AS tipId, COUNT(s) AS saveCount
+        FROM TipSave s
+        WHERE s.tipId IN :tipIds
+          AND s.memberId <> :authorMemberId
+        GROUP BY s.tipId
+        """,
+    )
+    fun countByTipIdsExcludingMember(
+        tipIds: Collection<Long>,
+        authorMemberId: Long,
+    ): List<TipSaveCountProjection>
 }
 
 interface TipReportRepository : JpaRepository<TipReport, Long> {
@@ -52,4 +83,6 @@ interface TipReportRepository : JpaRepository<TipReport, Long> {
         tipId: Long,
         memberId: Long,
     ): Boolean
+
+    fun deleteAllByTipId(tipId: Long)
 }

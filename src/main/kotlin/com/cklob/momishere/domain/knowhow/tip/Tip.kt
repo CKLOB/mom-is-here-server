@@ -34,17 +34,28 @@ class Tip(
     var unverified: Boolean = true
         protected set
 
+    @Column(length = 500)
+    var hiddenReason: String? = null
+        protected set
+
     @Column(nullable = false, updatable = false)
     val createdAt: LocalDateTime = LocalDateTime.now()
 
     fun isPublic() = reviewStatus == TipReviewStatus.PUBLISHED
 
-    /** [unverified]가 null이면 미검증 표시를 그대로 둔다. */
+    /** [unverified]가 null이면 미검증 표시를 그대로 둔다. 숨김 상태가 아니면 숨김 사유를 비운다. */
     fun review(
         status: TipReviewStatus,
         unverified: Boolean?,
+        hiddenReason: String? = null,
     ) {
         reviewStatus = status
         unverified?.let { this.unverified = it }
+        this.hiddenReason =
+            if (status == TipReviewStatus.HIDDEN) {
+                hiddenReason?.trim()?.takeIf { it.isNotEmpty() }
+            } else {
+                null
+            }
     }
 }
