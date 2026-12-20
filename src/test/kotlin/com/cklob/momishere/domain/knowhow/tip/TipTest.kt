@@ -36,5 +36,19 @@ class TipTest {
         assertFalse(tip.unverified)
     }
 
+    @Test
+    fun `숨김 처리 시 숨김 사유를 저장하고 다른 상태로 바뀌면 비운다`() {
+        val tip = tip()
+
+        tip.review(TipReviewStatus.HIDDEN, unverified = null, hiddenReason = "  홍보성 내용입니다.  ")
+        assertEquals("홍보성 내용입니다.", tip.hiddenReason)
+
+        tip.review(TipReviewStatus.PUBLISHED, unverified = false, hiddenReason = "무시되어야 함")
+        assertEquals(null, tip.hiddenReason)
+
+        tip.review(TipReviewStatus.HIDDEN, unverified = null, hiddenReason = "   ")
+        assertEquals(null, tip.hiddenReason)
+    }
+
     private fun tip() = Tip(memberId = 1, title = "흰옷 얼룩", body = "과탄산소다에 담가 두세요.", source = null)
 }

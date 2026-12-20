@@ -45,11 +45,29 @@ class TipController(
         @ParameterObject @Valid @ModelAttribute reqDto: PageReqDto,
     ): PagedModel<TipResDto> = PagedModel(tipService.querySaved(QuerySavedTipCommand(memberId, reqDto)))
 
+    @Operation(
+        summary = "내가 쓴 팁 목록",
+        description = "내가 작성한 팁을 최신순으로 돌려줍니다. 검토 전·게시·숨김 상태를 모두 포함합니다.",
+    )
+    @GetMapping("/mine")
+    fun queryMine(
+        @AuthenticationPrincipal memberId: Long,
+        @ParameterObject @Valid @ModelAttribute reqDto: PageReqDto,
+    ): PagedModel<MyTipResDto> = PagedModel(tipService.queryMine(QueryMyTipCommand(memberId, reqDto)))
+
     @Operation(summary = "팁 조회", description = "게시 상태가 아니면 404입니다.")
     @GetMapping("/{tipId}")
     fun get(
         @PathVariable tipId: Long,
     ): TipResDto = tipService.get(tipId)
+
+    @Operation(summary = "팁 삭제", description = "본인이 작성한 팁만 삭제할 수 있습니다. 존재하지 않거나 본인 팁이 아니면 404입니다.")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @DeleteMapping("/{tipId}")
+    fun delete(
+        @AuthenticationPrincipal memberId: Long,
+        @PathVariable tipId: Long,
+    ) = tipService.delete(TipMemberReqDto(tipId, memberId))
 
     @Operation(summary = "팁 저장", description = "이미 저장한 팁이면 그대로 둡니다.")
     @ResponseStatus(HttpStatus.NO_CONTENT)

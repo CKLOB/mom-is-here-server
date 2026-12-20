@@ -18,7 +18,7 @@ import org.springframework.web.bind.annotation.RestController
 class TipReviewController(
     private val tipService: TipService,
 ) {
-    @Operation(summary = "팁 검토 상태 변경", description = "검토 전·게시·숨김 상태와 미검증 표시를 바꿉니다.")
+    @Operation(summary = "팁 검토 상태 변경", description = "검토 전·게시·숨김 상태와 미검증 표시, 숨김 사유를 바꿉니다.")
     @PatchMapping("/{tipId}/review")
     fun review(
         @PathVariable tipId: Long,

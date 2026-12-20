@@ -14,6 +14,12 @@ interface TipService {
 
     fun querySaved(command: QuerySavedTipCommand): Page<TipResDto>
 
+    /** 내가 작성한 팁을 검토 상태와 무관하게 최신순으로 돌려준다. */
+    fun queryMine(command: QueryMyTipCommand): Page<MyTipResDto>
+
+    /** 본인이 작성한 팁만 삭제한다. 존재하지 않거나 본인 팁이 아니면 404다. */
+    fun delete(reqDto: TipMemberReqDto)
+
     /** 이미 저장했으면 아무것도 하지 않는다. */
     fun save(reqDto: TipMemberReqDto)
 

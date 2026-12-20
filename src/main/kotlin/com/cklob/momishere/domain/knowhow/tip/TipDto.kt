@@ -50,6 +50,11 @@ data class QuerySavedTipCommand(
     val reqDto: PageReqDto,
 )
 
+data class QueryMyTipCommand(
+    val memberId: Long,
+    val reqDto: PageReqDto,
+)
+
 data class TipMemberReqDto(
     val tipId: Long,
     val memberId: Long,
@@ -71,6 +76,9 @@ data class ReviewTipReqDto(
     val status: TipReviewStatus,
     @Schema(description = "미검증 표시입니다. 비우면 그대로 둡니다.")
     val unverified: Boolean? = null,
+    @Schema(description = "숨김 사유입니다. 상태가 HIDDEN일 때만 저장하며, 다른 상태에서는 비워집니다.")
+    @field:Size(max = 500, message = "숨김 사유는 500자 이하여야 합니다.")
+    val hiddenReason: String? = null,
 )
 
 data class ReviewTipCommand(
@@ -90,6 +98,27 @@ data class TipResDto(
     val reviewStatus: TipReviewStatus,
     @Schema(description = "신뢰성이 확인되지 않은 팁이면 true입니다. 앱은 구분해서 표시합니다.")
     val unverified: Boolean,
+    @Schema(description = "숨김 처리된 사유입니다. 숨김 상태가 아니거나 사유가 없으면 null입니다.")
+    val hiddenReason: String? = null,
+    val createdAt: LocalDateTime,
+)
+
+data class MyTipResDto(
+    val id: Long,
+    @Schema(description = "작성자 회원 ID입니다.")
+    val memberId: Long,
+    val title: String,
+    val body: String,
+    @Schema(description = "출처입니다. 없으면 null입니다.")
+    val source: String?,
+    @Schema(description = "운영자 검토 상태입니다.")
+    val reviewStatus: TipReviewStatus,
+    @Schema(description = "신뢰성이 확인되지 않은 팁이면 true입니다. 앱은 구분해서 표시합니다.")
+    val unverified: Boolean,
+    @Schema(description = "숨김 처리된 사유입니다. 숨김 상태가 아니거나 사유가 없으면 null입니다.")
+    val hiddenReason: String?,
+    @Schema(description = "다른 회원이 이 팁을 저장한 횟수입니다.")
+    val savedCount: Long,
     val createdAt: LocalDateTime,
 )
 
@@ -109,6 +138,21 @@ fun Tip.toResDto() =
         source = source,
         reviewStatus = reviewStatus,
         unverified = unverified,
+        hiddenReason = hiddenReason,
+        createdAt = createdAt,
+    )
+
+fun Tip.toMyResDto(savedCount: Long) =
+    MyTipResDto(
+        id = requireNotNull(id),
+        memberId = memberId,
+        title = title,
+        body = body,
+        source = source,
+        reviewStatus = reviewStatus,
+        unverified = unverified,
+        hiddenReason = hiddenReason,
+        savedCount = savedCount,
         createdAt = createdAt,
     )
 
