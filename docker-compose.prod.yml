@@ -41,14 +41,16 @@ services:
       # ai 전용 DB. 기존 server DB와 별도 컨테이너·볼륨을 쓴다.
       DATABASE_URL: postgresql://ai:${AI_DB_PASSWORD:?AI_DB_PASSWORD를 .env에 넣어야 한다}@ai-db:5432/${AI_DB_NAME:-momishere_ai}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
-      LLM_PROVIDER: ${LLM_PROVIDER:-anthropic}
-      EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-voyage}
+      # 운영 기본값은 AI Hub로 고정한다. .env에 값이 없어도 Anthropic·Voyage로 조용히 넘어가지 않는다.
+      # 설정 기반 롤백이 필요하면 이 파일에서 직접 값을 바꾼다.
+      LLM_PROVIDER: ai_hub
+      EMBEDDING_PROVIDER: ai_hub
       AI_HUB_BASE_URL: ${AI_HUB_BASE_URL:-https://jeb.https.gsmsv.site/v1}
-      MAIN_MODEL: ${MAIN_MODEL:-claude-sonnet-5-5}
-      EMBEDDING_DIMENSIONS: ${EMBEDDING_DIMENSIONS:-768}
-      LIGHT_MODEL: ${LIGHT_MODEL:-claude-haiku-5-5}
+      MAIN_MODEL: flash-next
+      EMBEDDING_DIMENSIONS: "768"
+      LIGHT_MODEL: flash-next
       VOYAGE_API_KEY: ${VOYAGE_API_KEY:-}
-      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-voyage-4}
+      EMBEDDING_MODEL: embeddinggemma-2
       ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY:-}
       CALL_MOM_VOICE_ID: ${CALL_MOM_VOICE_ID:-}
       CALL_DAD_VOICE_ID: ${CALL_DAD_VOICE_ID:-}
