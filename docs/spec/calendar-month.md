@@ -38,7 +38,8 @@
           "id": 10,
           "title": "치과 예약",
           "startAt": "2026-12-04T05:00:00Z",
-          "endAt": "2026-12-04T06:00:00Z"
+          "endAt": "2026-12-04T06:00:00Z",
+          "externalId": "device-event-10"
         }
       ],
       "chores": [
@@ -90,6 +91,8 @@
 ### 3-2. 캘린더 연동 일정 및 동기화·캐시 정책
 
 - [ADR 0004](../adr/0004-calendar-weather-integration.md)에 따라 서버는 외부 캘린더를 OAuth로 직접 조회하지 않으며, 앱이 기기 캘린더에서 읽은 일정을 `POST /v1/calendar/events`로 전달해 DB(`calendar_event`)에 저장한다.
+- `POST /v1/calendar/events`에 선택 필드 `externalId`(최대 255자)를 함께 보내면 `(member_id, external_id)` 기준으로 기존 일정을 갱신(upsert)해 중복 생성을 막는다. `externalId`가 없으면 매 호출마다 새 일정을 생성한다.
+- 개별 일정 삭제는 `DELETE /v1/calendar/events/{id}`로 본인 일정만 삭제할 수 있으며(성공 `204`), 존재하지 않거나 다른 회원의 일정이면 `404`를 반환한다.
 - 따라서 월간 조회 시 별도 외부 동기화나 서버 캐시 계층을 두지 않고 DB를 직접 조회한다. 동기화 시점은 앱이 관리한다(앱 진입·포그라운드 복귀 또는 기기 캘린더 변경 시 전달).
 - 연동 설정이 꺼져 있거나 `CALENDAR_INTEGRATION` 동의가 없으면 `calendarIntegrated: false`를 반환하고 일정은 제외한다(집안일 예정일은 계속 반환한다).
 - 일정은 `[해당 월 1일 00:00, 다음 월 1일 00:00)` 반열린 구간으로 조회하며 `startAt` 날짜에 배치한다.

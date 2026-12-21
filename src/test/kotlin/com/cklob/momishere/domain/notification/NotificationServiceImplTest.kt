@@ -55,7 +55,7 @@ class NotificationServiceImplTest {
         given(settingRepository.findByMemberId(1L)).willReturn(NotificationSetting(memberId = 1L))
         given(styleService.get(GetAiStyleReqDto(1L))).willReturn(AiStyleResDto(AiStyle.GENTLE, "부드러운 안내"))
         given(
-            deviceTokenRepository.findAllByMemberId(1L),
+            deviceTokenRepository.findAllByMemberIdAndPlatformIn(1L, listOf(Platform.ANDROID, Platform.IOS)),
         ).willReturn(listOf(DeviceToken(memberId = 1L, token = "t", platform = Platform.IOS)))
 
         service.sendNagging(1L, "빨래", 2)
@@ -121,7 +121,7 @@ class NotificationServiceImplTest {
     fun `일반 알림 발송 시 종류와 딥링크를 포함해 이력을 저장하고 푸시를 보낸다`() {
         given(settingRepository.findByMemberId(2L)).willReturn(NotificationSetting(memberId = 2L))
         given(
-            deviceTokenRepository.findAllByMemberId(2L),
+            deviceTokenRepository.findAllByMemberIdAndPlatformIn(2L, listOf(Platform.ANDROID, Platform.IOS)),
         ).willReturn(listOf(DeviceToken(memberId = 2L, token = "tok", platform = Platform.ANDROID)))
 
         service.sendNotice(
@@ -265,9 +265,102 @@ class NotificationServiceImplTest {
         )
     }
 
+    @Test
+    fun `같은 토큰을 연속 두 번 등록하면 삭제 없이 기존 행을 갱신해 1건만 유지한다`() {
+        val store = linkedMapOf<Long, DeviceToken>()
+        var nextId = 1L
+        given(deviceTokenRepository.findByToken(anyString())).willAnswer { invocation ->
+            val token = invocation.getArgument<String>(0)
+            store.values.find { it.token == token }
+        }
+        given(deviceTokenRepository.save(anyDeviceToken())).willAnswer { invocation ->
+            val entity = invocation.getArgument<DeviceToken>(0)
+            val id = entity.id
+            if (id == null) {
+                require(store.values.none { it.token == entity.token }) { "duplicate token: ${entity.token}" }
+                val assignedId = nextId++
+                val persisted =
+                    DeviceToken(
+                        memberId = entity.memberId,
+                        token = entity.token,
+                        platform = entity.platform,
+                        registeredAt = entity.registeredAt,
+                        id = assignedId,
+                    )
+                store[assignedId] = persisted
+                persisted
+            } else {
+                store[id] = entity
+                entity
+            }
+        }
+
+        val reqDto = RegisterDeviceTokenReqDto(token = "fcm-token-1", platform = Platform.IOS)
+        service.registerDeviceToken(1L, reqDto)
+        val firstRow = store.values.single()
+        val firstRegisteredAt = Instant.parse("2026-01-01T00:00:00Z")
+        firstRow.registeredAt = firstRegisteredAt
+
+        service.registerDeviceToken(1L, reqDto)
+
+        assertEquals(1, store.size)
+        val updatedRow = store.values.single()
+        assertEquals(firstRow.id, updatedRow.id)
+        assertEquals(1L, updatedRow.memberId)
+        assertEquals("fcm-token-1", updatedRow.token)
+        assertEquals(Platform.IOS, updatedRow.platform)
+        assertTrue(updatedRow.registeredAt.isAfter(firstRegisteredAt))
+        verify(deviceTokenRepository, never()).delete(anyDeviceToken())
+        verify(deviceTokenRepository, never()).deleteByToken(anyString())
+    }
+
+    @Test
+    fun `다른 회원이 같은 토큰을 등록하면 삭제 없이 소유자와 플랫폼과 등록 시각을 갱신한다`() {
+        val oldRegisteredAt = Instant.parse("2026-01-01T00:00:00Z")
+        val existing =
+            DeviceToken(
+                memberId = 1L,
+                token = "fcm-token-shared",
+                platform = Platform.IOS,
+                registeredAt = oldRegisteredAt,
+                id = 10L,
+            )
+        given(deviceTokenRepository.findByToken("fcm-token-shared")).willReturn(existing)
+        given(deviceTokenRepository.save(existing)).willReturn(existing)
+
+        service.registerDeviceToken(2L, RegisterDeviceTokenReqDto(token = "fcm-token-shared", platform = Platform.ANDROID))
+
+        assertEquals(10L, existing.id)
+        assertEquals(2L, existing.memberId)
+        assertEquals(Platform.ANDROID, existing.platform)
+        assertTrue(existing.registeredAt.isAfter(oldRegisteredAt))
+        verify(deviceTokenRepository).save(existing)
+        verify(deviceTokenRepository, never()).delete(anyDeviceToken())
+        verify(deviceTokenRepository, never()).deleteByToken(anyString())
+    }
+
+    @Test
+    fun `일반 알림 발송 대상 조회에서 IOS_VOIP 플랫폼 토큰은 제외된다`() {
+        given(settingRepository.findByMemberId(3L)).willReturn(NotificationSetting(memberId = 3L))
+        given(
+            deviceTokenRepository.findAllByMemberIdAndPlatformIn(3L, listOf(Platform.ANDROID, Platform.IOS)),
+        ).willReturn(emptyList())
+
+        service.sendNotice(3L, "엄빠", "새 소식이 있어요.", NotificationKind.FAMILY, null)
+
+        verify(deviceTokenRepository).findAllByMemberIdAndPlatformIn(3L, listOf(Platform.ANDROID, Platform.IOS))
+        verify(deviceTokenRepository, never()).findAllByMemberId(3L)
+        verify(pushSender, never()).send(anyString(), anyPlatform(), anyString(), anyString())
+    }
+
     private fun anyString(): String {
         any(String::class.java)
         return ""
+    }
+
+    private fun anyDeviceToken(): DeviceToken {
+        any(DeviceToken::class.java)
+        return DeviceToken(memberId = 0L, token = "", platform = Platform.IOS)
     }
 
     private fun anyPlatform(): Platform {

@@ -1,15 +1,22 @@
 package com.cklob.momishere.domain.calendar
 
 import com.cklob.momishere.domain.routine.RoutineCategory
+import com.cklob.momishere.global.exception.ExpectedException
 import com.cklob.momishere.global.exception.GlobalExceptionHandler
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.databind.SerializationFeature
 import org.mockito.BDDMockito.given
+import org.mockito.BDDMockito.willThrow
 import org.mockito.Mockito.mock
+import org.mockito.Mockito.verify
 import org.springframework.core.MethodParameter
+import org.springframework.http.HttpStatus
+import org.springframework.http.MediaType
 import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter
 import org.springframework.security.core.annotation.AuthenticationPrincipal
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import org.springframework.test.web.servlet.setup.MockMvcBuilders
@@ -107,5 +114,75 @@ class CalendarControllerTest {
             .perform(get("/v1/calendar/month").param("year", "2026"))
             .andExpect(status().isBadRequest)
             .andExpect(jsonPath("$.status").value(400))
+    }
+
+    @Test
+    fun `일정 전달 시 externalId를 포함해 201로 응답한다`() {
+        val req =
+            CreateCalendarEventReqDto(
+                title = "치과 예약",
+                startAt = Instant.parse("2026-12-04T05:00:00Z"),
+                endAt = Instant.parse("2026-12-04T06:00:00Z"),
+                externalId = "device-event-10",
+            )
+        given(calendarService.addEvent(1L, req)).willReturn(
+            CalendarEventResDto(
+                id = 10L,
+                title = "치과 예약",
+                startAt = req.startAt,
+                endAt = req.endAt,
+                externalId = "device-event-10",
+            ),
+        )
+
+        mockMvc
+            .perform(
+                post("/v1/calendar/events")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(objectMapper.writeValueAsString(req)),
+            ).andExpect(status().isCreated)
+            .andExpect(jsonPath("$.id").value(10))
+            .andExpect(jsonPath("$.title").value("치과 예약"))
+            .andExpect(jsonPath("$.externalId").value("device-event-10"))
+    }
+
+    @Test
+    fun `externalId가 255자를 초과하면 400을 반환한다`() {
+        val req =
+            CreateCalendarEventReqDto(
+                title = "치과 예약",
+                startAt = Instant.parse("2026-12-04T05:00:00Z"),
+                endAt = Instant.parse("2026-12-04T06:00:00Z"),
+                externalId = "a".repeat(256),
+            )
+
+        mockMvc
+            .perform(
+                post("/v1/calendar/events")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(objectMapper.writeValueAsString(req)),
+            ).andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.status").value(400))
+    }
+
+    @Test
+    fun `일정 삭제 시 204를 반환한다`() {
+        mockMvc
+            .perform(delete("/v1/calendar/events/10"))
+            .andExpect(status().isNoContent)
+
+        verify(calendarService).deleteEvent(1L, 10L)
+    }
+
+    @Test
+    fun `일정이 없거나 본인 일정이 아니면 삭제 시 404를 반환한다`() {
+        willThrow(ExpectedException("일정을 찾을 수 없습니다.", HttpStatus.NOT_FOUND))
+            .given(calendarService)
+            .deleteEvent(1L, 999L)
+
+        mockMvc
+            .perform(delete("/v1/calendar/events/999"))
+            .andExpect(status().isNotFound)
+            .andExpect(jsonPath("$.status").value(404))
     }
 }

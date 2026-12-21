@@ -1,10 +1,16 @@
 package com.cklob.momishere.domain.ai.chat
 
+import com.cklob.momishere.domain.ai.AiStyle
+import com.cklob.momishere.domain.ai.AiStyleResDto
 import com.cklob.momishere.domain.ai.AiStyleService
+import com.cklob.momishere.domain.ai.GetAiStyleReqDto
 import com.cklob.momishere.domain.ai.clone.CloneProfileItem
 import com.cklob.momishere.domain.ai.clone.CloneService
 import com.cklob.momishere.domain.ai.clone.FindUsableProfileReqDto
 import com.cklob.momishere.domain.ai.clone.ProfileCategory
+import com.cklob.momishere.domain.ai.persona.AiPersonaIdReqDto
+import com.cklob.momishere.domain.ai.persona.AiPersonaPromptData
+import com.cklob.momishere.domain.ai.persona.AiPersonaService
 import com.cklob.momishere.domain.connect.ConnectService
 import com.cklob.momishere.global.ai.AiServiceClient
 import com.cklob.momishere.global.ai.AiServiceProperties
@@ -35,6 +41,7 @@ class ChatServiceImplTest {
     private val messageRepository = mock(AiMessageRepository::class.java)
     private val styleService = mock(AiStyleService::class.java)
     private val cloneService = mock(CloneService::class.java)
+    private val aiPersonaService = mock(AiPersonaService::class.java)
     private val connectService = mock(ConnectService::class.java)
     private val transactionTemplate = mock(TransactionTemplate::class.java)
     private val chatProperties = ChatProperties(retentionDays = 90)
@@ -45,6 +52,7 @@ class ChatServiceImplTest {
             aiMessageRepository = messageRepository,
             aiStyleService = styleService,
             cloneService = cloneService,
+            aiPersonaService = aiPersonaService,
             connectService = connectService,
             aiServiceClient = AiServiceClient(RestClient.builder(), AiServiceProperties()),
             transactionTemplate = transactionTemplate,
@@ -226,6 +234,143 @@ class ChatServiceImplTest {
         assertEquals("두 번째 답변", conversation.lastMessagePreview)
         assertEquals(secondAt, conversation.lastMessageAt)
         assertNull(conversation.cloneId)
+    }
+
+    @Test
+    fun `본인 소유가 아닌 personaId로 채팅을 보내면 404다`() {
+        given(aiPersonaService.findOwnedForPrompt(AiPersonaIdReqDto(memberId = 1L, personaId = 99L)))
+            .willThrow(ExpectedException("페르소나를 찾을 수 없습니다.", HttpStatus.NOT_FOUND))
+
+        val ex =
+            assertFailsWith<ExpectedException> {
+                service.send(SendChatQuestionReqDto(memberId = 1L, conversationId = null, question = "안녕", personaId = 99L))
+            }
+
+        assertEquals(HttpStatus.NOT_FOUND, ex.status)
+    }
+
+    @Test
+    fun `personaId가 있고 tonePreset이 설정되어 있으면 customPersona와 해당 말투를 AI 요청에 실어 보낸다`() {
+        val sseBody = "event: delta\ndata: {\"text\":\"밥 먹었니?\"}\n\nevent: done\ndata: {\"sources\":[],\"taskCandidates\":[]}\n\n"
+        val (server, baseUrl, capturedBody) = startFakeAiChatServer(sseBody)
+        try {
+            given(aiPersonaService.findOwnedForPrompt(AiPersonaIdReqDto(memberId = 1L, personaId = 5L))).willReturn(
+                AiPersonaPromptData(
+                    name = "우리 엄마",
+                    relationLabel = "엄마",
+                    traits = "밥 챙겨 먹으라고 한다",
+                    tonePreset = AiStyle.CHEERFUL,
+                ),
+            )
+            given(connectService.listConnections(1L)).willReturn(emptyList())
+            given(conversationRepository.save(anyConversation())).willReturn(
+                AiConversation(memberId = 1L, title = "안녕", lastMessagePreview = "밥 먹었니?", id = 10L),
+            )
+            given(messageRepository.save(any(AiMessage::class.java))).willAnswer { invocation ->
+                val msg = invocation.getArgument<AiMessage>(0)
+                AiMessage(
+                    conversationId = msg.conversationId,
+                    role = msg.role,
+                    content = msg.content,
+                    sources = msg.sources,
+                    familySources = msg.familySources,
+                    cloneId = msg.cloneId,
+                    suggestedTasks = msg.suggestedTasks,
+                    askParent = msg.askParent,
+                    createdAt = msg.createdAt,
+                    id = 100L,
+                )
+            }
+            val chatServiceWithFakeAi = chatServiceWithFakeAi(baseUrl)
+
+            val res =
+                chatServiceWithFakeAi.send(
+                    SendChatQuestionReqDto(memberId = 1L, conversationId = null, question = "안녕", personaId = 5L),
+                )
+
+            assertEquals("밥 먹었니?", res.content)
+            verify(styleService, never()).get(GetAiStyleReqDto(1L))
+            val json =
+                com.cklob.momishere.global.ai.client.infrastructure.Serializer.jacksonObjectMapper
+                    .readTree(capturedBody.toString())
+            assertEquals("cheerful", json.path("style").asText())
+            assertEquals("우리 엄마", json.path("customPersona").path("name").asText())
+            assertEquals("엄마", json.path("customPersona").path("relationLabel").asText())
+            assertEquals("밥 챙겨 먹으라고 한다", json.path("customPersona").path("traits").asText())
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun `persona의 tonePreset이 null이면 회원 기본 말투를 사용한다`() {
+        val sseBody = "event: delta\ndata: {\"text\":\"네\"}\n\nevent: done\ndata: {\"sources\":[],\"taskCandidates\":[]}\n\n"
+        val (server, baseUrl, capturedBody) = startFakeAiChatServer(sseBody)
+        try {
+            given(aiPersonaService.findOwnedForPrompt(AiPersonaIdReqDto(memberId = 1L, personaId = 6L))).willReturn(
+                AiPersonaPromptData(name = "할머니", relationLabel = "할머니", traits = null, tonePreset = null),
+            )
+            given(styleService.get(GetAiStyleReqDto(1L))).willReturn(AiStyleResDto(style = AiStyle.PRACTICAL, label = "실용형"))
+            given(connectService.listConnections(1L)).willReturn(emptyList())
+            given(conversationRepository.save(anyConversation())).willReturn(
+                AiConversation(memberId = 1L, title = "질문", lastMessagePreview = "네", id = 11L),
+            )
+            given(messageRepository.save(any(AiMessage::class.java))).willAnswer { invocation ->
+                val msg = invocation.getArgument<AiMessage>(0)
+                AiMessage(conversationId = msg.conversationId, role = msg.role, content = msg.content, id = 101L)
+            }
+            val chatServiceWithFakeAi = chatServiceWithFakeAi(baseUrl)
+
+            chatServiceWithFakeAi.send(SendChatQuestionReqDto(memberId = 1L, conversationId = null, question = "질문", personaId = 6L))
+
+            val json =
+                com.cklob.momishere.global.ai.client.infrastructure.Serializer.jacksonObjectMapper
+                    .readTree(capturedBody.toString())
+            assertEquals("practical", json.path("style").asText())
+            assertEquals("할머니", json.path("customPersona").path("name").asText())
+            assertEquals("할머니", json.path("customPersona").path("relationLabel").asText())
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    private fun startFakeAiChatServer(sseBody: String): Triple<com.sun.net.httpserver.HttpServer, String, StringBuilder> {
+        val capturedBody = StringBuilder()
+        val server =
+            com.sun.net.httpserver.HttpServer
+                .create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/v1/chat") { exchange ->
+            capturedBody.append(exchange.requestBody.bufferedReader().readText())
+            val bytes = sseBody.toByteArray()
+            exchange.responseHeaders.add("Content-Type", "text/event-stream; charset=utf-8")
+            exchange.sendResponseHeaders(200, bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+        }
+        server.start()
+        return Triple(server, "http://127.0.0.1:${server.address.port}", capturedBody)
+    }
+
+    private fun chatServiceWithFakeAi(baseUrl: String): ChatServiceImpl {
+        val tx =
+            object : TransactionTemplate() {
+                override fun <T> execute(action: org.springframework.transaction.support.TransactionCallback<T>): T? =
+                    action.doInTransaction(mock(org.springframework.transaction.TransactionStatus::class.java))
+            }
+        return ChatServiceImpl(
+            aiConversationRepository = conversationRepository,
+            aiMessageRepository = messageRepository,
+            aiStyleService = styleService,
+            cloneService = cloneService,
+            aiPersonaService = aiPersonaService,
+            connectService = connectService,
+            aiServiceClient =
+                AiServiceClient(
+                    RestClient.builder(),
+                    AiServiceProperties(baseUrl = baseUrl, serviceToken = "token"),
+                ),
+            transactionTemplate = tx,
+            chatProperties = chatProperties,
+        )
     }
 
     private fun eqLong(value: Long): Long {

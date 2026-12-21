@@ -122,4 +122,29 @@ class FcmPushSenderTest {
 
         verify(deviceTokenCleaner, times(1)).deleteByToken("expired-token")
     }
+
+    @Test
+    fun `Android 안부 전화용 high priority data-only 메시지를 발송한다`() {
+        given(firebaseMessaging.send(any(Message::class.java))).willReturn("projects/p/messages/data-1")
+
+        sender().sendData(
+            token = "android-token",
+            platform = Platform.ANDROID,
+            data = mapOf("type" to "CHECK_IN_CALL", "checkInCallId" to "42", "callerName" to "엄마"),
+        )
+
+        verify(firebaseMessaging, times(1)).send(any(Message::class.java))
+        verifyNoInteractions(deviceTokenCleaner)
+    }
+
+    @Test
+    fun `IOS_VOIP 토큰은 FcmPushSender에서 발송하지 않고 무시한다`() {
+        val pushSender = sender()
+
+        pushSender.send("voip-token", Platform.IOS_VOIP, "엄빠", "안녕")
+        pushSender.sendData("voip-token", Platform.IOS_VOIP, mapOf("type" to "CHECK_IN_CALL"))
+
+        verifyNoInteractions(firebaseMessaging)
+        verifyNoInteractions(deviceTokenCleaner)
+    }
 }

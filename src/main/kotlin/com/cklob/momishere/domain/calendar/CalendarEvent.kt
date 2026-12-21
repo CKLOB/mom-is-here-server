@@ -15,14 +15,26 @@ class CalendarEvent(
     @Column(nullable = false)
     val memberId: Long,
     @Column(nullable = false, length = 100)
-    val title: String,
+    var title: String,
     @Column(nullable = false)
-    val startAt: Instant,
+    var startAt: Instant,
     @Column(nullable = false)
-    val endAt: Instant,
+    var endAt: Instant,
+    @Column(length = 255)
+    val externalId: String? = null,
     @Column(nullable = false)
     val createdAt: Instant = Instant.now(),
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     val id: Long? = null,
-)
+) {
+    fun update(
+        title: String,
+        startAt: Instant,
+        endAt: Instant,
+    ) {
+        this.title = title
+        this.startAt = startAt
+        this.endAt = endAt
+    }
+}
