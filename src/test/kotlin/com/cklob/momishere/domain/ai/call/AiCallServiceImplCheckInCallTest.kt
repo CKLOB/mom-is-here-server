@@ -1,0 +1,144 @@
+package com.cklob.momishere.domain.ai.call
+
+import com.cklob.momishere.domain.ai.AiStyle
+import com.cklob.momishere.domain.ai.AiStyleResDto
+import com.cklob.momishere.domain.ai.AiStyleService
+import com.cklob.momishere.domain.ai.GetAiStyleReqDto
+import com.cklob.momishere.domain.ai.clone.CloneService
+import com.cklob.momishere.domain.ai.voiceclone.VoiceCloneService
+import com.cklob.momishere.domain.checkincall.CheckInCallResDto
+import com.cklob.momishere.domain.checkincall.CheckInCallService
+import com.cklob.momishere.domain.checkincall.CheckInCallStatus
+import com.cklob.momishere.domain.connect.ConnectService
+import com.cklob.momishere.domain.routine.RoutineService
+import com.cklob.momishere.global.ai.AiServiceProperties
+import com.cklob.momishere.global.ai.CallTicketIssuer
+import com.cklob.momishere.global.ai.IssuedCallTicket
+import com.cklob.momishere.global.ai.client.models.CallContext
+import com.cklob.momishere.global.ai.client.models.CallTicket
+import com.cklob.momishere.global.exception.ExpectedException
+import org.mockito.BDDMockito.given
+import org.mockito.Mockito.any
+import org.mockito.Mockito.mock
+import org.mockito.Mockito.verify
+import org.mockito.Mockito.verifyNoInteractions
+import org.springframework.http.HttpStatus
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.TransactionDefinition
+import org.springframework.transaction.TransactionStatus
+import org.springframework.transaction.support.SimpleTransactionStatus
+import org.springframework.transaction.support.TransactionTemplate
+import java.time.Instant
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+
+class AiCallServiceImplCheckInCallTest {
+    private val aiCallRepository = mock(AiCallRepository::class.java)
+    private val aiStyleService = mock(AiStyleService::class.java)
+    private val routineService = mock(RoutineService::class.java)
+    private val cloneService = mock(CloneService::class.java)
+    private val connectService = mock(ConnectService::class.java)
+    private val voiceCloneService = mock(VoiceCloneService::class.java)
+    private val checkInCallService = mock(CheckInCallService::class.java)
+    private val callTicketIssuer = mock(CallTicketIssuer::class.java)
+    private val properties = AiServiceProperties(callWsUrl = "wss://ai.example.com/v1/calls")
+    private val transactionTemplate =
+        TransactionTemplate(
+            object : PlatformTransactionManager {
+                override fun getTransaction(definition: TransactionDefinition?): TransactionStatus = SimpleTransactionStatus()
+
+                override fun commit(status: TransactionStatus) = Unit
+
+                override fun rollback(status: TransactionStatus) = Unit
+            },
+        )
+
+    private val service =
+        AiCallServiceImpl(
+            aiCallRepository = aiCallRepository,
+            aiStyleService = aiStyleService,
+            routineService = routineService,
+            cloneService = cloneService,
+            connectService = connectService,
+            voiceCloneService = voiceCloneService,
+            checkInCallService = checkInCallService,
+            callTicketIssuer = callTicketIssuer,
+            properties = properties,
+            transactionTemplate = transactionTemplate,
+        )
+
+    @Test
+    fun `checkInCallId를 함께 보내 통화를 시작하면 안부 전화를 ACCEPTED로 연결한다`() {
+        val now = Instant.parse("2026-12-21T05:00:00Z")
+        given(aiStyleService.get(GetAiStyleReqDto(1L))).willReturn(AiStyleResDto(AiStyle.GENTLE, "부드러운 안내"))
+        given(connectService.listConnections(1L)).willReturn(emptyList())
+        given(aiCallRepository.save(anyAiCall())).willReturn(
+            AiCall(memberId = 1L, persona = CallPersona.MOM, model = "ai-service", setupLatencyMs = 10, id = 900L),
+        )
+        given(checkInCallService.accept(1L, 42L, 900L)).willReturn(
+            CheckInCallResDto(id = 42L, status = CheckInCallStatus.ACCEPTED, scheduledAt = now, aiCallId = 900L, respondedAt = now),
+        )
+        given(
+            callTicketIssuer.issue(
+                userId = 1L,
+                callSessionId = "900",
+                context = CallContext(style = CallContext.Style.GENTLE, parentProfile = null, familyId = null),
+                persona = CallTicket.Persona.MOM,
+                voiceId = null,
+            ),
+        ).willReturn(IssuedCallTicket(ticket = "ticket-1", expiresAt = now.plusSeconds(60), context = "{}"))
+
+        val res = service.start(StartAiCallReqDto(memberId = 1L, persona = CallPersona.MOM, checkInCallId = 42L))
+
+        assertEquals(900L, res.callId)
+        verify(checkInCallService).accept(1L, 42L, 900L)
+    }
+
+    @Test
+    fun `checkInCallId가 없으면 안부 전화 서비스를 호출하지 않는다`() {
+        val now = Instant.parse("2026-12-21T05:00:00Z")
+        given(aiStyleService.get(GetAiStyleReqDto(1L))).willReturn(AiStyleResDto(AiStyle.GENTLE, "부드러운 안내"))
+        given(connectService.listConnections(1L)).willReturn(emptyList())
+        given(aiCallRepository.save(anyAiCall())).willReturn(
+            AiCall(memberId = 1L, persona = CallPersona.MOM, model = "ai-service", setupLatencyMs = 10, id = 901L),
+        )
+        given(
+            callTicketIssuer.issue(
+                userId = 1L,
+                callSessionId = "901",
+                context = CallContext(style = CallContext.Style.GENTLE, parentProfile = null, familyId = null),
+                persona = CallTicket.Persona.MOM,
+                voiceId = null,
+            ),
+        ).willReturn(IssuedCallTicket(ticket = "ticket-2", expiresAt = now.plusSeconds(60), context = "{}"))
+
+        service.start(StartAiCallReqDto(memberId = 1L, persona = CallPersona.MOM))
+
+        verifyNoInteractions(checkInCallService)
+    }
+
+    @Test
+    fun `안부 전화 수락 검증이 실패하면 티켓을 발급하지 않고 예외를 전파한다`() {
+        given(aiStyleService.get(GetAiStyleReqDto(1L))).willReturn(AiStyleResDto(AiStyle.GENTLE, "부드러운 안내"))
+        given(connectService.listConnections(1L)).willReturn(emptyList())
+        given(aiCallRepository.save(anyAiCall())).willReturn(
+            AiCall(memberId = 1L, persona = CallPersona.MOM, model = "ai-service", setupLatencyMs = 10, id = 902L),
+        )
+        given(checkInCallService.accept(1L, 99L, 902L))
+            .willThrow(ExpectedException("안부 전화 요청을 찾을 수 없습니다.", HttpStatus.NOT_FOUND))
+
+        val ex =
+            assertFailsWith<ExpectedException> {
+                service.start(StartAiCallReqDto(memberId = 1L, persona = CallPersona.MOM, checkInCallId = 99L))
+            }
+
+        assertEquals(HttpStatus.NOT_FOUND, ex.status)
+        verifyNoInteractions(callTicketIssuer)
+    }
+
+    private fun anyAiCall(): AiCall {
+        any(AiCall::class.java)
+        return AiCall(memberId = 0L, persona = CallPersona.MOM, model = "", setupLatencyMs = 0)
+    }
+}
