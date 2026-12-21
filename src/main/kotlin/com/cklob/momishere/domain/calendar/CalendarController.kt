@@ -6,8 +6,10 @@ import jakarta.validation.Valid
 import org.springdoc.core.annotations.ParameterObject
 import org.springframework.http.HttpStatus
 import org.springframework.security.core.annotation.AuthenticationPrincipal
+import org.springframework.web.bind.annotation.DeleteMapping
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.ModelAttribute
+import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.PutMapping
 import org.springframework.web.bind.annotation.RequestBody
@@ -37,13 +39,29 @@ class CalendarController(
         @Valid @RequestBody reqDto: UpdateCalendarSettingReqDto,
     ): CalendarSettingResDto = calendarService.updateSetting(memberId, reqDto)
 
-    @Operation(summary = "일정 전달", description = "앱이 기기 캘린더에서 읽은 일정을 전달합니다. 연동이 꺼져 있으면 받지 않습니다.")
+    @Operation(
+        summary = "일정 전달",
+        description =
+            "앱이 기기 캘린더에서 읽은 일정을 전달합니다. 연동이 꺼져 있으면 받지 않습니다. " +
+                "externalId를 함께 보내면 같은 회원의 동일 식별자 일정을 갱신(upsert)하고, 없으면 새 일정을 생성합니다.",
+    )
     @ResponseStatus(HttpStatus.CREATED)
     @PostMapping("/events")
     fun addEvent(
         @AuthenticationPrincipal memberId: Long,
         @Valid @RequestBody reqDto: CreateCalendarEventReqDto,
     ): CalendarEventResDto = calendarService.addEvent(memberId, reqDto)
+
+    @Operation(
+        summary = "일정 삭제",
+        description = "본인이 등록한 일정만 삭제합니다. 존재하지 않거나 다른 회원의 일정이면 404를 반환합니다.",
+    )
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @DeleteMapping("/events/{id}")
+    fun deleteEvent(
+        @AuthenticationPrincipal memberId: Long,
+        @PathVariable id: Long,
+    ) = calendarService.deleteEvent(memberId, id)
 
     @Operation(
         summary = "오늘 일정·날씨 조회",

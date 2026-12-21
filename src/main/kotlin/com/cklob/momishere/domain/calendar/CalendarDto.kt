@@ -29,6 +29,9 @@ data class CreateCalendarEventReqDto(
     val startAt: Instant,
     @field:NotNull(message = "endAt은 필수입니다.")
     val endAt: Instant,
+    @Schema(description = "기기 캘린더 일정 식별자. 값이 있으면 같은 회원의 동일 식별자 일정을 갱신(upsert)합니다.")
+    @field:Size(max = 255, message = "externalId는 255자 이하여야 합니다.")
+    val externalId: String? = null,
 )
 
 data class CalendarEventResDto(
@@ -36,6 +39,7 @@ data class CalendarEventResDto(
     val title: String,
     val startAt: Instant,
     val endAt: Instant,
+    val externalId: String? = null,
 )
 
 fun CalendarEvent.toResDto() =
@@ -44,6 +48,7 @@ fun CalendarEvent.toResDto() =
         title = title,
         startAt = startAt,
         endAt = endAt,
+        externalId = externalId,
     )
 
 data class TodayResDto(

@@ -7,6 +7,9 @@ import com.cklob.momishere.domain.routine.RoutineCategory
 import com.cklob.momishere.domain.routine.RoutineResDto
 import com.cklob.momishere.domain.routine.RoutineService
 import com.cklob.momishere.global.exception.ExpectedException
+import org.mockito.ArgumentMatchers.any
+import org.mockito.ArgumentMatchers.anyLong
+import org.mockito.ArgumentMatchers.anyString
 import org.mockito.BDDMockito.given
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.never
@@ -20,6 +23,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class CalendarServiceImplTest {
@@ -193,5 +197,158 @@ class CalendarServiceImplTest {
                 service.getMonth(1L, CalendarMonthReqDto(year = 2026, month = null))
             }
         assertEquals(HttpStatus.BAD_REQUEST, missingMonth.status)
+    }
+
+    @Test
+    fun `같은 externalId로 두 번 전달하면 행은 1개만 유지되고 제목과 시간이 갱신된다`() {
+        val memberId = 1L
+        val store = mutableListOf<CalendarEvent>()
+        var nextId = 1L
+        stubStatefulEventStore(store) { nextId++ }
+        given(settingRepository.findByMemberId(memberId)).willReturn(CalendarSyncSetting(memberId = memberId, enabled = true))
+
+        val firstStart = Instant.parse("2026-12-21T10:00:00Z")
+        val firstEnd = Instant.parse("2026-12-21T11:00:00Z")
+        val first =
+            service.addEvent(
+                memberId,
+                CreateCalendarEventReqDto(
+                    title = "엄마 만나기",
+                    startAt = firstStart,
+                    endAt = firstEnd,
+                    externalId = "ios-event-100",
+                ),
+            )
+
+        val updatedStart = Instant.parse("2026-12-21T10:30:00Z")
+        val updatedEnd = Instant.parse("2026-12-21T12:00:00Z")
+        val second =
+            service.addEvent(
+                memberId,
+                CreateCalendarEventReqDto(
+                    title = "엄마와 저녁",
+                    startAt = updatedStart,
+                    endAt = updatedEnd,
+                    externalId = "ios-event-100",
+                ),
+            )
+
+        assertEquals(1, store.size)
+        assertEquals(first.id, second.id)
+        assertEquals("엄마와 저녁", second.title)
+        assertEquals(updatedStart, second.startAt)
+        assertEquals(updatedEnd, second.endAt)
+        assertEquals("ios-event-100", second.externalId)
+    }
+
+    @Test
+    fun `externalId 없이 두 번 전달하면 서로 다른 행 2개가 생성된다`() {
+        val memberId = 1L
+        val store = mutableListOf<CalendarEvent>()
+        var nextId = 1L
+        stubStatefulEventStore(store) { nextId++ }
+        given(settingRepository.findByMemberId(memberId)).willReturn(CalendarSyncSetting(memberId = memberId, enabled = true))
+
+        val start = Instant.parse("2026-12-21T10:00:00Z")
+        val end = Instant.parse("2026-12-21T11:00:00Z")
+        val first = service.addEvent(memberId, CreateCalendarEventReqDto(title = "장보기", startAt = start, endAt = end))
+        val second = service.addEvent(memberId, CreateCalendarEventReqDto(title = "장보기", startAt = start, endAt = end))
+
+        assertEquals(2, store.size)
+        assertEquals(1L, first.id)
+        assertEquals(2L, second.id)
+        assertNull(first.externalId)
+        assertNull(second.externalId)
+    }
+
+    @Test
+    fun `공백 externalId는 없는 것으로 취급해 새로 생성한다`() {
+        val memberId = 1L
+        val store = mutableListOf<CalendarEvent>()
+        var nextId = 1L
+        stubStatefulEventStore(store) { nextId++ }
+        given(settingRepository.findByMemberId(memberId)).willReturn(CalendarSyncSetting(memberId = memberId, enabled = true))
+
+        val start = Instant.parse("2026-12-21T10:00:00Z")
+        val end = Instant.parse("2026-12-21T11:00:00Z")
+        val first = service.addEvent(memberId, CreateCalendarEventReqDto(title = "일정", startAt = start, endAt = end, externalId = "   "))
+        val second = service.addEvent(memberId, CreateCalendarEventReqDto(title = "일정", startAt = start, endAt = end, externalId = ""))
+
+        assertEquals(2, store.size)
+        assertNull(first.externalId)
+        assertNull(second.externalId)
+    }
+
+    @Test
+    fun `본인 일정 삭제에 성공한다`() {
+        val memberId = 1L
+        val event =
+            CalendarEvent(
+                id = 10L,
+                memberId = memberId,
+                title = "치과 예약",
+                startAt = Instant.parse("2026-12-21T05:00:00Z"),
+                endAt = Instant.parse("2026-12-21T06:00:00Z"),
+            )
+        given(eventRepository.findByIdAndMemberId(10L, memberId)).willReturn(event)
+
+        service.deleteEvent(memberId, 10L)
+
+        verify(eventRepository).delete(event)
+    }
+
+    @Test
+    fun `없는 일정이나 다른 회원의 일정을 삭제하면 404 예외를 던진다`() {
+        given(eventRepository.findByIdAndMemberId(999L, 1L)).willReturn(null)
+        given(eventRepository.findByIdAndMemberId(10L, 2L)).willReturn(null)
+
+        val missingEx =
+            assertFailsWith<ExpectedException> {
+                service.deleteEvent(1L, 999L)
+            }
+        assertEquals(HttpStatus.NOT_FOUND, missingEx.status)
+
+        val otherMemberEx =
+            assertFailsWith<ExpectedException> {
+                service.deleteEvent(2L, 10L)
+            }
+        assertEquals(HttpStatus.NOT_FOUND, otherMemberEx.status)
+        verify(eventRepository, never()).delete(any())
+    }
+
+    private fun stubStatefulEventStore(
+        store: MutableList<CalendarEvent>,
+        idGenerator: () -> Long,
+    ) {
+        given(eventRepository.findByMemberIdAndExternalId(anyLong(), anyString())).willAnswer { invocation ->
+            val memberId = invocation.getArgument<Long>(0)
+            val externalId = invocation.getArgument<String>(1)
+            store.firstOrNull { it.memberId == memberId && it.externalId == externalId }
+        }
+        given(eventRepository.save(any(CalendarEvent::class.java))).willAnswer { invocation ->
+            val entity = invocation.getArgument<CalendarEvent>(0)
+            if (entity.id == null) {
+                val persisted =
+                    CalendarEvent(
+                        id = idGenerator(),
+                        memberId = entity.memberId,
+                        title = entity.title,
+                        startAt = entity.startAt,
+                        endAt = entity.endAt,
+                        externalId = entity.externalId,
+                        createdAt = entity.createdAt,
+                    )
+                store.add(persisted)
+                persisted
+            } else {
+                val index = store.indexOfFirst { it.id == entity.id }
+                if (index >= 0) {
+                    store[index] = entity
+                } else {
+                    store.add(entity)
+                }
+                entity
+            }
+        }
     }
 }

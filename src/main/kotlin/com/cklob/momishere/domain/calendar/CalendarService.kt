@@ -9,11 +9,17 @@ interface CalendarService {
         reqDto: UpdateCalendarSettingReqDto,
     ): CalendarSettingResDto
 
-    /** 연동이 꺼져 있거나 동의가 없으면 받지 않는다. */
+    /** 연동이 꺼져 있거나 동의가 없으면 받지 않는다. externalId가 있으면 같은 회원의 기존 일정을 갱신한다. */
     fun addEvent(
         memberId: Long,
         reqDto: CreateCalendarEventReqDto,
     ): CalendarEventResDto
+
+    /** 본인 일정만 삭제한다. 없거나 다른 회원의 일정이면 404를 던진다. */
+    fun deleteEvent(
+        memberId: Long,
+        eventId: Long,
+    )
 
     /** 연동·동의가 모두 있으면 오늘 일정을, 아니면 빈 목록을 돌려준다. 날씨는 지역 설정만 있으면 항상 돌려준다. */
     fun getToday(memberId: Long): TodayResDto

@@ -16,5 +16,15 @@ interface CalendarEventRepository : JpaRepository<CalendarEvent, Long> {
         startAtToExclusive: Instant,
     ): List<CalendarEvent>
 
+    fun findByIdAndMemberId(
+        id: Long,
+        memberId: Long,
+    ): CalendarEvent?
+
+    fun findByMemberIdAndExternalId(
+        memberId: Long,
+        externalId: String,
+    ): CalendarEvent?
+
     fun deleteAllByMemberId(memberId: Long)
 }

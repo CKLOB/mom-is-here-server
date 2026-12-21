@@ -53,11 +53,35 @@ class CalendarServiceImpl(
             throw ExpectedException("캘린더 연동이 꺼져 있습니다. 먼저 켜 주세요.", HttpStatus.FORBIDDEN)
         }
         consentService.requireAgreed(memberId, ConsentType.CALENDAR_INTEGRATION)
+        val normalizedExternalId = reqDto.externalId?.trim()?.takeIf { it.isNotEmpty() }
+        val existing = normalizedExternalId?.let { calendarEventRepository.findByMemberIdAndExternalId(memberId, it) }
         val event =
-            calendarEventRepository.save(
-                CalendarEvent(memberId = memberId, title = reqDto.title, startAt = reqDto.startAt, endAt = reqDto.endAt),
-            )
+            if (existing != null) {
+                existing.update(title = reqDto.title, startAt = reqDto.startAt, endAt = reqDto.endAt)
+                calendarEventRepository.save(existing)
+            } else {
+                calendarEventRepository.save(
+                    CalendarEvent(
+                        memberId = memberId,
+                        title = reqDto.title,
+                        startAt = reqDto.startAt,
+                        endAt = reqDto.endAt,
+                        externalId = normalizedExternalId,
+                    ),
+                )
+            }
         return event.toResDto()
+    }
+
+    @Transactional
+    override fun deleteEvent(
+        memberId: Long,
+        eventId: Long,
+    ) {
+        val event =
+            calendarEventRepository.findByIdAndMemberId(eventId, memberId)
+                ?: throw ExpectedException("일정을 찾을 수 없습니다.", HttpStatus.NOT_FOUND)
+        calendarEventRepository.delete(event)
     }
 
     override fun getToday(memberId: Long): TodayResDto {
