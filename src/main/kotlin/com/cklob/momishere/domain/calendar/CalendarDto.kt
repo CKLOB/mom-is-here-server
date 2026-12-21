@@ -1,0 +1,87 @@
+package com.cklob.momishere.domain.calendar
+
+import com.cklob.momishere.domain.routine.RoutineCategory
+import io.swagger.v3.oas.annotations.media.Schema
+import jakarta.validation.constraints.Max
+import jakarta.validation.constraints.Min
+import jakarta.validation.constraints.NotBlank
+import jakarta.validation.constraints.NotNull
+import jakarta.validation.constraints.Size
+import java.time.Instant
+import java.time.LocalDate
+
+data class UpdateCalendarSettingReqDto(
+    val enabled: Boolean,
+    @field:Size(max = 50, message = "regionCode는 50자 이하여야 합니다.")
+    val regionCode: String? = null,
+)
+
+data class CalendarSettingResDto(
+    val enabled: Boolean,
+    val regionCode: String?,
+)
+
+data class CreateCalendarEventReqDto(
+    @field:NotBlank(message = "title은 필수입니다.")
+    @field:Size(max = 100, message = "title은 100자 이하여야 합니다.")
+    val title: String,
+    @field:NotNull(message = "startAt은 필수입니다.")
+    val startAt: Instant,
+    @field:NotNull(message = "endAt은 필수입니다.")
+    val endAt: Instant,
+)
+
+data class CalendarEventResDto(
+    val id: Long,
+    val title: String,
+    val startAt: Instant,
+    val endAt: Instant,
+)
+
+fun CalendarEvent.toResDto() =
+    CalendarEventResDto(
+        id = requireNotNull(id),
+        title = title,
+        startAt = startAt,
+        endAt = endAt,
+    )
+
+data class TodayResDto(
+    val calendarIntegrated: Boolean,
+    val events: List<CalendarEventResDto>,
+    val weather: WeatherForecast?,
+)
+
+data class CalendarMonthReqDto(
+    @Schema(description = "조회할 연도입니다.", example = "2026")
+    @field:NotNull(message = "year는 필수입니다.")
+    val year: Int? = null,
+    @Schema(description = "조회할 월(1~12)입니다.", example = "12")
+    @field:NotNull(message = "month는 필수입니다.")
+    @field:Min(1, message = "month는 1 이상 12 이하여야 합니다.")
+    @field:Max(12, message = "month는 1 이상 12 이하여야 합니다.")
+    val month: Int? = null,
+)
+
+data class CalendarChoreResDto(
+    val routineId: Long,
+    val title: String,
+    @Schema(description = "주기 기반 집안일 예정일(yyyy-MM-dd)입니다.")
+    val dueDate: LocalDate,
+    val cycleDays: Int?,
+    val category: RoutineCategory,
+)
+
+data class CalendarDayResDto(
+    @Schema(description = "날짜(yyyy-MM-dd)입니다.")
+    val date: LocalDate,
+    val events: List<CalendarEventResDto>,
+    val chores: List<CalendarChoreResDto>,
+)
+
+data class CalendarMonthResDto(
+    val year: Int,
+    val month: Int,
+    val calendarIntegrated: Boolean,
+    val days: List<CalendarDayResDto>,
+)

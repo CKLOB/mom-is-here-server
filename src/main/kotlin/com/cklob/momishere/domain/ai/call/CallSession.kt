@@ -1,0 +1,86 @@
+package com.cklob.momishere.domain.ai.call
+
+import com.cklob.momishere.domain.ai.AiStyle
+import com.cklob.momishere.domain.ai.clone.CloneProfileItem
+import com.cklob.momishere.domain.ai.clone.ParentLabel
+import com.cklob.momishere.domain.ai.clone.buildParentProfile
+import com.cklob.momishere.global.ai.client.models.CallContext
+import com.cklob.momishere.global.ai.client.models.CallTicket
+import com.cklob.momishere.global.ai.client.models.ParentProfile
+import com.cklob.momishere.global.exception.ExpectedException
+import org.springframework.http.HttpStatus
+import java.time.Duration
+import java.time.Instant
+import kotlin.math.ceil
+
+enum class CallPersona(
+    val label: String,
+) {
+    MOM("엄마"),
+    DAD("아빠"),
+}
+
+/** 통화 화면에 보여 주는 안내. AI 서비스도 연결 직후 고정 안내를 먼저 말한다. 실제 전화와 혼동되지 않게 한다. */
+const val AI_CALL_NOTICE = "안녕, 엄빠 AI야. 지금은 실제 부모님이 아니라 AI와 통화하고 있어. 통화 내용은 녹음하지 않아."
+
+// 앱이 보고하는 턴 하나의 응답 지연(AI 서비스 Latency 메시지 값)의 상한이다. 이보다 크면 측정 오류로 본다.
+const val MAX_LATENCY_MS = 60_000
+
+/** 통화가 늦어도 끝났어야 하는 시각: 티켓으로 연결할 수 있는 마지막 순간에 최대 통화 시간을 더한다. */
+fun latestCallEnd(
+    startedAt: Instant,
+    ticketTtl: Duration,
+    maxCallDuration: Duration,
+): Instant = startedAt + ticketTtl + maxCallDuration
+
+/** 이 시각보다 먼저 시작한 열린 통화는 이미 끝났어야 하므로 자동 종료 대상이다. */
+fun staleCallCutoff(
+    now: Instant,
+    ticketTtl: Duration,
+    maxCallDuration: Duration,
+): Instant = now - ticketTtl - maxCallDuration
+
+fun CallPersona.toTicketPersona(): CallTicket.Persona =
+    when (this) {
+        CallPersona.MOM -> CallTicket.Persona.MOM
+        CallPersona.DAD -> CallTicket.Persona.DAD
+    }
+
+fun AiStyle.toCallStyle(): CallContext.Style =
+    when (this) {
+        AiStyle.GENTLE -> CallContext.Style.GENTLE
+        AiStyle.METICULOUS -> CallContext.Style.THOROUGH
+        AiStyle.CHEERFUL -> CallContext.Style.CHEERFUL
+        AiStyle.PRACTICAL -> CallContext.Style.PRACTICAL
+    }
+
+/**
+ * 부모가 승인한 프로필 항목을 AI 서비스 `ParentProfile`로 바꾼다. 항목이 없으면 null이라 기본 엄빠 AI로 말한다.
+ * 항목 `quotes`에는 부모 답변 원문 인용만 담는다.
+ */
+fun toParentProfile(
+    persona: CallPersona,
+    items: List<CloneProfileItem>,
+): ParentProfile? = buildParentProfile(if (persona == CallPersona.MOM) ParentLabel.MOM else ParentLabel.DAD, items)
+
+data class LatencySummary(
+    val count: Int,
+    val avgMs: Int?,
+    val p95Ms: Int?,
+    val maxMs: Int?,
+)
+
+/** 턴별 응답 지연 표본을 요약한다. p95는 nearest-rank 방식이다. */
+fun summarizeLatency(samplesMs: List<Int>): LatencySummary {
+    if (samplesMs.any { it !in 0..MAX_LATENCY_MS }) {
+        throw ExpectedException("응답 지연 값은 0 이상 ${MAX_LATENCY_MS}ms 이하여야 합니다.", HttpStatus.BAD_REQUEST)
+    }
+    if (samplesMs.isEmpty()) return LatencySummary(0, null, null, null)
+    val sorted = samplesMs.sorted()
+    return LatencySummary(
+        count = sorted.size,
+        avgMs = sorted.average().toInt(),
+        p95Ms = sorted[ceil(sorted.size * 0.95).toInt() - 1],
+        maxMs = sorted.last(),
+    )
+}

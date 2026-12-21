@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  # 스택 PR(base가 feature 브랜치)에서도 검사가 돌도록 base 필터를 두지 않는다
+  pull_request:
+  push:
+    branches: [develop, main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Build (compile, ktlintCheck, test)
+        run: ./gradlew build

@@ -1,0 +1,51 @@
+package com.cklob.momishere.domain.share
+
+import com.cklob.momishere.domain.connect.ConnectionResDto
+
+const val MAX_IMAGE_BYTES = 5 * 1024 * 1024
+
+/**
+ * 글쓴이 본인이거나, 공개 대상이면서 지금도 글쓴이와 일상 공유 중이어야 볼 수 있다.
+ * 연결을 끊거나 일상 공유를 끄면 공개 대상 행이 남아 있어도 볼 수 없다.
+ */
+fun canView(
+    viewerMemberId: Long,
+    authorMemberId: Long,
+    targetMemberIds: Collection<Long>,
+    sharingMemberIds: Collection<Long>,
+): Boolean = viewerMemberId == authorMemberId || (viewerMemberId in targetMemberIds && authorMemberId in sharingMemberIds)
+
+/** 일상 공유를 켠 연결의 상대만 남긴다. */
+fun sharingMemberIdsOf(connections: Collection<ConnectionResDto>): List<Long> =
+    connections.filter { it.canShareDaily }.map { it.counterpartMemberId }
+
+/** 아직 연결되지 않은 대상만 남긴다. 비어 있으면 전부 연결된 사람이다. */
+fun findUnconnectedTargets(
+    targetMemberIds: Collection<Long>,
+    connectedMemberIds: Collection<Long>,
+): List<Long> = targetMemberIds.filterNot { it in connectedMemberIds }
+
+/** 한 사람이 쓴 글에서 다른 사람이 공개 대상인 행만 고른다. 방향은 양쪽 모두 본다. */
+fun targetsBetween(
+    targets: Collection<SharedPostTarget>,
+    authorIdByPostId: Map<Long, Long>,
+    memberA: Long,
+    memberB: Long,
+): List<SharedPostTarget> =
+    targets.filter {
+        val authorId = authorIdByPostId[it.postId]
+        (authorId == memberA && it.targetMemberId == memberB) || (authorId == memberB && it.targetMemberId == memberA)
+    }
+
+fun isImageTooLarge(sizeBytes: Int): Boolean = sizeBytes > MAX_IMAGE_BYTES
+
+/** svg처럼 스크립트를 담을 수 있는 타입은 넣지 않는다. 응답 Content-Type이 그대로 이 값이 된다. */
+private val ALLOWED_IMAGE_TYPES = setOf("image/jpeg", "image/png", "image/gif", "image/webp", "image/heic", "image/heif")
+
+/** 허용한 이미지 타입이면 파라미터를 뗀 소문자 타입을, 아니면 null을 돌려준다. */
+fun toAllowedImageType(contentType: String): String? =
+    contentType
+        .substringBefore(';')
+        .trim()
+        .lowercase()
+        .takeIf { it in ALLOWED_IMAGE_TYPES }

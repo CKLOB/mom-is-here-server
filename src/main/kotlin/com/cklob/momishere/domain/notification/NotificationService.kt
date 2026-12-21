@@ -1,0 +1,54 @@
+package com.cklob.momishere.domain.notification
+
+interface NotificationService {
+    fun getSetting(memberId: Long): NotificationSettingResDto
+
+    fun updateSetting(
+        memberId: Long,
+        reqDto: UpdateNotificationSettingReqDto,
+    ): NotificationSettingResDto
+
+    /** now부터 minutes분 동안 알림을 미룬다. */
+    fun snooze(
+        memberId: Long,
+        minutes: Int,
+    ): NotificationSettingResDto
+
+    fun registerDeviceToken(
+        memberId: Long,
+        reqDto: RegisterDeviceTokenReqDto,
+    )
+
+    /** 끄기·미루기·조용한 시간·중복·일일 한도를 모두 통과해야 실제로 보낸다. 문구는 AI 서비스가 만들고, 실패하면 템플릿 문구를 쓴다. */
+    fun sendNagging(
+        memberId: Long,
+        activityKey: String,
+        overdueDays: Int = 0,
+    )
+
+    /** 잔소리가 아닌 알림(가족 질문·답변 등)을 보낸다. 알림을 끈 회원에게는 보내지 않는다. */
+    fun sendNotice(
+        memberId: Long,
+        title: String,
+        body: String,
+        kind: NotificationKind = NotificationKind.FAMILY,
+        deepLink: String? = null,
+    )
+
+    fun listNotifications(
+        memberId: Long,
+        reqDto: QueryNotificationHistoryReqDto,
+    ): NotificationHistoryListResDto
+
+    fun getUnreadCount(memberId: Long): UnreadNotificationCountResDto
+
+    fun markAsRead(
+        memberId: Long,
+        notificationId: Long,
+    ): NotificationHistoryResDto
+
+    fun markAllAsRead(memberId: Long): ReadAllNotificationsResDto
+
+    /** 보관 기간이 지난 알림 이력을 삭제하고 삭제 건수를 반환한다. */
+    fun deleteExpiredHistories(): Int
+}

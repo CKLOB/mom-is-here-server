@@ -1,0 +1,48 @@
+package com.cklob.momishere.domain.auth
+
+import io.swagger.v3.oas.annotations.Operation
+import io.swagger.v3.oas.annotations.tags.Tag
+import jakarta.validation.Valid
+import org.springframework.http.ResponseEntity
+import org.springframework.security.core.annotation.AuthenticationPrincipal
+import org.springframework.web.bind.annotation.PostMapping
+import org.springframework.web.bind.annotation.RequestBody
+import org.springframework.web.bind.annotation.RequestMapping
+import org.springframework.web.bind.annotation.RestController
+
+@Tag(name = "인증")
+@RestController
+@RequestMapping("/v1/auth")
+class AuthController(
+    private val authService: AuthService,
+) {
+    @Operation(
+        summary = "OAuth 로그인",
+        description =
+            "Google·카카오·Apple SDK로 받은 ID 토큰을 검증하고 accessToken과 refreshToken을 돌려줍니다. " +
+                "처음 보는 공급자 계정이면 회원을 만들고 newMember=true입니다. " +
+                "이메일이 같아도 다른 공급자 계정은 다른 회원입니다. 토큰이 올바르지 않으면 401, 공급자 설정이 없으면 503입니다.",
+    )
+    @PostMapping("/oauth/login")
+    fun loginWithOAuth(
+        @Valid @RequestBody reqDto: OAuthLoginReqDto,
+    ): OAuthLoginResDto = authService.loginWithOAuth(reqDto)
+
+    @Operation(
+        summary = "토큰 재발급",
+        description = "refreshToken으로 새 accessToken과 refreshToken을 받습니다. 기존 refreshToken은 이 호출로 무효화됩니다.",
+    )
+    @PostMapping("/token/reissue")
+    fun reissue(
+        @Valid @RequestBody reqDto: ReissueReqDto,
+    ): TokenResDto = authService.reissue(reqDto)
+
+    @Operation(summary = "로그아웃", description = "보유한 refreshToken을 모두 무효화합니다.")
+    @PostMapping("/logout")
+    fun logout(
+        @AuthenticationPrincipal memberId: Long,
+    ): ResponseEntity<Void> {
+        authService.logout(memberId)
+        return ResponseEntity.noContent().build()
+    }
+}

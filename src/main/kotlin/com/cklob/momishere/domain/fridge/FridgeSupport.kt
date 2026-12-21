@@ -1,0 +1,50 @@
+package com.cklob.momishere.domain.fridge
+
+import com.cklob.momishere.domain.knowhow.family.FamilyRecipeKind
+import com.cklob.momishere.domain.knowhow.family.FamilyRecipeResDto
+import com.cklob.momishere.global.ai.client.models.Amount
+import com.cklob.momishere.global.ai.client.models.AppFridgeSchemasFamilyRecipe
+import com.cklob.momishere.global.ai.client.models.Dish
+import com.cklob.momishere.global.ai.client.models.RecipeRequest
+
+private const val MAX_FAMILY_RECIPES = 20
+
+/** 승인된 가족 레시피 중 AI 서비스가 받을 수 있는 것만 담는다: 조리법이고 재료와 단계가 있어야 한다. */
+fun toAiRecipeRequest(
+    ingredients: List<String>,
+    familyRecipes: List<FamilyRecipeResDto>,
+): RecipeRequest =
+    RecipeRequest(
+        ingredients = ingredients.map { Amount(name = it) },
+        familyRecipes =
+            familyRecipes
+                .filter { it.kind == FamilyRecipeKind.RECIPE && it.ingredients.isNotEmpty() && it.steps.isNotEmpty() }
+                .take(MAX_FAMILY_RECIPES)
+                .map { recipe ->
+                    // 가족 레시피 분량은 "반 모"처럼 글이어서 AI의 숫자 수량으로 바꾸지 않고 재료 이름만 보낸다.
+                    AppFridgeSchemasFamilyRecipe(
+                        title = recipe.title.take(100),
+                        ingredients = recipe.ingredients.map { Amount(name = it.name) },
+                        steps = recipe.steps,
+                    )
+                },
+    )
+
+/** AI가 돌려준 요리를 앱 응답으로 바꾼다. 가족 레시피는 제목이 같은 가족 레시피 ID를 붙인다. */
+fun toRecommendations(
+    dishes: List<Dish>,
+    familyRecipes: List<FamilyRecipeResDto>,
+): List<RecipeRecommendationResDto> =
+    dishes.map { dish ->
+        val family = dish.source == Dish.Source.FAMILY
+        RecipeRecommendationResDto(
+            source = if (family) RecipeSource.FAMILY else RecipeSource.COMMON,
+            familyRecipeId = if (family) familyRecipes.firstOrNull { it.title.take(100) == dish.name }?.id else null,
+            title = dish.name,
+            ingredients = dish.ingredients.map { it.toResDto() },
+            missingIngredients = dish.missingIngredients.map { it.toResDto() },
+            steps = dish.steps,
+        )
+    }
+
+private fun Amount.toResDto() = RecipeAmountResDto(name = name, quantity = quantity, unit = unit)

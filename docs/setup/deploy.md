@@ -1,0 +1,60 @@
+# 서버 배포 준비 계획서 (cklob)
+
+> AI Hub 단계 배포에서는 [ADR 0021](../adr/0021-ai-pgvector-isolation.md)에 따라 AI 전용 `ai-db`와 `ai-db-data`를 사용한다. 아래의 기존 공유 DB 초기화·pgvector 이미지 교체 절차는 적용하지 않는다. 운영 키는 서버 터미널에서만 입력하며 [AI Hub 절차](https://github.com/CKLOB/mom-is-here-ai/blob/develop/docs/setup/ai-hub-gsmsv.md)를 따른다.
+
+코드 밖에서 사람이 해야 하는 일을 정리한다. 결정 배경은 [ADR 0016](../adr/0016-deployment-docker-compose-ghcr.md). 서버 접속 정보는 별도로 공유된 접속 정보 문서를 따른다.
+
+- 서버 PR: `Dockerfile`, `docker-compose.prod.yml`, `.env.example`, `.github/workflows/cd.yml`까지 끝났다. **아래 단계가 끝나야 실제로 자동 배포가 동작한다.**
+
+## 1. 배포 전용 SSH 키 등록
+
+개인 키(`~/.ssh/cklob`)는 CI에 넣지 않는다. 새 키페어를 만들어 공개키만 서버에 등록한다.
+
+- [ ] 로컬에서 새 키페어 생성 (예: `ssh-keygen -t ed25519 -f ~/.ssh/cklob-deploy -C "cklob-cd" -N ""`)
+- [ ] 공개키(`~/.ssh/cklob-deploy.pub`)를 서버 `ubuntu` 계정의 `~/.ssh/authorized_keys`에 추가 (기존 줄은 지우지 않고 한 줄 추가)
+- [ ] 개인 키(`~/.ssh/cklob-deploy`) 내용을 **화면에 출력하지 않고** GitHub Secret에 등록 (아래 2번)
+- [ ] 등록 후 로컬 개인 키 파일을 안전하게 보관하거나 삭제 (GitHub Secret에만 있으면 된다)
+
+> 배포 키는 `authorized_keys`의 `command=`로 묶지 않는다. CD가 같은 키로 `docker-compose.prod.yml`을 scp로 올리기 때문이다. 대신 CD의 외부 Action은 커밋 SHA로 고정해 키가 바뀐 Action 코드로 새지 않게 한다 (`.github/workflows/cd.yml`).
+
+## 2. GitHub 저장소 Secrets 등록
+
+저장소 Settings → Secrets and variables → Actions → New repository secret. 4개 모두 필요하다.
+
+| Secret 이름 | 값 |
+|---|---|
+| `DEPLOY_SSH_HOST` | `ssh.gsmsv.site` |
+| `DEPLOY_SSH_PORT` | `24106` |
+| `DEPLOY_SSH_USER` | `ubuntu` |
+| `DEPLOY_SSH_KEY` | 1번에서 만든 배포 전용 **개인 키** 전체 내용 |
+
+- [ ] 4개 Secret 등록 완료
+- [ ] `gh secret set DEPLOY_SSH_KEY < ~/.ssh/cklob-deploy` 처럼 CLI로 등록하면 터미널에 키 내용이 출력되지 않아 더 안전하다
+
+## 3. 서버에 배포 디렉터리와 `.env` 준비
+
+- [ ] 서버에 `~/mom-is-here-server` 디렉터리 생성
+- [ ] `.env.example`을 참고해 같은 위치에 `.env` 작성. 모든 `API_KEY`, `JWT_SECRET`, OAuth 관련 값은 실제 운영 값으로 채운다
+- [ ] `.env`는 git에 올리지 않는다 (`.gitignore`에 이미 포함). 서버에서 직접 작성하거나, 안전한 채널로만 전달한다
+- [ ] 최초 1회는 `docker-compose.prod.yml`을 서버의 `~/mom-is-here-server`에 수동으로 올려 둔다 (이후로는 CD가 매번 갱신한다)
+- [ ] AI 서비스 값도 같은 `.env`에 채운다: `AI_SERVICE_TOKEN`(예: `openssl rand -hex 32`), `CALL_TICKET_SECRET`(32바이트 이상, 서비스 토큰과 다른 값), `ANTHROPIC_API_KEY`, `VOYAGE_API_KEY`, `ELEVENLABS_API_KEY`, `CALL_MOM_VOICE_ID`·`CALL_DAD_VOICE_ID`(비우면 기본 음성). compose가 ai 컨테이너에 그대로 넘긴다
+- [ ] `AI_CALL_WS_URL=ws://<외부 주소>:8080/v1/calls`. 외부 포트 8080은 proxy(Caddy)가 받아 `/v1/calls`만 ai로, 나머지는 app으로 보낸다
+- [ ] `AI_DB_PASSWORD`(ai 전용 DB 계정)를 채운다. URL·SQL 특수문자(`@ : / # '`)는 쓰지 않는다 (예: `openssl rand -hex 24`). ai 컨테이너에는 server 비밀이 넘어가지 않고 compose가 고른 값만 간다
+- [ ] FCM 푸시를 쓰려면 `FCM_CREDENTIALS_BASE64`에 운영 Firebase 서비스 계정 키 JSON의 base64 값을 넣는다 (비어 있으면 로그만 남기는 `LoggingPushSender`로 동작한다. 준비 방법은 [docs/setup/fcm-push.md](fcm-push.md))
+
+## 3-1. AI 서비스 이미지 준비 (ai 레포가 private)
+
+- [ ] 서버에서 GHCR 로그인 한 번: `read:packages` 권한만 있는 PAT로 `docker login ghcr.io -u <GitHub 사용자> --password-stdin`
+- [ ] ai 레포(CKLOB/mom-is-here-ai)에도 위 2번의 Secrets 4개를 등록한다. ai의 `CD`가 main 머지 때 이미지를 올리고 서버의 ai 컨테이너만 다시 띄운다
+- [ ] **ai를 server보다 먼저 main에 머지한다.** `ghcr.io/cklob/mom-is-here-ai` 이미지가 없으면 server CD의 `docker compose pull`이 실패한다
+- [ ] 이미 띄운 DB 볼륨이 있으면 ai 계정·DB를 한 번 만든다 (빈 볼륨이면 compose가 자동으로 만든다). `docker-compose.prod.yml`의 `ai-initdb` 내용을 `docker compose -f docker-compose.prod.yml exec -T db psql -U <DB_USERNAME> -d postgres`에 넣어 실행한다
+- [ ] 첫 배포 뒤 공통 지식 적재 (다시 돌려도 결과가 같다): `docker compose -f docker-compose.prod.yml exec ai python -m scripts.ingest_knowledge`
+
+## 4. 동작 확인
+
+- [ ] `main` 브랜치에 push (PR 머지) → GitHub Actions `CD` 워크플로의 `build-and-push`, `deploy` 잡이 성공하는지 확인
+- [ ] GHCR 패키지(`ghcr.io/cklob/mom-is-here-server`, `ghcr.io/cklob/mom-is-here-ai`)가 생성됐는지 확인. server는 공개, ai는 private이다
+- [ ] 서버에서 `docker compose -f docker-compose.prod.yml ps`로 `proxy`, `app`, `ai`, `db`, `redis` 모두 떠 있는지 확인 (ai는 `healthy`)
+- [ ] 서버에서 `curl -s localhost:8080/actuator/health`로 `{"status":"UP"}` 확인
+- [ ] `curl -s localhost:8080/v1/calls`가 ai의 Problem Details(`"code":"NOT_FOUND"`)를 돌려주는지 확인 (proxy가 ai로 보냈다는 뜻)
+- [ ] 외부(인터넷)에서 서버 8080 포트로 실제 접근되는지 확인 (학교 네트워크·GSM SV 플랫폼의 포트포워딩 설정은 이 문서 범위 밖이다)

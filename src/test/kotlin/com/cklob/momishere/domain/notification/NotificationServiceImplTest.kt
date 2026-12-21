@@ -1,0 +1,302 @@
+package com.cklob.momishere.domain.notification
+
+import com.cklob.momishere.domain.ai.AiStyle
+import com.cklob.momishere.domain.ai.AiStyleResDto
+import com.cklob.momishere.domain.ai.AiStyleService
+import com.cklob.momishere.domain.ai.GetAiStyleReqDto
+import com.cklob.momishere.global.ai.AiServiceClient
+import com.cklob.momishere.global.ai.AiServiceProperties
+import com.cklob.momishere.global.exception.ExpectedException
+import org.mockito.ArgumentCaptor
+import org.mockito.BDDMockito.given
+import org.mockito.Mockito.any
+import org.mockito.Mockito.anyLong
+import org.mockito.Mockito.mock
+import org.mockito.Mockito.never
+import org.mockito.Mockito.verify
+import org.springframework.data.domain.PageRequest
+import org.springframework.http.HttpStatus
+import org.springframework.web.client.RestClient
+import java.time.Instant
+import java.time.LocalTime
+import java.time.temporal.ChronoUnit
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class NotificationServiceImplTest {
+    private val settingRepository = mock(NotificationSettingRepository::class.java)
+    private val deviceTokenRepository = mock(DeviceTokenRepository::class.java)
+    private val sentRepository = mock(SentNotificationRepository::class.java)
+    private val historyRepository = mock(NotificationHistoryRepository::class.java)
+    private val pushSender = mock(PushSender::class.java)
+    private val styleService = mock(AiStyleService::class.java)
+    private val properties = NotificationProperties(historyRetentionDays = 30)
+
+    // AI_BASE_URL이 비어 있어 모든 호출이 503으로 실패한다.
+    private val service =
+        NotificationServiceImpl(
+            settingRepository,
+            deviceTokenRepository,
+            sentRepository,
+            historyRepository,
+            pushSender,
+            styleService,
+            AiServiceClient(RestClient.builder(), AiServiceProperties()),
+            properties,
+        )
+
+    @Test
+    fun `AI 서비스가 실패해도 템플릿 문구로 잔소리를 보내고 이력을 저장한다`() {
+        given(settingRepository.findByMemberId(1L)).willReturn(NotificationSetting(memberId = 1L))
+        given(styleService.get(GetAiStyleReqDto(1L))).willReturn(AiStyleResDto(AiStyle.GENTLE, "부드러운 안내"))
+        given(
+            deviceTokenRepository.findAllByMemberId(1L),
+        ).willReturn(listOf(DeviceToken(memberId = 1L, token = "t", platform = Platform.IOS)))
+
+        service.sendNagging(1L, "빨래", 2)
+
+        val expectedBody = buildNaggingMessage("빨래", NotificationIntensity.MEDIUM)
+        verify(pushSender).send("t", Platform.IOS, "엄빠", expectedBody)
+
+        val captor = ArgumentCaptor.forClass(NotificationHistory::class.java)
+        verify(historyRepository).save(captureHistory(captor))
+        assertEquals(1L, captor.value.memberId)
+        assertEquals(NotificationKind.CARE, captor.value.kind)
+        assertEquals("엄빠", captor.value.title)
+        assertEquals(expectedBody, captor.value.body)
+        assertEquals("/routines", captor.value.deepLink)
+        assertNull(captor.value.readAt)
+    }
+
+    @Test
+    fun `스누즈 중에는 푸시를 생략하지만 알림 이력은 저장한다`() {
+        val snoozedSetting =
+            NotificationSetting(
+                memberId = 1L,
+                snoozeUntil = Instant.now().plusSeconds(3600),
+            )
+        given(settingRepository.findByMemberId(1L)).willReturn(snoozedSetting)
+        given(styleService.get(GetAiStyleReqDto(1L))).willReturn(AiStyleResDto(AiStyle.GENTLE, "부드러운 안내"))
+
+        service.sendNagging(1L, "빨래", 1)
+
+        verify(historyRepository).save(anyHistory())
+        verify(sentRepository).save(anySent())
+        verify(pushSender, never()).send(anyString(), anyPlatform(), anyString(), anyString())
+    }
+
+    @Test
+    fun `방해 금지 시간에는 푸시를 생략하지만 알림 이력은 저장한다`() {
+        val quietSetting =
+            NotificationSetting(
+                memberId = 1L,
+                quietHoursStart = LocalTime.MIN,
+                quietHoursEnd = LocalTime.MAX,
+            )
+        given(settingRepository.findByMemberId(1L)).willReturn(quietSetting)
+        given(styleService.get(GetAiStyleReqDto(1L))).willReturn(AiStyleResDto(AiStyle.GENTLE, "부드러운 안내"))
+
+        service.sendNagging(1L, "설거지", 0)
+
+        verify(historyRepository).save(anyHistory())
+        verify(pushSender, never()).send(anyString(), anyPlatform(), anyString(), anyString())
+    }
+
+    @Test
+    fun `알림을 끈 회원에게는 잔소리 이력도 저장하지 않는다`() {
+        given(settingRepository.findByMemberId(1L)).willReturn(NotificationSetting(memberId = 1L, enabled = false))
+
+        service.sendNagging(1L, "빨래", 1)
+
+        verify(historyRepository, never()).save(anyHistory())
+        verify(pushSender, never()).send(anyString(), anyPlatform(), anyString(), anyString())
+    }
+
+    @Test
+    fun `일반 알림 발송 시 종류와 딥링크를 포함해 이력을 저장하고 푸시를 보낸다`() {
+        given(settingRepository.findByMemberId(2L)).willReturn(NotificationSetting(memberId = 2L))
+        given(
+            deviceTokenRepository.findAllByMemberId(2L),
+        ).willReturn(listOf(DeviceToken(memberId = 2L, token = "tok", platform = Platform.ANDROID)))
+
+        service.sendNotice(
+            memberId = 2L,
+            title = "엄빠",
+            body = "부모님이 질문에 답했어요.",
+            kind = NotificationKind.FAMILY,
+            deepLink = "/family/questions/9",
+        )
+
+        val captor = ArgumentCaptor.forClass(NotificationHistory::class.java)
+        verify(historyRepository).save(captureHistory(captor))
+        assertEquals(2L, captor.value.memberId)
+        assertEquals(NotificationKind.FAMILY, captor.value.kind)
+        assertEquals("/family/questions/9", captor.value.deepLink)
+        verify(pushSender).send("tok", Platform.ANDROID, "엄빠", "부모님이 질문에 답했어요.")
+    }
+
+    @Test
+    fun `일반 알림도 스누즈 중에는 푸시를 생략하고 이력은 남긴다`() {
+        given(settingRepository.findByMemberId(2L)).willReturn(
+            NotificationSetting(memberId = 2L, snoozeUntil = Instant.now().plusSeconds(600)),
+        )
+
+        service.sendNotice(2L, "엄빠", "질문이 도착했어요.", NotificationKind.FAMILY, "/family/questions/1")
+
+        verify(historyRepository).save(anyHistory())
+        verify(pushSender, never()).send(anyString(), anyPlatform(), anyString(), anyString())
+    }
+
+    @Test
+    fun `알림 목록을 커서 없이 최신순으로 조회하고 다음 커서를 계산한다`() {
+        val now = Instant.now()
+        val rows =
+            listOf(
+                NotificationHistory(memberId = 1L, kind = NotificationKind.CARE, title = "엄빠", body = "3", createdAt = now, id = 30L),
+                NotificationHistory(memberId = 1L, kind = NotificationKind.FAMILY, title = "엄빠", body = "2", createdAt = now, id = 20L),
+                NotificationHistory(memberId = 1L, kind = NotificationKind.AI, title = "엄빠", body = "1", createdAt = now, id = 10L),
+            )
+        given(historyRepository.findAllByMemberIdOrderByIdDesc(1L, PageRequest.of(0, 3))).willReturn(rows)
+
+        val res = service.listNotifications(1L, QueryNotificationHistoryReqDto(cursor = null, size = 2))
+
+        assertEquals(listOf(30L, 20L), res.items.map { it.id })
+        assertTrue(res.hasNext)
+        assertEquals(20L, res.nextCursor)
+    }
+
+    @Test
+    fun `커서 이후 마지막 페이지면 hasNext가 false이고 nextCursor가 null이다`() {
+        val rows =
+            listOf(
+                NotificationHistory(memberId = 1L, kind = NotificationKind.ROUTINE, title = "엄빠", body = "1", id = 10L),
+            )
+        given(historyRepository.findAllByMemberIdAndIdLessThanOrderByIdDesc(1L, 20L, PageRequest.of(0, 3))).willReturn(rows)
+
+        val res = service.listNotifications(1L, QueryNotificationHistoryReqDto(cursor = 20L, size = 2))
+
+        assertEquals(listOf(10L), res.items.map { it.id })
+        assertFalse(res.hasNext)
+        assertNull(res.nextCursor)
+    }
+
+    @Test
+    fun `안 읽은 알림 수를 조회한다`() {
+        given(historyRepository.countByMemberIdAndReadAtIsNull(1L)).willReturn(5L)
+
+        val res = service.getUnreadCount(1L)
+
+        assertEquals(5L, res.unreadCount)
+    }
+
+    @Test
+    fun `알림 한 건을 읽음 처리하면 readAt이 채워진다`() {
+        val history = NotificationHistory(memberId = 1L, kind = NotificationKind.CARE, title = "엄빠", body = "빨래", id = 15L)
+        given(historyRepository.findByIdAndMemberId(15L, 1L)).willReturn(history)
+
+        val res = service.markAsRead(1L, 15L)
+
+        assertNotNull(res.readAt)
+        verify(historyRepository).save(history)
+    }
+
+    @Test
+    fun `이미 읽은 알림을 다시 읽음 처리해도 기존 readAt을 유지한다`() {
+        val alreadyReadAt = Instant.parse("2026-12-17T00:00:00Z")
+        val history =
+            NotificationHistory(
+                memberId = 1L,
+                kind = NotificationKind.CARE,
+                title = "엄빠",
+                body = "빨래",
+                readAt = alreadyReadAt,
+                id = 15L,
+            )
+        given(historyRepository.findByIdAndMemberId(15L, 1L)).willReturn(history)
+
+        val res = service.markAsRead(1L, 15L)
+
+        assertEquals(alreadyReadAt, res.readAt)
+        verify(historyRepository, never()).save(anyHistory())
+    }
+
+    @Test
+    fun `본인 소유가 아니거나 없는 알림을 읽음 처리하면 404다`() {
+        given(historyRepository.findByIdAndMemberId(99L, 1L)).willReturn(null)
+
+        val ex = assertFailsWith<ExpectedException> { service.markAsRead(1L, 99L) }
+
+        assertEquals(HttpStatus.NOT_FOUND, ex.status)
+    }
+
+    @Test
+    fun `전체 읽음 처리는 갱신된 건수를 돌려준다`() {
+        given(historyRepository.markAllAsRead(anyLong(), anyInstant())).willReturn(4)
+
+        val res = service.markAllAsRead(1L)
+
+        assertEquals(4, res.updatedCount)
+    }
+
+    @Test
+    fun `보관 기간이 지난 알림 이력을 삭제한다`() {
+        val beforeCall = Instant.now().minus(30, ChronoUnit.DAYS)
+        given(historyRepository.deleteAllByCreatedAtBefore(anyInstant())).willReturn(7)
+
+        val deleted = service.deleteExpiredHistories()
+
+        val afterCall = Instant.now().minus(30, ChronoUnit.DAYS)
+        assertEquals(7, deleted)
+        val captor = ArgumentCaptor.forClass(Instant::class.java)
+        verify(historyRepository).deleteAllByCreatedAtBefore(captureInstant(captor))
+        assertTrue(!captor.value.isBefore(beforeCall) && !captor.value.isAfter(afterCall))
+    }
+
+    @Test
+    fun `강도를 AI 서비스 숫자로 바꾼다`() {
+        assertEquals(
+            listOf(1, 2, 3),
+            NotificationIntensity.entries.map { it.toNagIntensity().value },
+        )
+    }
+
+    private fun anyString(): String {
+        any(String::class.java)
+        return ""
+    }
+
+    private fun anyPlatform(): Platform {
+        any(Platform::class.java)
+        return Platform.IOS
+    }
+
+    private fun anyInstant(): Instant {
+        any(Instant::class.java)
+        return Instant.EPOCH
+    }
+
+    private fun anyHistory(): NotificationHistory {
+        any(NotificationHistory::class.java)
+        return NotificationHistory(memberId = 0L, kind = NotificationKind.CARE, title = "", body = "")
+    }
+
+    private fun anySent(): SentNotification {
+        any(SentNotification::class.java)
+        return SentNotification(memberId = 0L, dedupKey = "")
+    }
+
+    private fun captureHistory(captor: ArgumentCaptor<NotificationHistory>): NotificationHistory {
+        captor.capture()
+        return NotificationHistory(memberId = 0L, kind = NotificationKind.CARE, title = "", body = "")
+    }
+
+    private fun captureInstant(captor: ArgumentCaptor<Instant>): Instant {
+        captor.capture()
+        return Instant.EPOCH
+    }
+}

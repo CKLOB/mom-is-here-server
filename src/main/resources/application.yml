@@ -1,0 +1,128 @@
+spring:
+  application:
+    name: mom-is-here-server
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/momishere}
+    username: ${DB_USERNAME:momishere}
+    password: ${DB_PASSWORD:momishere}
+  data:
+    redis:
+      # refresh token 저장소 (ADR 0014). 운영 준비는 docs/setup/redis.md.
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+      ssl:
+        enabled: ${REDIS_SSL_ENABLED:false}
+      # Redis가 느리거나 죽었을 때 로그인·재발급 요청이 오래 매달리지 않게 한다.
+      connect-timeout: 2s
+      timeout: 2s
+      # StringRedisTemplate으로만 쓴다. JPA 리포지토리를 Redis 리포지토리 후보로 훑지 않게 끈다.
+      repositories:
+        enabled: false
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  servlet:
+    multipart:
+      # 앱 전체 업로드 한도다. 음성(MAX_AUDIO_BYTES 10MB)과 공유 이미지(MAX_IMAGE_BYTES 5MB)는 각 도메인이 따로 확인한다.
+      max-file-size: 10MB
+      max-request-size: 11MB
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+
+ai:
+  # AI 서비스(mom-is-here-ai) 연결 (ai ADR 0002). 값은 환경 변수로만 넣는다.
+  service:
+    # 비어 있으면 AI 서비스를 쓰는 API만 503으로 응답한다.
+    base-url: ${AI_BASE_URL:}
+    service-token: ${AI_SERVICE_TOKEN:}
+    # 실시간 통화 티켓 서명 키. AI 서비스의 CALL_TICKET_SECRET과 같은 값이고 서비스 토큰과 달라야 한다. 32바이트 이상.
+    # 비어 있으면 통화 티켓 발급이 503이다.
+    call-ticket-secret: ${CALL_TICKET_SECRET:}
+    # 앱이 통화 티켓으로 붙을 AI 서비스 WebSocket 주소(wss://<AI 서비스>/v1/calls). 비어 있으면 통화 시작이 503이다.
+    call-ws-url: ${AI_CALL_WS_URL:}
+    # AI 서비스 CALL_MAX_SECONDS와 같은 값(초). 앱이 종료를 보내지 않은 통화를 서버가 닫는 기준이다.
+    call-max-duration: ${AI_CALL_MAX_SECONDS:1800}
+  # 가족 지식 색인 동기화 (ADR 0017)
+  knowledge-index:
+    # true로 띄우면 색인 전체 재구축 작업을 한 번 쌓는다. 끝나면 false로 되돌린다.
+    rebuild: ${AI_KNOWLEDGE_INDEX_REBUILD:false}
+  voice-clone:
+    # 등록한 음색(CLONED) 합성의 최근 24시간 한도. 넘으면 429다.
+    rate-limit:
+      per-requester-daily: ${VOICE_CLONE_PER_REQUESTER_DAILY:30}
+      per-owner-daily: ${VOICE_CLONE_PER_OWNER_DAILY:100}
+  chat:
+    # AI 대화 목록 보관 기간(일). 마지막 활동이 지난 대화는 목록에서 제외한다.
+    retention-days: ${AI_CHAT_RETENTION_DAYS:90}
+
+jwt:
+  secret: ${JWT_SECRET:local-development-only-secret-key-please-rotate-before-production-32bytes}
+  access-token-expiration-minutes: ${JWT_ACCESS_EXPIRATION_MINUTES:30}
+  refresh-token-expiration-days: ${JWT_REFRESH_EXPIRATION_DAYS:14}
+
+# OAuth 로그인 (ADR 0013). 값은 환경 변수로만 넣는다. 설정 방법은 docs/setup/oauth-login.md.
+# client-ids는 ID 토큰의 aud로 받아들일 값이다. 쉼표로 여러 개를 넣는다. 비어 있는 공급자로 로그인하면 503이다.
+oauth:
+  google:
+    # iOS·Android·웹 OAuth 클라이언트 ID
+    client-ids: ${GOOGLE_CLIENT_IDS:}
+  kakao:
+    # 네이티브 앱 키
+    client-ids: ${KAKAO_CLIENT_IDS:}
+    # 탈퇴할 때 연결 끊기에 쓴다. 비어 있으면 건너뛴다.
+    admin-key: ${KAKAO_ADMIN_KEY:}
+  apple:
+    # 첫 값이 앱 번들 ID다.
+    client-ids: ${APPLE_CLIENT_IDS:}
+    # 아래 셋은 탈퇴할 때 Apple 토큰 철회에 쓴다. 비어 있으면 건너뛴다.
+    team-id: ${APPLE_TEAM_ID:}
+    key-id: ${APPLE_KEY_ID:}
+    private-key: ${APPLE_PRIVATE_KEY:}
+    # refresh token을 DB에 암호화해 넣는 AES-256 키(32바이트의 base64). 비어 있으면 refresh token을 저장하지 않는다.
+    refresh-token-key: ${APPLE_REFRESH_TOKEN_KEY:}
+  # 음성 클로닝 등록 같은 민감한 작업에서 다시 로그인한 ID 토큰을 받아들이는 시간
+  reauth-max-age: ${OAUTH_REAUTH_MAX_AGE:5m}
+
+knowhow:
+  tip:
+    # 운영자 팁 검토 API(/v1/admin/tips). 운영자 권한이 아직 없어 기본은 꺼 둔다. 켜면 로그인한 모든 회원이 호출할 수 있다.
+    review-api-enabled: ${TIP_REVIEW_API_ENABLED:false}
+
+# 기상청 단기예보 공공 API (ADR 0020, docs/setup/weather.md). service-key가 비어 있으면 날씨 조회는 null을 반환한다.
+weather:
+  kma:
+    base-url: ${WEATHER_KMA_BASE_URL:https://apis.data.go.kr/1360000/VilageFcstInfoService_2.0}
+    # 공공데이터포털 일반 인증키(Decoding)
+    service-key: ${WEATHER_KMA_SERVICE_KEY:}
+    connect-timeout: ${WEATHER_KMA_CONNECT_TIMEOUT:2s}
+    read-timeout: ${WEATHER_KMA_READ_TIMEOUT:5s}
+    cache-ttl: ${WEATHER_CACHE_TTL:1h}
+
+notification:
+  # 알림 이력 보관 기간(일). 지난 이력은 정리 스케줄러가 매일 새벽 4시에 지운다.
+  history-retention-days: ${NOTIFICATION_HISTORY_RETENTION_DAYS:30}
+
+# 초대 유니버설 링크(iOS)·앱 링크(Android). 설정 방법은 docs/setup/universal-link.md.
+# 비어 있어도 서버는 정상 기동한다. 도메인이 없으면 InviteResDto.shareUrl은 null, 플랫폼 값이 없으면 각 well-known은 404다.
+app-link:
+  base-url: ${APP_LINK_BASE_URL:}
+  app-scheme: ${APP_LINK_SCHEME:ummawatda}
+  ios:
+    team-id: ${APP_LINK_IOS_TEAM_ID:${APPLE_TEAM_ID:}}
+    bundle-id: ${APP_LINK_IOS_BUNDLE_ID:}
+    store-url: ${APP_LINK_IOS_STORE_URL:}
+  android:
+    package-name: ${APP_LINK_ANDROID_PACKAGE_NAME:}
+    sha256-cert-fingerprints: ${APP_LINK_ANDROID_SHA256_FINGERPRINTS:}
+    store-url: ${APP_LINK_ANDROID_STORE_URL:}
+
+# FCM 푸시 발송 (ADR 0003, docs/setup/fcm-push.md). 비어 있으면 LoggingPushSender로 대체한다.
+fcm:
+  credentials-base64: ${FCM_CREDENTIALS_BASE64:}
+  max-retries: ${FCM_MAX_RETRIES:2}

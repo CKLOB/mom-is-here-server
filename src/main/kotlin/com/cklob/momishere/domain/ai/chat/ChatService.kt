@@ -1,0 +1,230 @@
+package com.cklob.momishere.domain.ai.chat
+
+import com.cklob.momishere.domain.ai.AiStyleService
+import com.cklob.momishere.domain.ai.GetAiStyleReqDto
+import com.cklob.momishere.domain.ai.clone.CloneService
+import com.cklob.momishere.domain.ai.clone.FindUsableProfileReqDto
+import com.cklob.momishere.domain.connect.ConnectService
+import com.cklob.momishere.global.ai.AiServiceClient
+import com.cklob.momishere.global.ai.client.infrastructure.Serializer
+import com.cklob.momishere.global.ai.client.models.ChatRequest
+import com.cklob.momishere.global.ai.client.models.Problem
+import com.cklob.momishere.global.exception.ExpectedException
+import org.springframework.data.domain.PageRequest
+import org.springframework.http.HttpStatus
+import org.springframework.http.MediaType
+import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Transactional
+import org.springframework.transaction.support.TransactionTemplate
+import org.springframework.web.client.RestClient
+import java.time.Instant
+import java.time.temporal.ChronoUnit
+
+interface ChatService {
+    /** 질문에 대한 AI 답변을 받아 질문과 답변을 함께 저장하고 답변 메시지를 돌려준다. */
+    fun send(reqDto: SendChatQuestionReqDto): ChatMessageResDto
+
+    /** 보관 기간 내 본인 대화 목록을 최근 활동 순으로 커서 기반 조회한다. */
+    fun listConversations(reqDto: ListConversationsReqDto): AiConversationListResDto
+
+    /** 본인의 대화와 메시지를 모두 삭제한다. */
+    fun deleteConversation(reqDto: DeleteConversationReqDto)
+
+    fun queryMessages(reqDto: QueryChatMessagesReqDto): List<ChatMessageResDto>
+
+    /** 본인 대화의 AI 답변 내용을 돌려준다. 다른 도메인이 AI 답변을 함께 보여줄 때 쓴다. */
+    fun findAiAnswer(reqDto: FindAiAnswerReqDto): String
+}
+
+@Service
+class ChatServiceImpl(
+    private val aiConversationRepository: AiConversationRepository,
+    private val aiMessageRepository: AiMessageRepository,
+    private val aiStyleService: AiStyleService,
+    private val cloneService: CloneService,
+    private val connectService: ConnectService,
+    private val aiServiceClient: AiServiceClient,
+    private val transactionTemplate: TransactionTemplate,
+    private val chatProperties: ChatProperties,
+) : ChatService {
+    // AI 서비스 호출은 수십 초 걸릴 수 있어 트랜잭션 밖에서 하고, 저장만 트랜잭션으로 묶는다.
+    override fun send(reqDto: SendChatQuestionReqDto): ChatMessageResDto {
+        val history =
+            reqDto.conversationId?.let {
+                checkOwner(it, reqDto.memberId)
+                aiMessageRepository.findTop20ByConversationIdOrderByIdDesc(it)
+            } ?: emptyList()
+        val style = aiStyleService.get(GetAiStyleReqDto(reqDto.memberId)).style
+        // 부모가 승인한 활성 클론의 프로필만 쓴다. 해제됐거나 동의가 철회됐으면 프로필 없이 기본 AI로 답한다.
+        val clone =
+            reqDto.cloneId
+                ?.let { cloneService.findUsableClone(FindUsableProfileReqDto(reqDto.memberId, it)) }
+                ?.let { ChatParent(it.parentId, it.profile, it.parentLabel) }
+        val parent = pickChatParent(clone, connectService.listConnections(reqDto.memberId))
+        val request = buildChatRequest(reqDto.question, history, style, parent)
+        val result = aiServiceClient.call(reqDto.memberId) { readChat(it, request) }
+        val family = parent?.profile.orEmpty()
+
+        return requireNotNull(
+            transactionTemplate.execute {
+                val now = Instant.now()
+                val usedCloneId = reqDto.cloneId.takeIf { request.parentProfile != null }
+                val title = buildConversationTitle(reqDto.question)
+                val preview = buildMessagePreview(result.answer)
+                val conversation =
+                    reqDto.conversationId?.let { id ->
+                        val existing =
+                            aiConversationRepository.findByIdAndMemberId(id, reqDto.memberId)
+                                ?: throw ExpectedException("대화를 찾을 수 없습니다.", HttpStatus.NOT_FOUND)
+                        existing.recordActivity(
+                            questionTitle = title,
+                            lastMessagePreview = preview,
+                            lastMessageAt = now,
+                            cloneId = usedCloneId,
+                        )
+                        aiConversationRepository.save(existing)
+                    } ?: aiConversationRepository.save(
+                        AiConversation(
+                            memberId = reqDto.memberId,
+                            title = title,
+                            lastMessagePreview = preview,
+                            lastMessageAt = now,
+                            cloneId = usedCloneId,
+                            createdAt = now,
+                        ),
+                    )
+                val conversationId = requireNotNull(conversation.id)
+                aiMessageRepository.save(
+                    AiMessage(conversationId = conversationId, role = ChatRole.USER, content = reqDto.question, createdAt = now),
+                )
+                aiMessageRepository
+                    .save(
+                        AiMessage(
+                            conversationId = conversationId,
+                            role = ChatRole.ASSISTANT,
+                            content = result.answer,
+                            sources = toChatSources(result.done),
+                            familySources = citedFamilySources(family, result.done),
+                            cloneId = usedCloneId,
+                            suggestedTasks = result.done.taskCandidates.map { SuggestedTask(it.title, it.dueHint) },
+                            askParent = result.done.askParent?.let { AskParentSuggestion(it.question, it.reason) },
+                            createdAt = now,
+                        ),
+                    ).toResDto(setOfNotNull(usedCloneId))
+            },
+        )
+    }
+
+    // SSE를 done까지 읽고 앱에는 동기 JSON으로 답한다. 스트림 도중 error 이벤트는 HTTP 오류와 같은 규칙으로 바꾼다.
+    private fun readChat(
+        client: RestClient,
+        request: ChatRequest,
+    ): ChatStreamResult =
+        requireNotNull(
+            client
+                .post()
+                .uri("/v1/chat")
+                .contentType(MediaType.APPLICATION_JSON)
+                .accept(MediaType.TEXT_EVENT_STREAM)
+                .body(request)
+                .exchange { _, response ->
+                    if (response.statusCode.isError) {
+                        val problem = runCatching { response.bodyTo(Problem::class.java) }.getOrNull()
+                        throw aiServiceClient.toException(response.statusCode.value(), problem)
+                    }
+                    response.body.bufferedReader().use {
+                        readChatStream(
+                            it,
+                            Serializer.jacksonObjectMapper,
+                            { problem -> aiServiceClient.toException(problem.status, problem) },
+                            ::invalidChatResponse,
+                        )
+                    }
+                },
+        )
+
+    @Transactional(readOnly = true)
+    override fun listConversations(reqDto: ListConversationsReqDto): AiConversationListResDto {
+        val cursor = decodeConversationCursor(reqDto.cursor)
+        val retentionDays = chatProperties.retentionDays.coerceAtLeast(1)
+        val cutoff = Instant.now().minus(retentionDays, ChronoUnit.DAYS)
+        val pageable = PageRequest.of(0, reqDto.size + 1)
+        val fetched =
+            if (cursor == null) {
+                aiConversationRepository.findRecentByMemberId(reqDto.memberId, cutoff, pageable)
+            } else {
+                aiConversationRepository.findRecentByMemberIdBeforeCursor(
+                    memberId = reqDto.memberId,
+                    cutoff = cutoff,
+                    cursorAt = cursor.lastMessageAt,
+                    cursorId = cursor.conversationId,
+                    pageable = pageable,
+                )
+            }
+        val hasNext = fetched.size > reqDto.size
+        val page = fetched.take(reqDto.size)
+        val usableCloneIds = findUsableCloneIds(reqDto.memberId, page.mapNotNull { it.cloneId })
+        val items = page.map { it.toSummaryResDto(usableCloneIds) }
+        val nextCursor =
+            if (hasNext) {
+                items.lastOrNull()?.let { encodeConversationCursor(it.lastMessageAt, it.conversationId) }
+            } else {
+                null
+            }
+        return AiConversationListResDto(
+            items = items,
+            nextCursor = nextCursor,
+            hasNext = hasNext,
+        )
+    }
+
+    @Transactional
+    override fun deleteConversation(reqDto: DeleteConversationReqDto) {
+        val conversation =
+            aiConversationRepository.findByIdAndMemberId(reqDto.conversationId, reqDto.memberId)
+                ?: throw ExpectedException("대화를 찾을 수 없습니다.", HttpStatus.NOT_FOUND)
+        aiMessageRepository.deleteAllByConversationId(requireNotNull(conversation.id))
+        aiConversationRepository.delete(conversation)
+    }
+
+    @Transactional(readOnly = true)
+    override fun queryMessages(reqDto: QueryChatMessagesReqDto): List<ChatMessageResDto> {
+        checkOwner(reqDto.conversationId, reqDto.memberId)
+        val messages = aiMessageRepository.findAllByConversationIdOrderByIdAsc(reqDto.conversationId)
+        // 해제됐거나 동의가 철회된 클론은 프로필이 빈 목록이라 가족 출처를 가린다.
+        val usableCloneIds = findUsableCloneIds(reqDto.memberId, messages.mapNotNull { it.cloneId })
+        return messages.map { it.toResDto(usableCloneIds) }
+    }
+
+    private fun findUsableCloneIds(
+        memberId: Long,
+        cloneIds: List<Long>,
+    ): Set<Long> =
+        cloneIds
+            .distinct()
+            .filter { cloneService.findUsableProfile(FindUsableProfileReqDto(memberId, it)).isNotEmpty() }
+            .toSet()
+
+    @Transactional(readOnly = true)
+    override fun findAiAnswer(reqDto: FindAiAnswerReqDto): String {
+        val message =
+            aiMessageRepository
+                .findById(reqDto.messageId)
+                .filter { it.role == ChatRole.ASSISTANT }
+                .orElseThrow { ExpectedException("AI 답변을 찾을 수 없습니다.", HttpStatus.NOT_FOUND) }
+        if (!aiConversationRepository.existsByIdAndMemberId(message.conversationId, reqDto.memberId)) {
+            throw ExpectedException("AI 답변을 찾을 수 없습니다.", HttpStatus.NOT_FOUND)
+        }
+        return message.content
+    }
+
+    // 다른 사용자의 대화는 있는지도 드러내지 않도록 404로 응답한다.
+    private fun checkOwner(
+        conversationId: Long,
+        memberId: Long,
+    ) {
+        if (!aiConversationRepository.existsByIdAndMemberId(conversationId, memberId)) {
+            throw ExpectedException("대화를 찾을 수 없습니다.", HttpStatus.NOT_FOUND)
+        }
+    }
+}

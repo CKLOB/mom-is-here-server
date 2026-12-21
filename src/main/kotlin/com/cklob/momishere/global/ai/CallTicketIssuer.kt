@@ -1,0 +1,91 @@
+package com.cklob.momishere.global.ai
+
+import com.cklob.momishere.global.ai.client.infrastructure.Serializer
+import com.cklob.momishere.global.ai.client.models.CallContext
+import com.cklob.momishere.global.ai.client.models.CallTicket
+import com.cklob.momishere.global.ai.client.models.ChatTurn
+import com.cklob.momishere.global.exception.ExpectedException
+import com.fasterxml.jackson.databind.node.ArrayNode
+import com.fasterxml.jackson.databind.node.ObjectNode
+import io.jsonwebtoken.Jwts
+import io.jsonwebtoken.security.Keys
+import org.slf4j.LoggerFactory
+import org.springframework.http.HttpStatus
+import org.springframework.stereotype.Component
+import java.math.BigDecimal
+import java.security.MessageDigest
+import java.time.Clock
+import java.time.Instant
+import java.util.HexFormat
+import java.util.UUID
+
+/** 앱에 줄 통화 티켓과, 앱이 연결 직후 그대로 보낼 맥락 문자열. */
+data class IssuedCallTicket(
+    val ticket: String,
+    val context: String,
+    val expiresAt: Instant,
+)
+
+/**
+ * AI 서비스 `/v1/calls` WebSocket 통화 티켓을 발급한다 (ai ADR 0002 §2, ai docs/api/calls-websocket.md).
+ *
+ * HS256 JWT이고 클레임은 생성 모델 `CallTicket`이다. `ctxHash`는 `context` 문자열 UTF-8 바이트의 SHA-256이라,
+ * 앱은 `context`를 다시 직렬화하지 않고 그대로 첫 메시지로 보내야 한다. `persona`는 통화 페르소나이고, `voiceId`는 동의받은 복제 음색일 때만 넣는다. 1회용(jti) 검사는 AI 서비스가 한다.
+ * CALL_TICKET_SECRET이 비어 있으면 503이다.
+ */
+@Component
+class CallTicketIssuer(
+    private val properties: AiServiceProperties,
+    private val clock: Clock = Clock.systemUTC(),
+) {
+    private val log = LoggerFactory.getLogger(javaClass)
+
+    private val key =
+        properties.callTicketSecret.takeIf { it.isNotBlank() }?.let {
+            // AI 서비스는 비밀의 UTF-8 바이트로 검증한다. HS256 키는 32바이트 이상이어야 한다.
+            check(it.toByteArray().size >= MIN_SECRET_BYTES) { "CALL_TICKET_SECRET must be at least $MIN_SECRET_BYTES bytes" }
+            Keys.hmacShaKeyFor(it.toByteArray())
+        }
+
+    fun issue(
+        userId: Long,
+        callSessionId: String,
+        context: CallContext,
+        persona: CallTicket.Persona?,
+        voiceId: String?,
+    ): IssuedCallTicket {
+        val signingKey =
+            key ?: run {
+                log.warn("CALL_TICKET_SECRET is not set")
+                throw ExpectedException("통화를 잠시 사용할 수 없습니다. 잠시 후 다시 시도해 주세요.", HttpStatus.SERVICE_UNAVAILABLE)
+            }
+        // 생성 Serializer는 null 필드를 뺀다. AI의 CallContext.history는 null을 받지 않는다.
+        val contextNode = Serializer.jacksonObjectMapper.valueToTree<ObjectNode>(context)
+        contextNode.set<ArrayNode>("history", Serializer.jacksonObjectMapper.valueToTree(context.history ?: emptyList<ChatTurn>()))
+        val contextJson = Serializer.jacksonObjectMapper.writeValueAsString(contextNode)
+        val expiresAt = clock.instant().plus(properties.callTicketTtl)
+        val claims =
+            CallTicket(
+                sub = userId.toString(),
+                sid = callSessionId,
+                jti = UUID.randomUUID().toString(),
+                exp = BigDecimal.valueOf(expiresAt.epochSecond),
+                ctxHash = sha256Hex(contextJson),
+                persona = persona,
+                voiceId = voiceId,
+            )
+        val ticket =
+            Jwts
+                .builder()
+                .content(Serializer.jacksonObjectMapper.writeValueAsBytes(claims))
+                .signWith(signingKey, Jwts.SIG.HS256)
+                .compact()
+        return IssuedCallTicket(ticket = ticket, context = contextJson, expiresAt = expiresAt)
+    }
+
+    private fun sha256Hex(text: String): String = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.toByteArray()))
+
+    private companion object {
+        const val MIN_SECRET_BYTES = 32
+    }
+}

@@ -1,0 +1,18 @@
+package com.cklob.momishere.domain.ai.call
+
+import com.cklob.momishere.domain.routine.RoutineResDto
+
+/** AI 엄빠 실시간 통화. 음성은 앱과 AI 서비스 `/v1/calls` WebSocket이 직접 주고받고, 서버는 통화 맥락·티켓·지표만 다룬다. */
+interface AiCallService {
+    /** 통화 맥락(말투·승인한 부모 프로필·가족 범위)을 만들고 통화 기록을 연 뒤, 앱이 AI 서비스에 붙을 티켓을 발급한다. */
+    fun start(reqDto: StartAiCallReqDto): AiCallStartResDto
+
+    /** 앱이 AI 서비스 메시지에서 모은 응답 지연·발화 중단 수를 기록하고 통화를 닫는다. 이미 닫힌 통화면 기록을 바꾸지 않는다. */
+    fun end(reqDto: EndAiCallReqDto): AiCallResDto
+
+    /** 통화 중 AI가 제안하고 사용자가 앱에서 확인한 작업을 루틴으로 저장한다. */
+    fun registerTask(reqDto: RegisterCallTaskReqDto): RoutineResDto
+
+    /** 최대 통화 시간이 지났는데 열려 있는 통화를 자동 종료로 닫고, 닫은 수를 돌려준다. */
+    fun endStaleCalls(): Int
+}

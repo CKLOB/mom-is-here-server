@@ -1,0 +1,257 @@
+package com.cklob.momishere.domain.calendar
+
+import com.cklob.momishere.domain.pattern.CycleSource
+import com.cklob.momishere.domain.routine.RoutineCategory
+import com.cklob.momishere.domain.routine.RoutineResDto
+import com.cklob.momishere.global.exception.ExpectedException
+import org.springframework.http.HttpStatus
+import java.time.Instant
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.ZoneId
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class CalendarSupportTest {
+    private val zone = ZoneId.of("Asia/Seoul")
+
+    @Test
+    fun `연동을 켰고 동의도 있으면 연동된 상태다`() {
+        assertTrue(isCalendarIntegrated(syncEnabled = true, consentAgreed = true))
+    }
+
+    @Test
+    fun `연동을 껐으면 동의가 있어도 연동된 상태가 아니다`() {
+        assertFalse(isCalendarIntegrated(syncEnabled = false, consentAgreed = true))
+    }
+
+    @Test
+    fun `동의가 없으면 연동을 켰어도 연동된 상태가 아니다`() {
+        assertFalse(isCalendarIntegrated(syncEnabled = true, consentAgreed = false))
+    }
+
+    @Test
+    fun `연동을 끄고 동의도 없으면 당연히 연동된 상태가 아니다`() {
+        assertFalse(isCalendarIntegrated(syncEnabled = false, consentAgreed = false))
+    }
+
+    @Test
+    fun `조회 범위는 기준 월 전후 12개월까지 허용하고 13개월부터 거절한다`() {
+        val reference = YearMonth.of(2026, 12)
+
+        assertTrue(isWithinMonthRange(YearMonth.of(2025, 12), reference))
+        assertTrue(isWithinMonthRange(YearMonth.of(2026, 12), reference))
+        assertTrue(isWithinMonthRange(YearMonth.of(2027, 12), reference))
+
+        assertFalse(isWithinMonthRange(YearMonth.of(2025, 11), reference))
+        assertFalse(isWithinMonthRange(YearMonth.of(2028, 1), reference))
+    }
+
+    @Test
+    fun `월이 1에서 12 범위를 벗어나면 400 예외를 던진다`() {
+        val ex = assertFailsWith<ExpectedException> { resolveTargetYearMonth(2026, 13) }
+        assertEquals(HttpStatus.BAD_REQUEST, ex.status)
+    }
+
+    @Test
+    fun `기준 예정일이 해당 월 안에 있으면 주기만큼 반복해 월말까지 계산한다`() {
+        val routine =
+            routine(
+                id = 1L,
+                name = "빨래",
+                cycleDays = 7,
+                lastCompletedAt = atSeoul(2026, 11, 27),
+                nextDueAt = atSeoul(2026, 12, 4),
+            )
+
+        val dueDates = calculateChoreDueDatesInMonth(routine, YearMonth.of(2026, 12), zone)
+
+        assertEquals(
+            listOf(
+                LocalDate.of(2026, 12, 4),
+                LocalDate.of(2026, 12, 11),
+                LocalDate.of(2026, 12, 18),
+                LocalDate.of(2026, 12, 25),
+            ),
+            dueDates,
+        )
+    }
+
+    @Test
+    fun `기준 예정일이 이전 달에 있으면 주기를 더해 해당 월의 예정일을 계산한다`() {
+        val routine =
+            routine(
+                id = 1L,
+                name = "분리수거",
+                cycleDays = 7,
+                lastCompletedAt = atSeoul(2026, 11, 1),
+                nextDueAt = atSeoul(2026, 11, 8),
+            )
+
+        val dueDates = calculateChoreDueDatesInMonth(routine, YearMonth.of(2026, 12), zone)
+
+        assertEquals(
+            listOf(
+                LocalDate.of(2026, 12, 6),
+                LocalDate.of(2026, 12, 13),
+                LocalDate.of(2026, 12, 20),
+                LocalDate.of(2026, 12, 27),
+            ),
+            dueDates,
+        )
+    }
+
+    @Test
+    fun `기준 예정일이 조회 월 이후라면 과거로 역산하지 않는다`() {
+        val routine =
+            routine(
+                id = 1L,
+                name = "청소",
+                cycleDays = 7,
+                lastCompletedAt = atSeoul(2026, 12, 15),
+                nextDueAt = atSeoul(2026, 12, 22),
+            )
+
+        val dueDates = calculateChoreDueDatesInMonth(routine, YearMonth.of(2026, 11), zone)
+
+        assertEquals(emptyList(), dueDates)
+    }
+
+    @Test
+    fun `미루기로 nextDueAt이 밀렸으면 변경된 nextDueAt을 기준으로 계산한다`() {
+        val routine =
+            routine(
+                id = 1L,
+                name = "빨래",
+                cycleDays = 10,
+                lastCompletedAt = atSeoul(2026, 12, 1),
+                nextDueAt = atSeoul(2026, 12, 13),
+            )
+
+        val dueDates = calculateChoreDueDatesInMonth(routine, YearMonth.of(2026, 12), zone)
+
+        assertEquals(
+            listOf(
+                LocalDate.of(2026, 12, 13),
+                LocalDate.of(2026, 12, 23),
+            ),
+            dueDates,
+        )
+    }
+
+    @Test
+    fun `nextDueAt이 없고 lastCompletedAt과 cycleDays만 있으면 둘로 예정일을 계산한다`() {
+        val routine =
+            routine(
+                id = 1L,
+                name = "환기",
+                cycleDays = 15,
+                lastCompletedAt = atSeoul(2026, 12, 1),
+                nextDueAt = null,
+            )
+
+        val dueDates = calculateChoreDueDatesInMonth(routine, YearMonth.of(2026, 12), zone)
+
+        assertEquals(
+            listOf(
+                LocalDate.of(2026, 12, 16),
+                LocalDate.of(2026, 12, 31),
+            ),
+            dueDates,
+        )
+    }
+
+    @Test
+    fun `주기와 예정일이 모두 없으면 빈 목록을 돌려준다`() {
+        val routine =
+            routine(
+                id = 1L,
+                name = "미확정 루틴",
+                cycleDays = null,
+                lastCompletedAt = atSeoul(2026, 12, 1),
+                nextDueAt = null,
+            )
+
+        assertEquals(emptyList(), calculateChoreDueDatesInMonth(routine, YearMonth.of(2026, 12), zone))
+    }
+
+    @Test
+    fun `주기가 길어 조회 월을 건너뛰면 빈 목록을 돌려준다`() {
+        val routine =
+            routine(
+                id = 1L,
+                name = "필터 교체",
+                cycleDays = 60,
+                lastCompletedAt = atSeoul(2026, 9, 3),
+                nextDueAt = atSeoul(2026, 11, 2),
+            )
+
+        assertEquals(emptyList(), calculateChoreDueDatesInMonth(routine, YearMonth.of(2026, 12), zone))
+    }
+
+    @Test
+    fun `일정과 집안일을 날짜별로 묶고 빈 날은 생략하며 날짜 오름차순으로 정렬한다`() {
+        val event1 =
+            CalendarEventResDto(
+                id = 2L,
+                title = "저녁 약속",
+                startAt = atSeoul(2026, 12, 10, 19),
+                endAt = atSeoul(2026, 12, 10, 21),
+            )
+        val event2 =
+            CalendarEventResDto(
+                id = 1L,
+                title = "치과",
+                startAt = atSeoul(2026, 12, 10, 10),
+                endAt = atSeoul(2026, 12, 10, 11),
+            )
+        val routine =
+            routine(
+                id = 5L,
+                name = "분리수거",
+                cycleDays = 20,
+                lastCompletedAt = atSeoul(2026, 11, 20),
+                nextDueAt = atSeoul(2026, 12, 10),
+            )
+
+        val days = assembleCalendarDays(YearMonth.of(2026, 12), listOf(event1, event2), listOf(routine), zone)
+
+        assertEquals(listOf(LocalDate.of(2026, 12, 10), LocalDate.of(2026, 12, 30)), days.map { it.date })
+        assertEquals(listOf(1L, 2L), days[0].events.map { it.id })
+        assertEquals(listOf(5L), days[0].chores.map { it.routineId })
+        assertEquals(emptyList(), days[1].events)
+        assertEquals(listOf(5L), days[1].chores.map { it.routineId })
+    }
+
+    private fun routine(
+        id: Long,
+        name: String,
+        cycleDays: Int?,
+        lastCompletedAt: Instant?,
+        nextDueAt: Instant?,
+    ) = RoutineResDto(
+        id = id,
+        name = name,
+        category = RoutineCategory.LAUNDRY,
+        cycleDays = cycleDays,
+        source = CycleSource.OBSERVED,
+        lastCompletedAt = lastCompletedAt,
+        nextDueAt = nextDueAt,
+        createdAt = atSeoul(2026, 1, 1),
+    )
+
+    private fun atSeoul(
+        year: Int,
+        month: Int,
+        day: Int,
+        hour: Int = 9,
+    ): Instant =
+        LocalDate
+            .of(year, month, day)
+            .atTime(hour, 0)
+            .atZone(zone)
+            .toInstant()
+}
