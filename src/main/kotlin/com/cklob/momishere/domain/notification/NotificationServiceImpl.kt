@@ -80,6 +80,17 @@ class NotificationServiceImpl(
     }
 
     @Transactional
+    override fun deleteDeviceToken(
+        memberId: Long,
+        token: String,
+    ) {
+        deviceTokenRepository
+            .findByToken(token)
+            ?.takeIf { it.memberId == memberId }
+            ?.let { deviceTokenRepository.delete(it) }
+    }
+
+    @Transactional
     override fun sendNagging(
         memberId: Long,
         activityKey: String,
