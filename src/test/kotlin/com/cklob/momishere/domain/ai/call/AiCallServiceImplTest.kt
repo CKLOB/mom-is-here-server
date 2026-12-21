@@ -8,6 +8,7 @@ import com.cklob.momishere.domain.ai.persona.AiPersonaIdReqDto
 import com.cklob.momishere.domain.ai.persona.AiPersonaPromptData
 import com.cklob.momishere.domain.ai.persona.AiPersonaService
 import com.cklob.momishere.domain.ai.voiceclone.VoiceCloneService
+import com.cklob.momishere.domain.checkincall.CheckInCallService
 import com.cklob.momishere.domain.connect.ConnectService
 import com.cklob.momishere.domain.routine.RoutineService
 import com.cklob.momishere.global.ai.AiServiceProperties
@@ -35,6 +36,7 @@ class AiCallServiceImplTest {
     private val aiPersonaService = mock(AiPersonaService::class.java)
     private val connectService = mock(ConnectService::class.java)
     private val voiceCloneService = mock(VoiceCloneService::class.java)
+    private val checkInCallService = mock(CheckInCallService::class.java)
     private val properties =
         AiServiceProperties(
             callWsUrl = "wss://ai.test/v1/calls",
@@ -54,6 +56,7 @@ class AiCallServiceImplTest {
             aiPersonaService = aiPersonaService,
             connectService = connectService,
             voiceCloneService = voiceCloneService,
+            checkInCallService = checkInCallService,
             callTicketIssuer = callTicketIssuer,
             properties = properties,
             transactionTemplate = transactionTemplate,

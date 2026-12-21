@@ -109,7 +109,7 @@ class NotificationServiceImpl(
         sentNotificationRepository.save(SentNotification(memberId = memberId, dedupKey = dedupKey, sentAt = now))
 
         if (!isPushSuppressed(setting, now)) {
-            deviceTokenRepository.findAllByMemberId(memberId).forEach {
+            deviceTokenRepository.findAllByMemberIdAndPlatformIn(memberId, STANDARD_PUSH_PLATFORMS).forEach {
                 pushSender.send(it.token, it.platform, DEFAULT_TITLE, message)
             }
         }
@@ -137,7 +137,7 @@ class NotificationServiceImpl(
             ),
         )
         if (!isPushSuppressed(setting, now)) {
-            deviceTokenRepository.findAllByMemberId(memberId).forEach {
+            deviceTokenRepository.findAllByMemberIdAndPlatformIn(memberId, STANDARD_PUSH_PLATFORMS).forEach {
                 pushSender.send(it.token, it.platform, title, body)
             }
         }
@@ -240,6 +240,7 @@ class NotificationServiceImpl(
     private companion object {
         const val DEFAULT_TITLE = "엄빠"
         const val NAGGING_DEEP_LINK = "/routines"
+        val STANDARD_PUSH_PLATFORMS = listOf(Platform.ANDROID, Platform.IOS)
 
         // 매시 스케줄러가 회원 수만큼 밀리지 않게 짧게 기다리고 템플릿 문구로 대체한다.
         val AI_READ_TIMEOUT: Duration = Duration.ofSeconds(10)

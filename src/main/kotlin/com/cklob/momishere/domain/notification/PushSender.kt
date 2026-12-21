@@ -8,4 +8,11 @@ interface PushSender {
         title: String,
         body: String,
     )
+
+    /** 알림 배너 없이 앱이 직접 처리하는 데이터 전용 메시지(예: Android 안부 전화 수신 화면)를 보낸다. */
+    fun sendData(
+        token: String,
+        platform: Platform,
+        data: Map<String, String>,
+    )
 }

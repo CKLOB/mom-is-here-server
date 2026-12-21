@@ -32,7 +32,32 @@ class FcmPushSender(
         title: String,
         body: String,
     ) {
+        if (platform == Platform.IOS_VOIP) {
+            log.warn("Ignoring IOS_VOIP token in FcmPushSender.send")
+            return
+        }
         val message = buildMessage(token, platform, title, body)
+        sendWithRetry(token, platform, message)
+    }
+
+    override fun sendData(
+        token: String,
+        platform: Platform,
+        data: Map<String, String>,
+    ) {
+        if (platform == Platform.IOS_VOIP) {
+            log.warn("Ignoring IOS_VOIP token in FcmPushSender.sendData")
+            return
+        }
+        val message = buildDataMessage(token, platform, data)
+        sendWithRetry(token, platform, message)
+    }
+
+    private fun sendWithRetry(
+        token: String,
+        platform: Platform,
+        message: Message,
+    ) {
         val maxRetries = properties.maxRetries.coerceAtLeast(0)
         val baseBackoffMillis = properties.retryBackoffMillis.coerceAtLeast(0L)
 
@@ -111,6 +136,29 @@ class FcmPushSender(
                                 .build(),
                         ).build(),
                 )
+            Platform.IOS_VOIP ->
+                throw IllegalArgumentException("IOS_VOIP tokens must be sent via VoipPushSender")
+        }
+        return builder.build()
+    }
+
+    internal fun buildDataMessage(
+        token: String,
+        platform: Platform,
+        data: Map<String, String>,
+    ): Message {
+        val builder =
+            Message
+                .builder()
+                .setToken(token)
+                .putAllData(data)
+        if (platform == Platform.ANDROID) {
+            builder.setAndroidConfig(
+                AndroidConfig
+                    .builder()
+                    .setPriority(AndroidConfig.Priority.HIGH)
+                    .build(),
+            )
         }
         return builder.build()
     }

@@ -18,4 +18,12 @@ class LoggingPushSender : PushSender {
     ) {
         log.info("[push:{}] token={} title={} body={}", platform, token, title, body)
     }
+
+    override fun sendData(
+        token: String,
+        platform: Platform,
+        data: Map<String, String>,
+    ) {
+        log.info("[push-data:{}] token={} data={}", platform, token, data)
+    }
 }

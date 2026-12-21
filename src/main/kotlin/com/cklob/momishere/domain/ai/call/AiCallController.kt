@@ -34,7 +34,14 @@ class AiCallController(
         @Valid @RequestBody reqDto: StartAiCallBodyReqDto,
     ): AiCallStartResDto =
         aiCallService.start(
-            StartAiCallReqDto(memberId, requireNotNull(reqDto.persona), reqDto.cloneId, reqDto.voiceOwnerId, reqDto.personaId),
+            StartAiCallReqDto(
+                memberId = memberId,
+                persona = requireNotNull(reqDto.persona),
+                cloneId = reqDto.cloneId,
+                voiceOwnerId = reqDto.voiceOwnerId,
+                personaId = reqDto.personaId,
+                checkInCallId = reqDto.checkInCallId,
+            ),
         )
 
     @Operation(summary = "AI 엄빠 통화 종료", description = "AI 서비스가 보낸 턴별 Latency와 발화 중단(Interrupt) 수를 앱이 모아 기록하고 통화를 닫습니다.")

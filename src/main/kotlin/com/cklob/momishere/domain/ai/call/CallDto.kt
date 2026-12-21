@@ -17,6 +17,8 @@ data class StartAiCallBodyReqDto(
     val voiceOwnerId: Long? = null,
     @Schema(description = "통화에 쓸 사용자 지정 AI 페르소나 ID입니다. 본인 페르소나가 아니면 404입니다.")
     val personaId: Long? = null,
+    @Schema(description = "수락할 안부 전화 요청 ID입니다. 지정하면 해당 요청을 ACCEPTED로 전환하고 생성된 통화와 연결합니다.")
+    val checkInCallId: Long? = null,
 )
 
 data class StartAiCallReqDto(
@@ -25,6 +27,7 @@ data class StartAiCallReqDto(
     val cloneId: Long? = null,
     val voiceOwnerId: Long? = null,
     val personaId: Long? = null,
+    val checkInCallId: Long? = null,
 )
 
 data class AiCallStartResDto(
