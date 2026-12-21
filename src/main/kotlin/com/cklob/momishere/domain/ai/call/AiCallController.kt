@@ -39,6 +39,7 @@ class AiCallController(
                 persona = requireNotNull(reqDto.persona),
                 cloneId = reqDto.cloneId,
                 voiceOwnerId = reqDto.voiceOwnerId,
+                personaId = reqDto.personaId,
                 checkInCallId = reqDto.checkInCallId,
             ),
         )

@@ -4,6 +4,8 @@ import com.cklob.momishere.domain.ai.AiStyleService
 import com.cklob.momishere.domain.ai.GetAiStyleReqDto
 import com.cklob.momishere.domain.ai.clone.CloneService
 import com.cklob.momishere.domain.ai.clone.FindUsableProfileReqDto
+import com.cklob.momishere.domain.ai.persona.AiPersonaIdReqDto
+import com.cklob.momishere.domain.ai.persona.AiPersonaService
 import com.cklob.momishere.domain.connect.ConnectService
 import com.cklob.momishere.global.ai.AiServiceClient
 import com.cklob.momishere.global.ai.client.infrastructure.Serializer
@@ -42,6 +44,7 @@ class ChatServiceImpl(
     private val aiMessageRepository: AiMessageRepository,
     private val aiStyleService: AiStyleService,
     private val cloneService: CloneService,
+    private val aiPersonaService: AiPersonaService,
     private val connectService: ConnectService,
     private val aiServiceClient: AiServiceClient,
     private val transactionTemplate: TransactionTemplate,
@@ -54,14 +57,15 @@ class ChatServiceImpl(
                 checkOwner(it, reqDto.memberId)
                 aiMessageRepository.findTop20ByConversationIdOrderByIdDesc(it)
             } ?: emptyList()
-        val style = aiStyleService.get(GetAiStyleReqDto(reqDto.memberId)).style
+        val persona = reqDto.personaId?.let { aiPersonaService.findOwnedForPrompt(AiPersonaIdReqDto(reqDto.memberId, it)) }
+        val style = persona?.tonePreset ?: aiStyleService.get(GetAiStyleReqDto(reqDto.memberId)).style
         // 부모가 승인한 활성 클론의 프로필만 쓴다. 해제됐거나 동의가 철회됐으면 프로필 없이 기본 AI로 답한다.
         val clone =
             reqDto.cloneId
                 ?.let { cloneService.findUsableClone(FindUsableProfileReqDto(reqDto.memberId, it)) }
                 ?.let { ChatParent(it.parentId, it.profile, it.parentLabel) }
         val parent = pickChatParent(clone, connectService.listConnections(reqDto.memberId))
-        val request = buildChatRequest(reqDto.question, history, style, parent)
+        val request = buildChatRequest(reqDto.question, history, style, parent, persona?.toCustomPersona())
         val result = aiServiceClient.call(reqDto.memberId) { readChat(it, request) }
         val family = parent?.profile.orEmpty()
 

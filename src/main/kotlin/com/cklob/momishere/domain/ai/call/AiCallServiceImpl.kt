@@ -5,6 +5,8 @@ import com.cklob.momishere.domain.ai.GetAiStyleReqDto
 import com.cklob.momishere.domain.ai.clone.CloneService
 import com.cklob.momishere.domain.ai.clone.FindUsableProfileReqDto
 import com.cklob.momishere.domain.ai.clone.ListClonesReqDto
+import com.cklob.momishere.domain.ai.persona.AiPersonaIdReqDto
+import com.cklob.momishere.domain.ai.persona.AiPersonaService
 import com.cklob.momishere.domain.ai.voiceclone.VoiceCloneService
 import com.cklob.momishere.domain.checkincall.CheckInCallService
 import com.cklob.momishere.domain.connect.ConnectService
@@ -31,6 +33,7 @@ class AiCallServiceImpl(
     private val aiStyleService: AiStyleService,
     private val routineService: RoutineService,
     private val cloneService: CloneService,
+    private val aiPersonaService: AiPersonaService,
     private val connectService: ConnectService,
     private val voiceCloneService: VoiceCloneService,
     private val checkInCallService: CheckInCallService,
@@ -48,13 +51,16 @@ class AiCallServiceImpl(
                 log.warn("AI_CALL_WS_URL is not set")
                 throw ExpectedException("통화를 잠시 사용할 수 없습니다. 잠시 후 다시 시도해 주세요.", HttpStatus.SERVICE_UNAVAILABLE)
             }
+        val customPersona = reqDto.personaId?.let { aiPersonaService.findOwnedForPrompt(AiPersonaIdReqDto(reqDto.memberId, it)) }
+        val style = customPersona?.tonePreset ?: aiStyleService.get(GetAiStyleReqDto(reqDto.memberId)).style
         val profile =
             reqDto.cloneId?.let { cloneService.findUsableProfile(FindUsableProfileReqDto(reqDto.memberId, it)) } ?: emptyList()
         val context =
             CallContext(
-                style = aiStyleService.get(GetAiStyleReqDto(reqDto.memberId)).style.toCallStyle(),
+                style = style.toCallStyle(),
                 parentProfile = toParentProfile(reqDto.persona, profile),
                 familyId = findFamilyParentId(reqDto.memberId, reqDto.cloneId.takeIf { profile.isNotEmpty() })?.toString(),
+                customPersona = customPersona?.toCustomPersona(),
             )
         val voiceId = reqDto.voiceOwnerId?.let { voiceCloneService.findCallVoiceId(reqDto.memberId, it) }
         val (call, issued) =

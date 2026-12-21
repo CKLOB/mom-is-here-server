@@ -1,0 +1,108 @@
+package com.cklob.momishere.domain.ai.call
+
+import com.cklob.momishere.domain.ai.AiStyle
+import com.cklob.momishere.domain.ai.AiStyleService
+import com.cklob.momishere.domain.ai.GetAiStyleReqDto
+import com.cklob.momishere.domain.ai.clone.CloneService
+import com.cklob.momishere.domain.ai.persona.AiPersonaIdReqDto
+import com.cklob.momishere.domain.ai.persona.AiPersonaPromptData
+import com.cklob.momishere.domain.ai.persona.AiPersonaService
+import com.cklob.momishere.domain.ai.voiceclone.VoiceCloneService
+import com.cklob.momishere.domain.checkincall.CheckInCallService
+import com.cklob.momishere.domain.connect.ConnectService
+import com.cklob.momishere.domain.routine.RoutineService
+import com.cklob.momishere.global.ai.AiServiceProperties
+import com.cklob.momishere.global.ai.CallTicketIssuer
+import com.cklob.momishere.global.ai.client.infrastructure.Serializer
+import com.cklob.momishere.global.exception.ExpectedException
+import org.mockito.BDDMockito.given
+import org.mockito.Mockito.any
+import org.mockito.Mockito.mock
+import org.mockito.Mockito.never
+import org.mockito.Mockito.verify
+import org.springframework.http.HttpStatus
+import org.springframework.transaction.TransactionStatus
+import org.springframework.transaction.support.TransactionCallback
+import org.springframework.transaction.support.TransactionTemplate
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+
+class AiCallServiceImplTest {
+    private val aiCallRepository = mock(AiCallRepository::class.java)
+    private val aiStyleService = mock(AiStyleService::class.java)
+    private val routineService = mock(RoutineService::class.java)
+    private val cloneService = mock(CloneService::class.java)
+    private val aiPersonaService = mock(AiPersonaService::class.java)
+    private val connectService = mock(ConnectService::class.java)
+    private val voiceCloneService = mock(VoiceCloneService::class.java)
+    private val checkInCallService = mock(CheckInCallService::class.java)
+    private val properties =
+        AiServiceProperties(
+            callWsUrl = "wss://ai.test/v1/calls",
+            callTicketSecret = "0123456789abcdef0123456789abcdef",
+        )
+    private val callTicketIssuer = CallTicketIssuer(properties)
+    private val transactionTemplate =
+        object : TransactionTemplate() {
+            override fun <T> execute(action: TransactionCallback<T>): T? = action.doInTransaction(mock(TransactionStatus::class.java))
+        }
+    private val service =
+        AiCallServiceImpl(
+            aiCallRepository = aiCallRepository,
+            aiStyleService = aiStyleService,
+            routineService = routineService,
+            cloneService = cloneService,
+            aiPersonaService = aiPersonaService,
+            connectService = connectService,
+            voiceCloneService = voiceCloneService,
+            checkInCallService = checkInCallService,
+            callTicketIssuer = callTicketIssuer,
+            properties = properties,
+            transactionTemplate = transactionTemplate,
+        )
+
+    @Test
+    fun `personaId를 넘기면 통화 context JSON에 customPersona와 tonePreset style이 담긴다`() {
+        given(aiPersonaService.findOwnedForPrompt(AiPersonaIdReqDto(1L, 3L))).willReturn(
+            AiPersonaPromptData(
+                name = "다정한 엄마",
+                relationLabel = "엄마",
+                traits = "늘 따뜻하게 말해준다",
+                tonePreset = AiStyle.METICULOUS,
+            ),
+        )
+        given(connectService.listConnections(1L)).willReturn(emptyList())
+        given(aiCallRepository.save(anyCall())).willAnswer { invocation ->
+            val c = invocation.getArgument<AiCall>(0)
+            AiCall(memberId = c.memberId, persona = c.persona, model = c.model, setupLatencyMs = c.setupLatencyMs, id = 42L)
+        }
+
+        val res = service.start(StartAiCallReqDto(memberId = 1L, persona = CallPersona.MOM, personaId = 3L))
+
+        val contextJson = Serializer.jacksonObjectMapper.readTree(res.context)
+        assertEquals("thorough", contextJson.path("style").asText())
+        assertEquals("다정한 엄마", contextJson.path("customPersona").path("name").asText())
+        assertEquals("엄마", contextJson.path("customPersona").path("relationLabel").asText())
+        assertEquals("늘 따뜻하게 말해준다", contextJson.path("customPersona").path("traits").asText())
+        verify(aiStyleService, never()).get(GetAiStyleReqDto(1L))
+    }
+
+    @Test
+    fun `본인 소유가 아닌 personaId로 통화를 시작하면 404다`() {
+        given(aiPersonaService.findOwnedForPrompt(AiPersonaIdReqDto(1L, 99L)))
+            .willThrow(ExpectedException("페르소나를 찾을 수 없습니다.", HttpStatus.NOT_FOUND))
+
+        val ex =
+            assertFailsWith<ExpectedException> {
+                service.start(StartAiCallReqDto(memberId = 1L, persona = CallPersona.MOM, personaId = 99L))
+            }
+
+        assertEquals(HttpStatus.NOT_FOUND, ex.status)
+    }
+
+    private fun anyCall(): AiCall {
+        any(AiCall::class.java)
+        return AiCall(memberId = 0L, persona = CallPersona.MOM, model = "ai-service", setupLatencyMs = 0)
+    }
+}

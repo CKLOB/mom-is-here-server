@@ -1397,6 +1397,18 @@
             "default": null,
             "description": "가족 지식(KNW-03) 검색 범위",
             "title": "Familyid"
+          },
+          "customPersona": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CustomPersona"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "사용자가 직접 만든 AI 페르소나. 있으면 해당 캐릭터로 말한다"
           }
         },
         "required": [
@@ -1677,6 +1689,18 @@
             ],
             "title": "Familyid",
             "description": "주면 이 가족이 승인한 팁·레시피(KNW-03)도 찾아 근거로 쓴다. 없으면 공통 지식만 쓴다"
+          },
+          "customPersona": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CustomPersona"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "사용자가 직접 만든 AI 페르소나. 있으면 해당 캐릭터로 답한다"
           }
         },
         "type": "object",
@@ -1685,6 +1709,45 @@
           "style"
         ],
         "title": "ChatRequest"
+      },
+      "CustomPersona": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 20,
+            "minLength": 1,
+            "title": "Name",
+            "description": "페르소나 이름"
+          },
+          "relationLabel": {
+            "type": "string",
+            "maxLength": 10,
+            "minLength": 1,
+            "title": "Relationlabel",
+            "description": "페르소나 관계 호칭"
+          },
+          "traits": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Traits",
+            "description": "페르소나 말버릇·성격·특징"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "relationLabel"
+        ],
+        "title": "CustomPersona",
+        "description": "사용자가 직접 만든 AI 페르소나 정보"
       },
       "ChatSource": {
         "properties": {

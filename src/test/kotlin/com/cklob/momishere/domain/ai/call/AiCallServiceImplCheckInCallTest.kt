@@ -5,6 +5,7 @@ import com.cklob.momishere.domain.ai.AiStyleResDto
 import com.cklob.momishere.domain.ai.AiStyleService
 import com.cklob.momishere.domain.ai.GetAiStyleReqDto
 import com.cklob.momishere.domain.ai.clone.CloneService
+import com.cklob.momishere.domain.ai.persona.AiPersonaService
 import com.cklob.momishere.domain.ai.voiceclone.VoiceCloneService
 import com.cklob.momishere.domain.checkincall.CheckInCallResDto
 import com.cklob.momishere.domain.checkincall.CheckInCallService
@@ -38,6 +39,7 @@ class AiCallServiceImplCheckInCallTest {
     private val aiStyleService = mock(AiStyleService::class.java)
     private val routineService = mock(RoutineService::class.java)
     private val cloneService = mock(CloneService::class.java)
+    private val aiPersonaService = mock(AiPersonaService::class.java)
     private val connectService = mock(ConnectService::class.java)
     private val voiceCloneService = mock(VoiceCloneService::class.java)
     private val checkInCallService = mock(CheckInCallService::class.java)
@@ -60,6 +62,7 @@ class AiCallServiceImplCheckInCallTest {
             aiStyleService = aiStyleService,
             routineService = routineService,
             cloneService = cloneService,
+            aiPersonaService = aiPersonaService,
             connectService = connectService,
             voiceCloneService = voiceCloneService,
             checkInCallService = checkInCallService,

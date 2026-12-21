@@ -10,6 +10,7 @@ import com.cklob.momishere.global.ai.client.models.AskParent
 import com.cklob.momishere.global.ai.client.models.ChatDelta
 import com.cklob.momishere.global.ai.client.models.ChatRequest
 import com.cklob.momishere.global.ai.client.models.ChatTurn
+import com.cklob.momishere.global.ai.client.models.CustomPersona
 import com.cklob.momishere.global.ai.client.models.Problem
 import com.cklob.momishere.global.ai.client.models.ProfileSource
 import com.cklob.momishere.global.ai.client.models.TaskCandidate
@@ -100,6 +101,7 @@ fun buildChatRequest(
     history: List<AiMessage>,
     style: AiStyle,
     parent: ChatParent?,
+    customPersona: CustomPersona? = null,
 ): ChatRequest =
     ChatRequest(
         message = question,
@@ -107,6 +109,7 @@ fun buildChatRequest(
         history = toChatTurns(history),
         parentProfile = parent?.label?.let { buildParentProfile(it, parent.profile) },
         familyId = parent?.memberId?.toString(),
+        customPersona = customPersona,
     )
 
 /** 최신순 메시지를 오래된 순 대화 이력으로 바꾼다. 이력은 사용자 질문으로 시작해야 하므로 맨 앞의 AI 답변은 뺀다. */
