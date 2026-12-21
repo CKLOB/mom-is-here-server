@@ -66,8 +66,17 @@ class NotificationServiceImpl(
         memberId: Long,
         reqDto: RegisterDeviceTokenReqDto,
     ) {
-        deviceTokenRepository.findByToken(reqDto.token)?.let { deviceTokenRepository.delete(it) }
-        deviceTokenRepository.save(DeviceToken(memberId = memberId, token = reqDto.token, platform = reqDto.platform))
+        val existing = deviceTokenRepository.findByToken(reqDto.token)
+        if (existing != null) {
+            existing.memberId = memberId
+            existing.platform = reqDto.platform
+            existing.registeredAt = Instant.now()
+            deviceTokenRepository.save(existing)
+        } else {
+            deviceTokenRepository.save(
+                DeviceToken(memberId = memberId, token = reqDto.token, platform = reqDto.platform),
+            )
+        }
     }
 
     @Transactional
