@@ -14,11 +14,19 @@ data class SendChatMessageReqDto(
     val question: String,
     @Schema(description = "답변에 쓸 부모 클론 ID입니다. 없거나 활성 상태가 아니면 기본 AI로 답합니다.")
     val cloneId: Long? = null,
+    @Schema(description = "답변에 쓸 사용자 지정 AI 페르소나 ID입니다. 본인 페르소나가 아니면 404입니다.")
+    val personaId: Long? = null,
 ) {
     fun toServiceReqDto(
         memberId: Long,
         conversationId: Long?,
-    ) = SendChatQuestionReqDto(memberId = memberId, conversationId = conversationId, question = question.trim(), cloneId = cloneId)
+    ) = SendChatQuestionReqDto(
+        memberId = memberId,
+        conversationId = conversationId,
+        question = question.trim(),
+        cloneId = cloneId,
+        personaId = personaId,
+    )
 }
 
 /** 서비스가 받는 질문. conversationId가 없으면 새 대화를 만든다. */
@@ -27,6 +35,7 @@ data class SendChatQuestionReqDto(
     val conversationId: Long?,
     val question: String,
     val cloneId: Long? = null,
+    val personaId: Long? = null,
 )
 
 data class QueryConversationsReqDto(

@@ -9,6 +9,7 @@ import com.cklob.momishere.domain.connect.RelationType
 import com.cklob.momishere.global.ai.client.infrastructure.Serializer
 import com.cklob.momishere.global.ai.client.models.ChatRequest
 import com.cklob.momishere.global.ai.client.models.ChatTurn
+import com.cklob.momishere.global.ai.client.models.CustomPersona
 import com.cklob.momishere.global.ai.client.models.ParentProfile
 import com.cklob.momishere.global.exception.ExpectedException
 import org.springframework.http.HttpStatus
@@ -177,6 +178,18 @@ class ChatSupportTest {
         assertEquals("7", withoutProfile.familyId)
         assertNull(noParent.parentProfile)
         assertNull(noParent.familyId)
+    }
+
+    @Test
+    fun `사용자 지정 페르소나가 있으면 ChatRequest에 customPersona가 camelCase로 직렬화된다`() {
+        val persona = CustomPersona(name = "우리 엄마", relationLabel = "엄마", traits = "따뜻하고 다정하다")
+        val request = buildChatRequest("질문", emptyList(), AiStyle.GENTLE, null, persona)
+
+        assertEquals(persona, request.customPersona)
+        val json = mapper.readTree(mapper.writeValueAsString(request))
+        assertEquals("우리 엄마", json.path("customPersona").path("name").asText())
+        assertEquals("엄마", json.path("customPersona").path("relationLabel").asText())
+        assertEquals("따뜻하고 다정하다", json.path("customPersona").path("traits").asText())
     }
 
     @Test
