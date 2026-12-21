@@ -14,14 +14,14 @@ import java.time.Instant
 @Table(name = "device_token")
 class DeviceToken(
     @Column(nullable = false)
-    val memberId: Long,
+    var memberId: Long,
     @Column(nullable = false, unique = true, length = 512)
     val token: String,
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 10)
-    val platform: Platform,
+    var platform: Platform,
     @Column(nullable = false)
-    val registeredAt: Instant = Instant.now(),
+    var registeredAt: Instant = Instant.now(),
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     val id: Long? = null,
