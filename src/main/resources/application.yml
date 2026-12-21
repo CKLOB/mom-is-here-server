@@ -126,3 +126,16 @@ app-link:
 fcm:
   credentials-base64: ${FCM_CREDENTIALS_BASE64:}
   max-retries: ${FCM_MAX_RETRIES:2}
+
+# APNs VoIP 푸시 발송 (docs/setup/apns-voip.md). 키·팀 ID·인증 키 중 하나라도 비어 있으면 LoggingVoipPushSender로 대체한다.
+apns:
+  key-id: ${APNS_KEY_ID:}
+  team-id: ${APNS_TEAM_ID:}
+  auth-key-base64: ${APNS_AUTH_KEY_BASE64:}
+  voip-topic: ${APNS_VOIP_TOPIC:com.cklob.momishere.voip}
+  production: ${APNS_PRODUCTION:false}
+
+# 엄마 안부 전화(수신 화면) 스케줄러 설정 (docs/spec/check-in-call.md)
+check-in-call:
+  ring-timeout-seconds: ${CHECK_IN_CALL_RING_TIMEOUT_SECONDS:60}
+  miss-check-interval-ms: ${CHECK_IN_CALL_MISS_CHECK_INTERVAL_MS:30000}

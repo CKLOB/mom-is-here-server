@@ -55,7 +55,7 @@ class NotificationServiceImplTest {
         given(settingRepository.findByMemberId(1L)).willReturn(NotificationSetting(memberId = 1L))
         given(styleService.get(GetAiStyleReqDto(1L))).willReturn(AiStyleResDto(AiStyle.GENTLE, "부드러운 안내"))
         given(
-            deviceTokenRepository.findAllByMemberId(1L),
+            deviceTokenRepository.findAllByMemberIdAndPlatformIn(1L, listOf(Platform.ANDROID, Platform.IOS)),
         ).willReturn(listOf(DeviceToken(memberId = 1L, token = "t", platform = Platform.IOS)))
 
         service.sendNagging(1L, "빨래", 2)
@@ -121,7 +121,7 @@ class NotificationServiceImplTest {
     fun `일반 알림 발송 시 종류와 딥링크를 포함해 이력을 저장하고 푸시를 보낸다`() {
         given(settingRepository.findByMemberId(2L)).willReturn(NotificationSetting(memberId = 2L))
         given(
-            deviceTokenRepository.findAllByMemberId(2L),
+            deviceTokenRepository.findAllByMemberIdAndPlatformIn(2L, listOf(Platform.ANDROID, Platform.IOS)),
         ).willReturn(listOf(DeviceToken(memberId = 2L, token = "tok", platform = Platform.ANDROID)))
 
         service.sendNotice(
@@ -337,6 +337,20 @@ class NotificationServiceImplTest {
         verify(deviceTokenRepository).save(existing)
         verify(deviceTokenRepository, never()).delete(anyDeviceToken())
         verify(deviceTokenRepository, never()).deleteByToken(anyString())
+    }
+
+    @Test
+    fun `일반 알림 발송 대상 조회에서 IOS_VOIP 플랫폼 토큰은 제외된다`() {
+        given(settingRepository.findByMemberId(3L)).willReturn(NotificationSetting(memberId = 3L))
+        given(
+            deviceTokenRepository.findAllByMemberIdAndPlatformIn(3L, listOf(Platform.ANDROID, Platform.IOS)),
+        ).willReturn(emptyList())
+
+        service.sendNotice(3L, "엄빠", "새 소식이 있어요.", NotificationKind.FAMILY, null)
+
+        verify(deviceTokenRepository).findAllByMemberIdAndPlatformIn(3L, listOf(Platform.ANDROID, Platform.IOS))
+        verify(deviceTokenRepository, never()).findAllByMemberId(3L)
+        verify(pushSender, never()).send(anyString(), anyPlatform(), anyString(), anyString())
     }
 
     private fun anyString(): String {
