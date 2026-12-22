@@ -1,5 +1,6 @@
 package com.cklob.momishere.domain.auth
 
+import com.cklob.momishere.domain.ai.voiceclone.VoiceDeletionWorker
 import com.cklob.momishere.domain.auth.oauth.AppleAuthClient
 import com.cklob.momishere.domain.auth.oauth.AppleProperties
 import com.cklob.momishere.domain.auth.oauth.AppleRefreshTokenCipher
@@ -59,6 +60,7 @@ class AuthServiceImplTest {
             jwtProperties = jwtProperties,
             eventPublisher = mock(ApplicationEventPublisher::class.java),
             oauthUnlinkOnWithdrawal = mock(OAuthUnlinkOnWithdrawal::class.java),
+            voiceDeletionWorker = mock(VoiceDeletionWorker::class.java),
             transactionTemplate = TransactionTemplate(InMemoryTransactionManager()),
         )
 

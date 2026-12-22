@@ -1,10 +1,15 @@
 package com.cklob.momishere.domain.ai.voiceclone
 
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.classic.spi.ThrowableProxyUtil
+import ch.qos.logback.core.read.ListAppender
 import com.cklob.momishere.domain.ai.voice.AudioFile
 import com.cklob.momishere.global.ai.AiServiceClient
 import com.cklob.momishere.global.ai.AiServiceProperties
 import com.cklob.momishere.global.exception.ExpectedException
 import com.sun.net.httpserver.HttpServer
+import org.slf4j.LoggerFactory
 import org.springframework.http.HttpStatus
 import org.springframework.web.client.RestClient
 import java.net.InetSocketAddress
@@ -12,6 +17,8 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class AiVoiceCloneClientTest {
@@ -69,11 +76,32 @@ class AiVoiceCloneClientTest {
     fun `음색 삭제는 voiceId 경로로 DELETE를 보낸다`() {
         respond(204)
 
-        client.deleteVoice(7L, "abc123")
+        client.deleteVoice("abc123")
 
         assertEquals("DELETE", method)
         assertEquals("/v1/voice/clones/abc123", path)
-        assertEquals("7", userId)
+        assertNull(userId)
+    }
+
+    @Test
+    fun `음색 삭제가 연결 실패로 끝나도 음색 ID를 로그에 남기지 않는다`() {
+        val logs = ListAppender<ILoggingEvent>().apply { start() }
+        val logger = LoggerFactory.getLogger(AiServiceClient::class.java) as Logger
+        logger.addAppender(logs)
+        server.stop(0)
+        try {
+            assertEquals(HttpStatus.SERVICE_UNAVAILABLE, assertFailsWith<ExpectedException> { client.deleteVoice("abc123") }.status)
+        } finally {
+            logger.detachAppender(logs)
+        }
+
+        assertEquals(1, logs.list.size)
+        assertFalse(
+            logs.list.any {
+                it.formattedMessage.contains("abc123") ||
+                    ThrowableProxyUtil.asString(it.throwableProxy).contains("abc123")
+            },
+        )
     }
 
     @Test
@@ -126,7 +154,7 @@ class AiVoiceCloneClientTest {
     fun `AI 서비스가 재시도 가능한 오류를 주면 503으로 알린다`() {
         respond(503, """{"code":"UPSTREAM_UNAVAILABLE","retryable":true}""", "application/problem+json")
 
-        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, assertFailsWith<ExpectedException> { client.deleteVoice(7L, "abc123") }.status)
+        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, assertFailsWith<ExpectedException> { client.deleteVoice("abc123") }.status)
     }
 
     private fun problem(

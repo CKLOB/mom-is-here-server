@@ -1,5 +1,7 @@
 package com.cklob.momishere.domain.auth
 
+import com.cklob.momishere.domain.ai.voiceclone.VoiceDeletion
+import com.cklob.momishere.domain.ai.voiceclone.VoiceDeletionWorker
 import com.cklob.momishere.domain.auth.oauth.AppleAuthClient
 import com.cklob.momishere.domain.auth.oauth.AppleRefreshTokenCipher
 import com.cklob.momishere.domain.auth.oauth.OAuthAccount
@@ -38,6 +40,7 @@ class AuthServiceImpl(
     private val jwtProperties: JwtProperties,
     private val eventPublisher: ApplicationEventPublisher,
     private val oauthUnlinkOnWithdrawal: OAuthUnlinkOnWithdrawal,
+    private val voiceDeletionWorker: VoiceDeletionWorker,
     private val transactionTemplate: TransactionTemplate,
 ) : AuthService {
     private val log = LoggerFactory.getLogger(javaClass)
@@ -99,21 +102,25 @@ class AuthServiceImpl(
         refreshTokenStore.deleteAllByMemberId(memberId)
     }
 
-    // 외부 호출은 트랜잭션 앞(음색 삭제)과 뒤(공급자 연결 끊기)에서 한다. 앞에서 실패하면 탈퇴하지 않는다.
+    // 외부 호출(공급자 연결 끊기, 음색 삭제)은 커밋한 뒤 트랜잭션 밖에서 한다. 실패해도 탈퇴는 끝난 것이다.
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     override fun withdraw(memberId: Long) {
-        eventPublisher.publishEvent(MemberWithdrawalStartedEvent(memberId))
+        var voiceDeletion: VoiceDeletion? = null
         val unlink =
             transactionTemplate.execute {
                 // 공급자 계정 행은 회원과 함께 지워지므로 먼저 읽어 둔다.
                 val unlink = oauthUnlinkOnWithdrawal.prepare(memberId)
+                // 음색 행도 회원과 함께 지워지므로(ON DELETE CASCADE) 공급자에서 지울 음색을 먼저 남긴다.
+                voiceDeletion = voiceDeletionWorker.enqueue(memberId)
                 eventPublisher.publishEvent(MemberWithdrawnEvent(memberId))
                 memberRepository.deleteById(memberId)
                 // 트랜잭션 안에서 지운다. Redis가 실패하면 탈퇴가 롤백되고, 다시 요청하면 된다.
                 refreshTokenStore.deleteAllByMemberId(memberId)
                 unlink
             }
+        // 연결 끊기는 재시도가 없고 음색 삭제는 있으므로 연결 끊기를 먼저 한다.
         unlink?.invoke()
+        voiceDeletion?.let(voiceDeletionWorker::attempt)
     }
 
     // 공개키 조회 동안 DB 커넥션을 잡지 않는다.

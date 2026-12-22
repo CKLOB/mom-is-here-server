@@ -2,6 +2,7 @@ package com.cklob.momishere.global
 
 import com.cklob.momishere.domain.ai.clone.CloneInterviewAnswerRepository
 import com.cklob.momishere.domain.ai.voiceclone.VoiceCloneRepository
+import com.cklob.momishere.domain.ai.voiceclone.VoiceDeletionRepository
 import com.cklob.momishere.domain.auth.oauth.OAuthAccountRepository
 import com.cklob.momishere.domain.briefing.BriefingItemRepository
 import com.cklob.momishere.domain.calendar.CalendarEventRepository
@@ -22,6 +23,7 @@ class ShortReadTransactionTest {
             listOf(
                 BriefingItemRepository::class.java to "findAllByMemberIdAndBriefingDate",
                 VoiceCloneRepository::class.java to "findByMemberId",
+                VoiceDeletionRepository::class.java to "findTop20ByNextAttemptAtLessThanEqualOrderByNextAttemptAtAsc",
                 CalendarSyncSettingRepository::class.java to "findByMemberId",
                 CalendarEventRepository::class.java to "findAllByMemberIdAndStartAtBetween",
                 ConnectionRepository::class.java to "findByMemberLowIdAndMemberHighId",

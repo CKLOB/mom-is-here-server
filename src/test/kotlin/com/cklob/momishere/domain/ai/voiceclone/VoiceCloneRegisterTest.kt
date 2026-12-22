@@ -34,6 +34,8 @@ class VoiceCloneRegisterTest {
     private var existing: VoiceClone? = null
     private var onCreateVoice: () -> Unit = {}
     private var onSave: () -> Unit = {}
+    private var onDeleteVoice: () -> Unit = {}
+    private val pending = mutableListOf<String>()
 
     private val repository =
         mock(VoiceCloneRepository::class.java) { invocation ->
@@ -54,9 +56,16 @@ class VoiceCloneRegisterTest {
                 onCreateVoice()
                 "voice_new"
             } else {
-                assertEquals("voice_new", invocation.getArgument(1))
+                assertEquals("voice_new", invocation.getArgument(0))
+                onDeleteVoice()
                 null
             }
+        }
+    private val voiceDeletionRepository =
+        mock(VoiceDeletionRepository::class.java) { invocation ->
+            calls += "pending.${invocation.method.name}" to currentTxState()
+            if (invocation.method.name == "save") pending += invocation.getArgument<VoiceDeletion>(0).providerVoiceId
+            invocation.getArgument<Any>(0).takeIf { invocation.method.name == "save" }
         }
     private val consentService =
         mock(ConsentService::class.java) {
@@ -79,6 +88,8 @@ class VoiceCloneRegisterTest {
                 voiceCloneSynthesisRepository = mock(VoiceCloneSynthesisRepository::class.java),
                 rateLimit = VoiceCloneRateLimitProperties(),
                 transactionTemplate = TransactionTemplate(saveTransactionManager),
+                voiceDeletionRepository = voiceDeletionRepository,
+                voiceDeletionWorker = VoiceDeletionWorker(repository, voiceDeletionRepository, aiVoiceCloneClient),
             ),
             transactionManager,
         )
@@ -167,7 +178,17 @@ class VoiceCloneRegisterTest {
     }
 
     @Test
-    fun `삭제는 등록과 같은 잠금으로 음색을 찾고 트랜잭션 밖에서 공급자 음색을 지운 뒤 DB 행을 지운다`() {
+    fun `저장하지 못한 음색의 삭제까지 실패하면 삭제 대기 행을 남기고 원래 예외를 던진다`() {
+        onSave = { throw DataIntegrityViolationException("duplicate") }
+        onDeleteVoice = { throw ExpectedException("AI 서비스 오류", HttpStatus.SERVICE_UNAVAILABLE) }
+
+        assertFailsWith<DataIntegrityViolationException> { service().register(reqDto) }
+
+        assertEquals(listOf("voice_new"), pending)
+    }
+
+    @Test
+    fun `삭제는 등록과 같은 잠금 안에서 DB 행을 지우고 대기 행을 남긴 뒤 트랜잭션 밖에서 공급자 음색을 지운다`() {
         existing = VoiceClone(memberId = 20L, providerVoiceId = "voice_new", id = 1L)
 
         service().delete(20L)
@@ -176,10 +197,10 @@ class VoiceCloneRegisterTest {
             listOf(
                 "lockByMemberId" to TxState.WRITABLE,
                 "findByMemberId" to TxState.WRITABLE,
-                "deleteVoice" to TxState.NONE,
-                "lockByMemberId" to TxState.WRITABLE,
-                "findByMemberId" to TxState.WRITABLE,
                 "delete" to TxState.WRITABLE,
+                "pending.save" to TxState.WRITABLE,
+                "deleteVoice" to TxState.NONE,
+                "pending.delete" to TxState.NONE,
             ),
             calls,
         )

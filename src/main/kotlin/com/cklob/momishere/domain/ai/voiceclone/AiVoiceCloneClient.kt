@@ -13,7 +13,10 @@ import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
 import org.springframework.stereotype.Component
 import org.springframework.util.LinkedMultiValueMap
+import org.springframework.web.client.ResourceAccessException
 import org.springframework.web.client.RestClientResponseException
+import java.io.IOException
+import java.time.Duration
 
 /** AI 서비스 `/v1/voice/clones`로 음색을 만들고 지운다 (ADR 0015). 일반 오류 분기는 AiServiceClient가 맡는다. */
 @Component
@@ -66,17 +69,19 @@ class AiVoiceCloneClient(
             ?: throw ExpectedException("음색 처리에 실패했습니다. 잠시 후 다시 시도해 주세요.", HttpStatus.BAD_GATEWAY)
     }
 
-    /** 이미 없는 음색도 AI 서비스가 204로 답한다. */
-    fun deleteVoice(
-        memberId: Long,
-        voiceId: String,
-    ) {
-        aiServiceClient.call(memberId) {
-            it
-                .delete()
-                .uri("/v1/voice/clones/{voiceId}", voiceId)
-                .retrieve()
-                .toBodilessEntity()
+    /** 이미 없는 음색도 AI 서비스가 204로 답한다. 탈퇴한 회원의 음색도 지우므로 회원 ID를 보내지 않는다. */
+    fun deleteVoice(voiceId: String) {
+        aiServiceClient.call(userId = null, readTimeout = DELETE_READ_TIMEOUT) {
+            try {
+                it
+                    .delete()
+                    .uri("/v1/voice/clones/{voiceId}", voiceId)
+                    .retrieve()
+                    .toBodilessEntity()
+            } catch (e: ResourceAccessException) {
+                // 원래 메시지에는 음색 ID가 든 주소가 있어 로그에 남지 않게 바꾼다. 원인은 그대로 둬 503·504를 구분한다.
+                throw ResourceAccessException("I/O error on voice deletion", e.cause as? IOException)
+            }
         }
     }
 
@@ -86,6 +91,9 @@ class AiVoiceCloneClient(
     ): Boolean = status in 400..499 && status !in NON_SAMPLE_CLIENT_ERRORS && problem?.retryable != true
 
     private companion object {
+        // 실패하면 나중에 다시 지우므로 삭제·탈퇴 요청이 오래 기다리지 않게 한다.
+        val DELETE_READ_TIMEOUT: Duration = Duration.ofSeconds(10)
+
         // 401·403은 서버-AI 인증/권한 설정 오류(502), 429는 요청 한도 초과(503)로 AiServiceClient가 처리한다.
         val NON_SAMPLE_CLIENT_ERRORS = setOf(401, 403, 429)
     }

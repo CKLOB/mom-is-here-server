@@ -1,5 +1,7 @@
 package com.cklob.momishere.domain.auth
 
+import com.cklob.momishere.domain.ai.voiceclone.VoiceDeletion
+import com.cklob.momishere.domain.ai.voiceclone.VoiceDeletionWorker
 import com.cklob.momishere.domain.auth.oauth.AppleAuthClient
 import com.cklob.momishere.domain.auth.oauth.AppleProperties
 import com.cklob.momishere.domain.auth.oauth.AppleRefreshTokenCipher
@@ -14,14 +16,12 @@ import com.cklob.momishere.domain.auth.oauth.OAuthUnlinkOnWithdrawal
 import com.cklob.momishere.global.InMemoryTransactionManager
 import com.cklob.momishere.global.TxState
 import com.cklob.momishere.global.currentTxState
-import com.cklob.momishere.global.exception.ExpectedException
 import com.cklob.momishere.global.security.JwtProperties
 import com.cklob.momishere.global.security.JwtProvider
 import com.cklob.momishere.global.transactionalProxy
 import org.mockito.Mockito.mock
 import org.springframework.context.ApplicationEventPublisher
 import org.springframework.dao.DataIntegrityViolationException
-import org.springframework.http.HttpStatus
 import org.springframework.transaction.support.TransactionTemplate
 import java.time.Instant
 import java.util.Base64
@@ -92,6 +92,11 @@ class AuthTransactionTest {
                     },
                 oauthUnlinkOnWithdrawal =
                     OAuthUnlinkOnWithdrawal(accountRepository, appleAuthClient, cipher, mock(KakaoAuthClient::class.java)),
+                voiceDeletionWorker =
+                    mock(VoiceDeletionWorker::class.java) {
+                        record("voice.${it.method.name}")
+                        if (it.method.name == "enqueue") VoiceDeletion(providerVoiceId = "v") else null
+                    },
                 transactionTemplate = TransactionTemplate(transactionManager),
             ),
             transactionManager,
@@ -138,34 +143,36 @@ class AuthTransactionTest {
     }
 
     @Test
-    fun `탈퇴는 음색 삭제와 공급자 연결 끊기를 트랜잭션 앞뒤에서 하고 삭제만 쓰기 트랜잭션에서 한다`() {
-        account =
-            OAuthAccount(memberId = 7L, provider = OAuthProvider.APPLE, subject = "a-1", appleRefreshToken = cipher.encrypt("apple-token"))
+    fun `탈퇴는 음색 삭제 대기를 회원 삭제와 함께 저장하고 외부 호출은 커밋 뒤 트랜잭션 밖에서 한다`() {
+        givenLinkedAccount()
 
         service.withdraw(7L)
 
         assertEquals(
             listOf(
-                "MemberWithdrawalStartedEvent" to TxState.NONE,
                 "account.findAllByMemberId" to TxState.WRITABLE,
+                "voice.enqueue" to TxState.WRITABLE,
                 "MemberWithdrawnEvent" to TxState.WRITABLE,
                 "member.deleteById" to TxState.WRITABLE,
                 "revoke" to TxState.NONE,
+                "voice.attempt" to TxState.NONE,
             ),
             calls,
         )
     }
 
     @Test
-    fun `탈퇴 전 음색 삭제나 탈퇴 트랜잭션이 실패하면 공급자 연결을 끊지 않는다`() {
+    fun `탈퇴 트랜잭션이 실패하면 공급자 연결을 끊지도 음색을 지우지도 않는다`() {
+        givenLinkedAccount()
+        onEvent = { throw IllegalStateException("실패") }
+
+        assertFailsWith<IllegalStateException> { service.withdraw(7L) }
+
+        assertEquals(emptyList(), calls.filter { it.first in setOf("member.deleteById", "revoke", "voice.attempt") })
+    }
+
+    private fun givenLinkedAccount() {
         account =
             OAuthAccount(memberId = 7L, provider = OAuthProvider.APPLE, subject = "a-1", appleRefreshToken = cipher.encrypt("apple-token"))
-
-        listOf(MemberWithdrawalStartedEvent::class, MemberWithdrawnEvent::class).forEach { failing ->
-            onEvent = { if (failing.isInstance(it)) throw ExpectedException("실패", HttpStatus.SERVICE_UNAVAILABLE) }
-            assertFailsWith<ExpectedException> { service.withdraw(7L) }
-        }
-
-        assertEquals(emptyList(), calls.filter { it.first == "member.deleteById" || it.first == "revoke" })
     }
 }
