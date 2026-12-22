@@ -36,6 +36,17 @@ class CheckInCall(
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     val id: Long? = null,
 ) {
+    /** 응답 대기 중이거나 MISSED가 된 지 [lateAcceptSeconds]초 안이면 수락할 수 있다. */
+    fun canAccept(
+        now: Instant,
+        lateAcceptSeconds: Long,
+    ): Boolean =
+        when (status) {
+            CheckInCallStatus.REQUESTED -> true
+            CheckInCallStatus.MISSED -> respondedAt?.plusSeconds(lateAcceptSeconds)?.isBefore(now) == false
+            CheckInCallStatus.ACCEPTED, CheckInCallStatus.DECLINED -> false
+        }
+
     fun accept(
         aiCallId: Long,
         now: Instant = Instant.now(),

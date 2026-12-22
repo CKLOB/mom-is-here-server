@@ -6,6 +6,7 @@ import com.cklob.momishere.domain.ai.clone.ListClonesReqDto
 import com.cklob.momishere.domain.ai.clone.ParentLabel
 import com.cklob.momishere.domain.auth.MemberLanguage
 import com.cklob.momishere.domain.auth.MemberService
+import com.cklob.momishere.domain.notification.DeviceToken
 import com.cklob.momishere.domain.notification.DeviceTokenRepository
 import com.cklob.momishere.domain.notification.Platform
 import com.cklob.momishere.domain.notification.PushSender
@@ -78,10 +79,11 @@ class CheckInCallServiceImpl(
         aiCallId: Long,
     ): CheckInCallResDto {
         val call = findOwnedCall(checkInCallId, memberId)
-        if (call.status != CheckInCallStatus.REQUESTED) {
-            throw ExpectedException("응답 대기 중인 안부 전화만 수락할 수 있습니다.", HttpStatus.CONFLICT)
+        val now = Instant.now()
+        if (!call.canAccept(now, properties.lateAcceptSeconds)) {
+            throw ExpectedException("응답 대기 중이거나 방금 놓친 안부 전화만 수락할 수 있습니다.", HttpStatus.CONFLICT)
         }
-        call.accept(aiCallId)
+        call.accept(aiCallId, now)
         return checkInCallRepository.save(call).toResDto()
     }
 
@@ -113,30 +115,8 @@ class CheckInCallServiceImpl(
                 }
 
                 val saved = saveRequestedCall(setting.memberId, today, now)
-                val callerName = resolveCallerName(setting.memberId)
-                val payload =
-                    mapOf(
-                        "type" to CHECK_IN_CALL_PUSH_TYPE,
-                        "checkInCallId" to requireNotNull(saved.id).toString(),
-                        "callerName" to callerName,
-                    )
-                val expirationEpochSeconds = now.epochSecond + properties.ringTimeoutSeconds.coerceAtLeast(1L)
-
-                tokens.forEach { deviceToken ->
-                    when (deviceToken.platform) {
-                        Platform.IOS_VOIP -> voipPushSender.sendVoip(deviceToken.token, payload, expirationEpochSeconds)
-                        Platform.ANDROID -> pushSender.sendData(deviceToken.token, Platform.ANDROID, payload)
-                        Platform.IOS -> Unit
-                    }
-                }
+                sendCallPush(saved, tokens)
                 dispatchedCount++
-                log.info(
-                    "Dispatched check-in call checkInCallId={} memberId={} callerName={} tokens={}",
-                    saved.id,
-                    setting.memberId,
-                    callerName,
-                    tokens.size,
-                )
             } catch (e: DataIntegrityViolationException) {
                 log.info("Skipping duplicate check-in call for memberId={} on {}", setting.memberId, today)
             } catch (e: Exception) {
@@ -145,6 +125,89 @@ class CheckInCallServiceImpl(
         }
         return dispatchedCount
     }
+
+    // 정기 발신과 같이 푸시 발송을 기다리는 동안 DB 트랜잭션을 잡지 않는다.
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    override fun dispatchTestCheckInCall(
+        memberId: Long,
+        clock: Clock,
+    ): CheckInCallResDto {
+        if (memberId !in properties.testMemberIds) {
+            throw ExpectedException("요청한 기능을 찾을 수 없습니다.", HttpStatus.NOT_FOUND)
+        }
+        val tokens = deviceTokenRepository.findAllByMemberIdAndPlatformIn(memberId, CALL_PUSH_PLATFORMS)
+        if (tokens.isEmpty()) {
+            throw ExpectedException("안부 전화를 받을 기기가 없습니다. 앱에서 전화용 토큰을 먼저 등록해 주세요.", HttpStatus.CONFLICT)
+        }
+
+        val now = clock.instant()
+        val today = now.atZone(clock.zone).toLocalDate()
+        val saved =
+            try {
+                requireNotNull(
+                    transactionTemplate.execute {
+                        deleteFinishedCall(memberId, today, now)
+                        saveRequestedCall(memberId, today, now)
+                    },
+                )
+            } catch (e: DataIntegrityViolationException) {
+                // 정기 발신이나 다른 테스트 발신이 같은 순간에 먼저 저장했다.
+                log.info("Skipping duplicate test check-in call for memberId={} on {}", memberId, today)
+                throw alreadyRinging()
+            }
+        sendCallPush(saved, tokens)
+        return saved.toResDto()
+    }
+
+    private fun deleteFinishedCall(
+        memberId: Long,
+        today: LocalDate,
+        now: Instant,
+    ) {
+        val existing = checkInCallRepository.findLockedByMemberIdAndScheduledDate(memberId, today) ?: return
+        if (existing.status == CheckInCallStatus.REQUESTED && existing.scheduledAt.isAfter(ringCutoff(now))) {
+            throw alreadyRinging()
+        }
+        checkInCallRepository.delete(existing)
+        // IDENTITY INSERT는 바로 나가므로 DELETE를 먼저 보내지 않으면 (member_id, scheduled_date) 유일 제약에 걸린다.
+        checkInCallRepository.flush()
+    }
+
+    private fun alreadyRinging() = ExpectedException("이미 울리는 중인 안부 전화가 있습니다. 잠시 후 다시 시도해 주세요.", HttpStatus.CONFLICT)
+
+    private fun sendCallPush(
+        call: CheckInCall,
+        tokens: List<DeviceToken>,
+    ) {
+        val callerName = resolveCallerName(call.memberId)
+        val payload =
+            mapOf(
+                "type" to CHECK_IN_CALL_PUSH_TYPE,
+                "checkInCallId" to requireNotNull(call.id).toString(),
+                "callerName" to callerName,
+            )
+        val expirationEpochSeconds = call.scheduledAt.epochSecond + ringTimeoutSeconds()
+
+        tokens.forEach { deviceToken ->
+            when (deviceToken.platform) {
+                Platform.IOS_VOIP -> voipPushSender.sendVoip(deviceToken.token, payload, expirationEpochSeconds)
+                Platform.ANDROID -> pushSender.sendData(deviceToken.token, Platform.ANDROID, payload)
+                Platform.IOS -> Unit
+            }
+        }
+        log.info(
+            "Dispatched check-in call checkInCallId={} memberId={} callerName={} tokens={}",
+            call.id,
+            call.memberId,
+            callerName,
+            tokens.size,
+        )
+    }
+
+    private fun ringTimeoutSeconds(): Long = properties.ringTimeoutSeconds.coerceAtLeast(1L)
+
+    /** 이 시각이나 그 전에 건 전화는 울림 시간이 끝났다. */
+    private fun ringCutoff(now: Instant): Instant = now.minusSeconds(ringTimeoutSeconds())
 
     private fun saveRequestedCall(
         memberId: Long,
@@ -166,12 +229,11 @@ class CheckInCallServiceImpl(
 
     @Transactional
     override fun markMissedCheckInCalls(now: Instant): Int {
-        val timeoutSeconds = properties.ringTimeoutSeconds.coerceAtLeast(1L)
-        val cutoff = now.minusSeconds(timeoutSeconds)
-        val timedOut = checkInCallRepository.findAllByStatusAndScheduledAtLessThanEqual(CheckInCallStatus.REQUESTED, cutoff)
+        val timedOut =
+            checkInCallRepository.findLockedAllByStatusAndScheduledAtLessThanEqual(CheckInCallStatus.REQUESTED, ringCutoff(now))
         timedOut.forEach { it.markMissed(now) }
         if (timedOut.isNotEmpty()) {
-            log.info("Marked {} check-in calls as MISSED (timeout={}s)", timedOut.size, timeoutSeconds)
+            log.info("Marked {} check-in calls as MISSED (timeout={}s)", timedOut.size, ringTimeoutSeconds())
         }
         return timedOut.size
     }
@@ -193,7 +255,7 @@ class CheckInCallServiceImpl(
         checkInCallId: Long,
         memberId: Long,
     ): CheckInCall =
-        checkInCallRepository.findByIdAndMemberId(checkInCallId, memberId)
+        checkInCallRepository.findLockedByIdAndMemberId(checkInCallId, memberId)
             ?: throw ExpectedException("안부 전화 요청을 찾을 수 없습니다.", HttpStatus.NOT_FOUND)
 
     companion object {

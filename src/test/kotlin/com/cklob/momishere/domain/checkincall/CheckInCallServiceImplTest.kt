@@ -23,10 +23,13 @@ import org.mockito.Mockito.any
 import org.mockito.Mockito.anyLong
 import org.mockito.Mockito.anyMap
 import org.mockito.Mockito.anyString
+import org.mockito.Mockito.clearInvocations
+import org.mockito.Mockito.inOrder
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.never
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.verifyNoInteractions
+import org.mockito.Mockito.verifyNoMoreInteractions
 import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.http.HttpStatus
 import org.springframework.transaction.support.TransactionTemplate
@@ -41,6 +44,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 
 class CheckInCallServiceImplTest {
     private val settingRepository = mock(CheckInCallSettingRepository::class.java)
@@ -53,7 +57,7 @@ class CheckInCallServiceImplTest {
         mock(MemberService::class.java).apply {
             given(findLanguage(anyLong())).willReturn(MemberLanguage.KO)
         }
-    private val properties = CheckInCallProperties(ringTimeoutSeconds = 60L)
+    private val properties = CheckInCallProperties(ringTimeoutSeconds = 60L, lateAcceptSeconds = 300L, testMemberIds = setOf(1L))
     private val transactionManager = InMemoryTransactionManager()
 
     private val service =
@@ -240,7 +244,7 @@ class CheckInCallServiceImplTest {
                 status = CheckInCallStatus.REQUESTED,
                 id = 12L,
             )
-        given(checkInCallRepository.findAllByStatusAndScheduledAtLessThanEqual(CheckInCallStatus.REQUESTED, cutoff))
+        given(checkInCallRepository.findLockedAllByStatusAndScheduledAtLessThanEqual(CheckInCallStatus.REQUESTED, cutoff))
             .willReturn(listOf(pending))
 
         val missed = service.markMissedCheckInCalls(now)
@@ -260,7 +264,7 @@ class CheckInCallServiceImplTest {
                 status = CheckInCallStatus.REQUESTED,
                 id = 10L,
             )
-        given(checkInCallRepository.findByIdAndMemberId(10L, 1L)).willReturn(call)
+        given(checkInCallRepository.findLockedByIdAndMemberId(10L, 1L)).willReturn(call)
         given(checkInCallRepository.save(call)).willReturn(call)
 
         val res = service.decline(1L, 10L)
@@ -271,7 +275,7 @@ class CheckInCallServiceImplTest {
 
     @Test
     fun `다른 회원의 안부 전화를 거절하거나 수락하면 404다`() {
-        given(checkInCallRepository.findByIdAndMemberId(10L, 2L)).willReturn(null)
+        given(checkInCallRepository.findLockedByIdAndMemberId(10L, 2L)).willReturn(null)
 
         assertEquals(HttpStatus.NOT_FOUND, assertFailsWith<ExpectedException> { service.decline(2L, 10L) }.status)
         assertEquals(HttpStatus.NOT_FOUND, assertFailsWith<ExpectedException> { service.accept(2L, 10L, 99L) }.status)
@@ -279,18 +283,144 @@ class CheckInCallServiceImplTest {
 
     @Test
     fun `이미 처리된 안부 전화를 다시 거절하거나 수락하면 409다`() {
-        val missed =
-            CheckInCall(
-                memberId = 1L,
-                scheduledDate = LocalDate.of(2026, 12, 21),
-                scheduledAt = Instant.parse("2026-12-21T05:00:00Z"),
-                status = CheckInCallStatus.MISSED,
-                id = 10L,
-            )
-        given(checkInCallRepository.findByIdAndMemberId(10L, 1L)).willReturn(missed)
+        listOf(CheckInCallStatus.ACCEPTED, CheckInCallStatus.DECLINED).forEach { status ->
+            val answered = todayCall(status, respondedAt = Instant.now())
+            given(checkInCallRepository.findLockedByIdAndMemberId(10L, 1L)).willReturn(answered)
+
+            assertEquals(HttpStatus.CONFLICT, assertFailsWith<ExpectedException> { service.decline(1L, 10L) }.status)
+            assertEquals(HttpStatus.CONFLICT, assertFailsWith<ExpectedException> { service.accept(1L, 10L, 99L) }.status)
+            assertEquals(status, answered.status)
+        }
+    }
+
+    @Test
+    fun `MISSED가 된 지 5분 안이면 수락할 수 있지만 거절은 409다`() {
+        val missed = todayCall(CheckInCallStatus.MISSED, respondedAt = Instant.now().minusSeconds(240))
+        given(checkInCallRepository.findLockedByIdAndMemberId(10L, 1L)).willReturn(missed)
+        given(checkInCallRepository.save(missed)).willReturn(missed)
 
         assertEquals(HttpStatus.CONFLICT, assertFailsWith<ExpectedException> { service.decline(1L, 10L) }.status)
+        val res = service.accept(1L, 10L, 300L)
+
+        assertEquals(CheckInCallStatus.ACCEPTED, res.status)
+        assertEquals(300L, res.aiCallId)
+    }
+
+    @Test
+    fun `MISSED가 된 지 5분이 지나면 수락은 409다`() {
+        val missed = todayCall(CheckInCallStatus.MISSED, respondedAt = Instant.now().minusSeconds(301))
+        given(checkInCallRepository.findLockedByIdAndMemberId(10L, 1L)).willReturn(missed)
+
         assertEquals(HttpStatus.CONFLICT, assertFailsWith<ExpectedException> { service.accept(1L, 10L, 99L) }.status)
+        assertEquals(CheckInCallStatus.MISSED, missed.status)
+    }
+
+    @Test
+    fun `늦게 받기는 MISSED 시각부터 정확히 5분까지 허용한다`() {
+        val missedAt = Instant.parse("2026-12-21T05:01:00Z")
+        val missed = todayCall(CheckInCallStatus.MISSED, respondedAt = missedAt)
+
+        assertTrue(missed.canAccept(missedAt.plusSeconds(300), 300L))
+        assertFalse(missed.canAccept(missedAt.plusSeconds(300).plusNanos(1), 300L))
+    }
+
+    @Test
+    fun `허용 목록에 없는 회원의 테스트 발신은 404이고 아무것도 하지 않는다`() {
+        val ex = assertFailsWith<ExpectedException> { service.dispatchTestCheckInCall(2L, testClock) }
+
+        assertEquals(HttpStatus.NOT_FOUND, ex.status)
+        verifyNoInteractions(checkInCallRepository, deviceTokenRepository, voipPushSender, pushSender)
+    }
+
+    @Test
+    fun `전화용 토큰이 없으면 테스트 발신은 409이고 오늘 기록을 지우지 않는다`() {
+        val ex = assertFailsWith<ExpectedException> { service.dispatchTestCheckInCall(1L, testClock) }
+
+        assertEquals(HttpStatus.CONFLICT, ex.status)
+        assertTrue(ex.message.contains("기기"))
+        verifyNoInteractions(checkInCallRepository, voipPushSender, pushSender)
+    }
+
+    @Test
+    fun `테스트 발신은 설정을 보지 않고 새 기록을 커밋한 뒤 트랜잭션 밖에서 푸시를 보낸다`() {
+        givenDueMembers(1L)
+        clearInvocations(settingRepository)
+        val saveStates = mutableListOf<TxState>()
+        val pushStates = mutableListOf<TxState>()
+        given(checkInCallRepository.save(anyCheckInCall())).willAnswer {
+            saveStates += currentTxState()
+            it.getArgument<CheckInCall>(0).withId(56L)
+        }
+        onPush { pushStates += currentTxState() }
+
+        val res = service.dispatchTestCheckInCall(1L, testClock)
+
+        assertEquals(56L, res.id)
+        assertEquals(CheckInCallStatus.REQUESTED, res.status)
+        assertEquals(testNow, res.scheduledAt)
+        assertEquals(listOf(TxState.WRITABLE), saveStates)
+        assertEquals(listOf(TxState.NONE), pushStates)
+        verifyNoInteractions(settingRepository)
+        verify(voipPushSender).sendVoip(
+            "voip-1",
+            mapOf("type" to "CHECK_IN_CALL", "checkInCallId" to "56", "callerName" to "엄마"),
+            testNow.epochSecond + 60L,
+        )
+    }
+
+    @Test
+    fun `오늘 기록이 끝난 상태면 본인의 그 기록만 지우고 새 기록으로 다시 건다`() {
+        givenDueMembers(1L)
+        given(checkInCallRepository.save(anyCheckInCall())).willAnswer { it.getArgument<CheckInCall>(0).withId(57L) }
+        val finished =
+            listOf(
+                todayCall(CheckInCallStatus.ACCEPTED),
+                todayCall(CheckInCallStatus.DECLINED),
+                todayCall(CheckInCallStatus.MISSED),
+                // 울림 시간이 정확히 끝났지만 아직 MISSED로 바뀌지 않은 기록
+                todayCall(CheckInCallStatus.REQUESTED, scheduledAt = testNow.minusSeconds(60)),
+            )
+
+        finished.forEach { existing ->
+            clearInvocations(checkInCallRepository)
+            given(checkInCallRepository.findLockedByMemberIdAndScheduledDate(1L, testDate)).willReturn(existing)
+
+            assertEquals(57L, service.dispatchTestCheckInCall(1L, testClock).id)
+
+            // IDENTITY INSERT가 DELETE보다 먼저 나가면 유일 제약에 걸리므로 flush 순서까지 확인한다.
+            inOrder(checkInCallRepository).apply {
+                verify(checkInCallRepository).findLockedByMemberIdAndScheduledDate(1L, testDate)
+                verify(checkInCallRepository).delete(existing)
+                verify(checkInCallRepository).flush()
+                verify(checkInCallRepository).save(anyCheckInCall())
+            }
+            verifyNoMoreInteractions(checkInCallRepository)
+        }
+    }
+
+    @Test
+    fun `울리는 중이면 테스트 발신은 409이고 기록을 지우지 않는다`() {
+        givenDueMembers(1L)
+        given(checkInCallRepository.findLockedByMemberIdAndScheduledDate(1L, testDate))
+            .willReturn(todayCall(CheckInCallStatus.REQUESTED, scheduledAt = testNow.minusSeconds(59)))
+
+        val ex = assertFailsWith<ExpectedException> { service.dispatchTestCheckInCall(1L, testClock) }
+
+        assertEquals(HttpStatus.CONFLICT, ex.status)
+        verify(checkInCallRepository, never()).delete(anyCheckInCall())
+        verify(checkInCallRepository, never()).save(anyCheckInCall())
+        verifyNoInteractions(voipPushSender, pushSender)
+    }
+
+    @Test
+    fun `동시에 다른 발신이 먼저 저장되면 테스트 발신은 409이고 푸시를 보내지 않는다`() {
+        givenDueMembers(1L)
+        given(checkInCallRepository.save(anyCheckInCall())).willThrow(DataIntegrityViolationException("uq_check_in_call_member_date"))
+
+        val ex = assertFailsWith<ExpectedException> { service.dispatchTestCheckInCall(1L, testClock) }
+
+        assertEquals(HttpStatus.CONFLICT, ex.status)
+        verifyNoInteractions(voipPushSender, pushSender)
     }
 
     @Test
@@ -303,7 +433,7 @@ class CheckInCallServiceImplTest {
                 status = CheckInCallStatus.REQUESTED,
                 id = 10L,
             )
-        given(checkInCallRepository.findByIdAndMemberId(10L, 1L)).willReturn(call)
+        given(checkInCallRepository.findLockedByIdAndMemberId(10L, 1L)).willReturn(call)
         given(checkInCallRepository.save(call)).willReturn(call)
 
         val res = service.accept(1L, 10L, 300L)
@@ -375,6 +505,24 @@ class CheckInCallServiceImplTest {
             val target = listOf(1L, 2L).maxOf { scheduledTimeFor(it, date, LocalTime.of(10, 0), LocalTime.of(20, 0)) }
             LocalDateTime.of(date, target).atZone(zoneId).toInstant()
         }
+
+    // 기본 선호 시간대(10~20시) 밖의 시각
+    private val testDate = LocalDate.of(2026, 12, 21)
+    private val testNow = LocalDateTime.of(testDate, LocalTime.of(23, 0)).atZone(zoneId).toInstant()
+    private val testClock = Clock.fixed(testNow, zoneId)
+
+    private fun todayCall(
+        status: CheckInCallStatus,
+        scheduledAt: Instant = testNow.minusSeconds(3600),
+        respondedAt: Instant? = null,
+    ) = CheckInCall(
+        memberId = 1L,
+        scheduledDate = testDate,
+        scheduledAt = scheduledAt,
+        status = status,
+        respondedAt = respondedAt,
+        id = 10L,
+    )
 
     private fun givenDueMembers(vararg memberIds: Long) {
         given(settingRepository.findAllByEnabledTrue()).willReturn(
