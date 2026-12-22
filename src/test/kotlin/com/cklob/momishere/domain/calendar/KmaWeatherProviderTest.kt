@@ -148,6 +148,25 @@ class KmaWeatherProviderTest {
     }
 
     @Test
+    fun `구군 단위 regionCode는 해당 구 격자로 기상청을 호출하고 정규화 격자 키로 캐시한다`() {
+        respond(200, successBody)
+
+        val forecast = provider().getForecast("서울 마포구")
+
+        assertEquals(WeatherForecast(regionCode = "서울 마포구", summary = "구름 많음", temperatureCelsius = 4.5), forecast)
+        assertEquals(1, requestCount.get())
+        val query = requireNotNull(lastRawQuery)
+        assertTrue(query.contains("nx=58"), "query=$query")
+        assertTrue(query.contains("ny=127"), "query=$query")
+
+        verify(values).set(
+            "weather:kma:forecast:11:58:127:2026121808",
+            """{"summary":"구름 많음","temperatureCelsius":4.5}""",
+            Duration.ofHours(1),
+        )
+    }
+
+    @Test
     fun `Redis 조회·저장 오류가 나도 기상청 API 결과를 그대로 반환한다`() {
         respond(200, successBody)
         given(values.get("weather:kma:forecast:11:2026121808")).willThrow(RuntimeException("redis down"))

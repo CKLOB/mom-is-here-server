@@ -29,4 +29,7 @@ interface CalendarService {
         memberId: Long,
         reqDto: CalendarMonthReqDto,
     ): CalendarMonthResDto
+
+    /** 날씨 설정(regionCode)에 사용할 수 있는 지원 지역 목록을 돌려준다. */
+    fun listWeatherRegions(): List<WeatherRegionResDto>
 }
