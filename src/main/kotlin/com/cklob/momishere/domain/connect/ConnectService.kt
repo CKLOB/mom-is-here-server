@@ -33,4 +33,7 @@ interface ConnectService {
 
     /** 초대 웹 안내 페이지(/invite/{code})에 표시할 초대 상태를 조회한다. */
     fun getInvitePageStatus(code: String): InvitePageStatus
+
+    /** 초대 웹 안내 페이지가 앱으로 넘길 초대 관계를 조회한다. 없는 코드면 null이다. */
+    fun getInviteRelation(code: String): RelationType?
 }

@@ -140,6 +140,19 @@ class InviteLinkSupportTest {
     }
 
     @Test
+    fun `초대 관계가 있으면 앱 열기 링크에 type을 붙이고 제목에 관계를 보여준다`() {
+        val parent = renderInviteLandingHtml("ABCD2345", InvitePageStatus.VALID, InviteLinkProperties(), RelationType.PARENT)
+        val sibling = renderInviteLandingHtml("ABCD2345", InvitePageStatus.VALID, InviteLinkProperties(), RelationType.SIBLING)
+        val other = renderInviteLandingHtml("ABCD2345", InvitePageStatus.VALID, InviteLinkProperties(), RelationType.OTHER)
+
+        assertTrue(parent.contains("href=\"ummawatda://invite/ABCD2345?type=parent\""))
+        assertTrue(parent.contains("부모님으로 초대받으셨어요"))
+        assertTrue(sibling.contains("href=\"ummawatda://invite/ABCD2345?type=sibling\""))
+        assertTrue(other.contains("href=\"ummawatda://invite/ABCD2345?type=friend\""))
+        assertTrue(other.contains("가족 초대를 받으셨어요"))
+    }
+
+    @Test
     fun `스토어 URL이 없거나 안전하지 않은 스킴이면 스토어 버튼 대신 안내 문구를 보여준다`() {
         val props =
             InviteLinkProperties(

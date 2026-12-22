@@ -83,6 +83,17 @@ class InviteLinkControllerTest {
     }
 
     @Test
+    fun `부모 초대 안내 페이지는 앱 열기 링크에 관계를 넘긴다`() {
+        given(connectService.getInvitePageStatus("PARENT01")).willReturn(InvitePageStatus.VALID)
+        given(connectService.getInviteRelation("PARENT01")).willReturn(RelationType.PARENT)
+
+        mockMvc(InviteLinkProperties())
+            .perform(get("/invite/PARENT01"))
+            .andExpect(status().isOk)
+            .andExpect(content().string(containsString("ummawatda://invite/PARENT01?type=parent")))
+    }
+
+    @Test
     fun `없는 초대 코드는 404 HTML 안내 페이지를 돌려준다`() {
         given(connectService.getInvitePageStatus("MISSING1")).willReturn(InvitePageStatus.NOT_FOUND)
 

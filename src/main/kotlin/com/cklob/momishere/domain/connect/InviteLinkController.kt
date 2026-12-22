@@ -53,7 +53,8 @@ class InviteLinkController(
                 InvitePageStatus.NOT_FOUND -> HttpStatus.NOT_FOUND
                 InvitePageStatus.EXPIRED, InvitePageStatus.ACCEPTED, InvitePageStatus.REJECTED -> HttpStatus.GONE
             }
-        val html = renderInviteLandingHtml(code, status, inviteLinkProperties)
+        val relation = if (status == InvitePageStatus.VALID) connectService.getInviteRelation(code) else null
+        val html = renderInviteLandingHtml(code, status, inviteLinkProperties, relation)
         return ResponseEntity
             .status(httpStatus)
             .contentType(MediaType.parseMediaType("text/html;charset=UTF-8"))
