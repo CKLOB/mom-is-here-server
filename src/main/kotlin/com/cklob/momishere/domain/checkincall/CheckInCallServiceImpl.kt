@@ -15,11 +15,12 @@ import org.slf4j.LoggerFactory
 import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
 import org.springframework.transaction.support.TransactionTemplate
+import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
-import java.time.ZoneId
 
 @Service
 @Transactional(readOnly = true)
@@ -84,16 +85,16 @@ class CheckInCallServiceImpl(
         return checkInCallRepository.save(call).toResDto()
     }
 
-    override fun dispatchDueCheckInCalls(now: Instant): Int = dispatchDueCheckInCalls(now, ZoneId.systemDefault())
-
-    internal fun dispatchDueCheckInCalls(
-        now: Instant,
-        zoneId: ZoneId,
-    ): Int {
-        val today = now.atZone(zoneId).toLocalDate()
+    // 푸시 발송을 기다리는 동안 DB 트랜잭션을 잡지 않는다. 기록은 saveRequestedCall이 회원마다 먼저 커밋한다.
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    override fun dispatchDueCheckInCalls(clock: Clock): Int {
+        val zoneId = clock.zone
         var dispatchedCount = 0
 
         settingRepository.findAllByEnabledTrue().forEach { setting ->
+            // 앞 회원의 발송이 오래 걸려도 울림 시간이 줄지 않도록 회원마다 현재 시각을 다시 읽는다.
+            val now = clock.instant()
+            val today = now.atZone(zoneId).toLocalDate()
             try {
                 val alreadyCalledToday = checkInCallRepository.existsByMemberIdAndScheduledDate(setting.memberId, today)
                 val lastScheduledDate =

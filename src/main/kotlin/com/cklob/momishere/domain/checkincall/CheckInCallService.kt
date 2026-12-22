@@ -1,5 +1,6 @@
 package com.cklob.momishere.domain.checkincall
 
+import java.time.Clock
 import java.time.Instant
 
 interface CheckInCallService {
@@ -24,7 +25,7 @@ interface CheckInCallService {
     ): CheckInCallResDto
 
     /** 예정 시각이 도래한 활성 회원에게 안부 전화 푸시를 발송하고, 발송 건수를 반환한다. */
-    fun dispatchDueCheckInCalls(now: Instant = Instant.now()): Int
+    fun dispatchDueCheckInCalls(clock: Clock = Clock.systemDefaultZone()): Int
 
     /** 응답 대기 시간이 지난 요청을 MISSED로 전환하고, 전환 건수를 반환한다. */
     fun markMissedCheckInCalls(now: Instant = Instant.now()): Int
