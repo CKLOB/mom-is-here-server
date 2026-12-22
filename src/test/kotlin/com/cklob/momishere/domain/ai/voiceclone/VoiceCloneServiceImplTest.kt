@@ -5,9 +5,9 @@ import com.cklob.momishere.domain.ai.voice.AiSpeechClient
 import com.cklob.momishere.domain.auth.AuthService
 import com.cklob.momishere.domain.auth.MemberLanguage
 import com.cklob.momishere.domain.auth.MemberService
-import com.cklob.momishere.domain.auth.MemberWithdrawnEvent
 import com.cklob.momishere.domain.connect.ConnectionRepository
 import com.cklob.momishere.domain.consent.ConsentService
+import com.cklob.momishere.global.InMemoryTransactionManager
 import com.cklob.momishere.global.exception.ExpectedException
 import org.mockito.BDDMockito.given
 import org.mockito.BDDMockito.willThrow
@@ -35,7 +35,15 @@ class VoiceCloneServiceImplTest {
             given(findLanguage(anyLong())).willReturn(MemberLanguage.KO)
         }
     private val voiceCloneSynthesisRepository = mock(VoiceCloneSynthesisRepository::class.java)
-    private val transactionTemplate = mock(TransactionTemplate::class.java)
+    private val pending = mutableSetOf<VoiceDeletion>()
+    private val voiceDeletionRepository =
+        mock(VoiceDeletionRepository::class.java) {
+            when (it.method.name) {
+                "save" -> it.getArgument<VoiceDeletion>(0).also(pending::add)
+                "delete" -> null.also { _ -> pending.remove(it.getArgument(0)) }
+                else -> null
+            }
+        }
     private val service =
         VoiceCloneServiceImpl(
             voiceCloneRepository = voiceCloneRepository,
@@ -48,7 +56,9 @@ class VoiceCloneServiceImplTest {
             memberService = memberService,
             voiceCloneSynthesisRepository = voiceCloneSynthesisRepository,
             rateLimit = VoiceCloneRateLimitProperties(),
-            transactionTemplate = transactionTemplate,
+            transactionTemplate = TransactionTemplate(InMemoryTransactionManager()),
+            voiceDeletionRepository = voiceDeletionRepository,
+            voiceDeletionWorker = VoiceDeletionWorker(voiceCloneRepository, voiceDeletionRepository, aiVoiceCloneClient),
         )
 
     @Test
@@ -59,7 +69,8 @@ class VoiceCloneServiceImplTest {
         service.delete(20L)
 
         verify(voiceCloneRepository).delete(voiceClone)
-        verify(aiVoiceCloneClient).deleteVoice(20L, "voice_abc")
+        verify(aiVoiceCloneClient).deleteVoice("voice_abc")
+        assertEquals(emptySet(), pending)
     }
 
     @Test
@@ -69,32 +80,19 @@ class VoiceCloneServiceImplTest {
         service.delete(20L)
 
         verify(voiceCloneRepository, never()).delete(any(VoiceClone::class.java))
-        verify(aiVoiceCloneClient, never()).deleteVoice(anyLong(), anyString())
+        verify(aiVoiceCloneClient, never()).deleteVoice(anyString())
     }
 
     @Test
-    fun `공급자 음성 삭제가 실패해도 DB 삭제는 그대로 진행한다`() {
+    fun `공급자 음성 삭제가 실패해도 던지지 않고 DB 행을 지우고 삭제 대기 행을 남긴다`() {
         val voiceClone = VoiceClone(memberId = 20L, providerVoiceId = "voice_fail", id = 2L)
         given(voiceCloneRepository.findByMemberId(20L)).willReturn(voiceClone)
-        willThrow(ExpectedException("AI 서비스 오류", HttpStatus.BAD_GATEWAY))
-            .given(aiVoiceCloneClient)
-            .deleteVoice(20L, "voice_fail")
+        willThrow(ExpectedException("AI 서비스 오류", HttpStatus.BAD_GATEWAY)).given(aiVoiceCloneClient).deleteVoice("voice_fail")
 
         service.delete(20L)
 
         verify(voiceCloneRepository).delete(voiceClone)
-        verify(aiVoiceCloneClient).deleteVoice(20L, "voice_fail")
-    }
-
-    @Test
-    fun `회원 탈퇴 시 본인 음색을 삭제한다`() {
-        val voiceClone = VoiceClone(memberId = 20L, providerVoiceId = "voice_withdraw", id = 3L)
-        given(voiceCloneRepository.findByMemberId(20L)).willReturn(voiceClone)
-
-        service.onMemberWithdrawn(MemberWithdrawnEvent(memberId = 20L))
-
-        verify(voiceCloneRepository).delete(voiceClone)
-        verify(aiVoiceCloneClient).deleteVoice(20L, "voice_withdraw")
+        assertEquals(listOf("voice_fail"), pending.map { it.providerVoiceId })
     }
 
     @Test

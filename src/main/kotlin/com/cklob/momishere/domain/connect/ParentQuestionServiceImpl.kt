@@ -9,11 +9,14 @@ import com.cklob.momishere.domain.knowhow.family.FamilyRecipeKind
 import com.cklob.momishere.domain.knowhow.family.FamilyRecipeService
 import com.cklob.momishere.domain.notification.NotificationKind
 import com.cklob.momishere.domain.notification.NotificationService
+import com.cklob.momishere.domain.notification.PushMessage
 import com.cklob.momishere.domain.notification.defaultNotificationTitle
 import com.cklob.momishere.global.exception.ExpectedException
 import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
+import org.springframework.transaction.support.TransactionTemplate
 import java.time.Instant
 
 @Service
@@ -25,12 +28,32 @@ class ParentQuestionServiceImpl(
     private val familyRecipeService: FamilyRecipeService,
     private val notificationService: NotificationService,
     private val memberService: MemberService,
+    private val transactionTemplate: TransactionTemplate,
 ) : ParentQuestionService {
-    @Transactional
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     override fun ask(
         memberId: Long,
         reqDto: AskParentReqDto,
-    ): ParentQuestionResDto {
+    ): ParentQuestionResDto = saveThenPush { saveQuestion(memberId, reqDto) }
+
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    override fun answer(
+        memberId: Long,
+        questionId: Long,
+        reqDto: AnswerParentQuestionReqDto,
+    ): ParentQuestionResDto = saveThenPush { saveAnswer(memberId, questionId, reqDto) }
+
+    /** 질문·답변과 알림 이력을 함께 커밋한 뒤 트랜잭션 밖에서 푸시한다. 저장이 실패하면 푸시하지 않는다. */
+    private fun saveThenPush(save: () -> Pair<ParentQuestionResDto, PushMessage?>): ParentQuestionResDto {
+        val (res, push) = requireNotNull(transactionTemplate.execute { save() })
+        push?.let(notificationService::sendPush)
+        return res
+    }
+
+    private fun saveQuestion(
+        memberId: Long,
+        reqDto: AskParentReqDto,
+    ): Pair<ParentQuestionResDto, PushMessage?> {
         val connections = connectService.listConnections(memberId)
         requireAskable(reqDto.parentMemberId, connections)
         val aiAnswer = reqDto.aiMessageId?.let { chatService.findAiAnswer(FindAiAnswerReqDto(memberId = memberId, messageId = it)) }
@@ -44,28 +67,28 @@ class ParentQuestionServiceImpl(
                 ),
             )
         val parentLanguage = memberService.findLanguage(reqDto.parentMemberId)
-        notificationService.sendNotice(
-            memberId = reqDto.parentMemberId,
-            title = defaultNotificationTitle(parentLanguage),
-            body =
-                when (parentLanguage) {
-                    MemberLanguage.KO -> "자녀가 생활 질문을 보냈어요. 답변을 남겨 주세요."
-                    MemberLanguage.EN -> "Your child sent a question. Please leave an answer."
-                    MemberLanguage.JA -> "お子さんから質問が届きました。回答を残してください。"
-                },
-            kind = NotificationKind.FAMILY,
-            deepLink = question.id?.let { "/family/questions/$it" },
-        )
+        val push =
+            notificationService.saveNotice(
+                memberId = reqDto.parentMemberId,
+                title = defaultNotificationTitle(parentLanguage),
+                body =
+                    when (parentLanguage) {
+                        MemberLanguage.KO -> "자녀가 생활 질문을 보냈어요. 답변을 남겨 주세요."
+                        MemberLanguage.EN -> "Your child sent a question. Please leave an answer."
+                        MemberLanguage.JA -> "お子さんから質問が届きました。回答を残してください。"
+                    },
+                kind = NotificationKind.FAMILY,
+                deepLink = question.id?.let { "/family/questions/$it" },
+            )
         val displayName = connections.firstOrNull { it.counterpartMemberId == reqDto.parentMemberId }?.displayName
-        return question.toResDto(displayName)
+        return question.toResDto(displayName) to push
     }
 
-    @Transactional
-    override fun answer(
+    private fun saveAnswer(
         memberId: Long,
         questionId: Long,
         reqDto: AnswerParentQuestionReqDto,
-    ): ParentQuestionResDto {
+    ): Pair<ParentQuestionResDto, PushMessage?> {
         val question = findById(questionId)
         val connections = connectService.listConnections(memberId)
         val stillConnected =
@@ -85,20 +108,21 @@ class ParentQuestionServiceImpl(
                     ).id
         }
         val askerLanguage = memberService.findLanguage(question.askerMemberId)
-        notificationService.sendNotice(
-            memberId = question.askerMemberId,
-            title = defaultNotificationTitle(askerLanguage),
-            body =
-                when (askerLanguage) {
-                    MemberLanguage.KO -> "부모님이 질문에 답했어요."
-                    MemberLanguage.EN -> "Your parent answered your question."
-                    MemberLanguage.JA -> "親が質問に回答しました。"
-                },
-            kind = NotificationKind.FAMILY,
-            deepLink = question.id?.let { "/family/questions/$it" },
-        )
+        val push =
+            notificationService.saveNotice(
+                memberId = question.askerMemberId,
+                title = defaultNotificationTitle(askerLanguage),
+                body =
+                    when (askerLanguage) {
+                        MemberLanguage.KO -> "부모님이 질문에 답했어요."
+                        MemberLanguage.EN -> "Your parent answered your question."
+                        MemberLanguage.JA -> "親が質問に回答しました。"
+                    },
+                kind = NotificationKind.FAMILY,
+                deepLink = question.id?.let { "/family/questions/$it" },
+            )
         val displayName = connections.firstOrNull { it.counterpartMemberId == question.askerMemberId }?.displayName
-        return question.toResDto(displayName)
+        return question.toResDto(displayName) to push
     }
 
     override fun get(

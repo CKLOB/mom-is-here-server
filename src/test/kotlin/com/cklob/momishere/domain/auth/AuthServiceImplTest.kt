@@ -1,5 +1,6 @@
 package com.cklob.momishere.domain.auth
 
+import com.cklob.momishere.domain.ai.voiceclone.VoiceDeletionWorker
 import com.cklob.momishere.domain.auth.oauth.AppleAuthClient
 import com.cklob.momishere.domain.auth.oauth.AppleProperties
 import com.cklob.momishere.domain.auth.oauth.AppleRefreshTokenCipher
@@ -9,6 +10,8 @@ import com.cklob.momishere.domain.auth.oauth.OAuthIdTokenVerifier
 import com.cklob.momishere.domain.auth.oauth.OAuthIdentity
 import com.cklob.momishere.domain.auth.oauth.OAuthProperties
 import com.cklob.momishere.domain.auth.oauth.OAuthProvider
+import com.cklob.momishere.domain.auth.oauth.OAuthUnlinkOnWithdrawal
+import com.cklob.momishere.global.InMemoryTransactionManager
 import com.cklob.momishere.global.exception.ExpectedException
 import com.cklob.momishere.global.security.JwtProperties
 import com.cklob.momishere.global.security.JwtProvider
@@ -19,6 +22,7 @@ import org.mockito.Mockito.never
 import org.mockito.Mockito.verify
 import org.springframework.context.ApplicationEventPublisher
 import org.springframework.http.HttpStatus
+import org.springframework.transaction.support.TransactionTemplate
 import java.time.Duration
 import java.time.Instant
 import java.util.Base64
@@ -55,6 +59,9 @@ class AuthServiceImplTest {
             jwtProvider = JwtProvider(jwtProperties),
             jwtProperties = jwtProperties,
             eventPublisher = mock(ApplicationEventPublisher::class.java),
+            oauthUnlinkOnWithdrawal = mock(OAuthUnlinkOnWithdrawal::class.java),
+            voiceDeletionWorker = mock(VoiceDeletionWorker::class.java),
+            transactionTemplate = TransactionTemplate(InMemoryTransactionManager()),
         )
 
     @Test
@@ -257,7 +264,7 @@ class AuthServiceImplTest {
     ) = OAuthAccount(memberId = memberId, provider = provider, subject = subject)
 }
 
-private class FakeRefreshTokenStore : RefreshTokenStore {
+internal class FakeRefreshTokenStore : RefreshTokenStore {
     val tokens = mutableMapOf<String, Long>()
     var lastTtl: Duration? = null
 

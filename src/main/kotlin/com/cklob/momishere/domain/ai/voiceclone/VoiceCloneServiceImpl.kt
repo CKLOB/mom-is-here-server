@@ -4,15 +4,12 @@ import com.cklob.momishere.domain.ai.chat.ChatService
 import com.cklob.momishere.domain.ai.voice.AiSpeechClient
 import com.cklob.momishere.domain.auth.AuthService
 import com.cklob.momishere.domain.auth.MemberService
-import com.cklob.momishere.domain.auth.MemberWithdrawnEvent
 import com.cklob.momishere.domain.connect.ConnectionRepository
 import com.cklob.momishere.domain.connect.canonicalPair
-import com.cklob.momishere.domain.consent.ConsentRevokedEvent
 import com.cklob.momishere.domain.consent.ConsentService
 import com.cklob.momishere.domain.consent.ConsentType
 import com.cklob.momishere.global.exception.ExpectedException
 import org.slf4j.LoggerFactory
-import org.springframework.context.event.EventListener
 import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Propagation
@@ -37,6 +34,8 @@ class VoiceCloneServiceImpl(
     private val voiceCloneSynthesisRepository: VoiceCloneSynthesisRepository,
     private val rateLimit: VoiceCloneRateLimitProperties,
     private val transactionTemplate: TransactionTemplate,
+    private val voiceDeletionRepository: VoiceDeletionRepository,
+    private val voiceDeletionWorker: VoiceDeletionWorker,
 ) : VoiceCloneService {
     private val log = LoggerFactory.getLogger(javaClass)
 
@@ -53,7 +52,7 @@ class VoiceCloneServiceImpl(
             saveClone(reqDto.memberId, voiceId)
         } catch (e: Throwable) {
             // 커넥션 획득·저장·커밋 어디서 실패하든 방금 만든 공급자 음색을 남기지 않는다.
-            deleteProviderVoice(reqDto.memberId, voiceId)
+            discardUnsavedVoice(reqDto.memberId, voiceId)
             throw e
         }
     }
@@ -80,26 +79,11 @@ class VoiceCloneServiceImpl(
 
     override fun get(memberId: Long): VoiceCloneResDto = voiceCloneRepository.findByMemberId(memberId).toResDto()
 
-    @Transactional
+    // 공급자 삭제가 실패해도 음색은 바로 쓸 수 없고, 남은 공급자 음색은 VoiceDeletionWorker가 다시 지운다.
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     override fun delete(memberId: Long) {
-        // 저장 중인 등록이 있으면 끝난 뒤에 찾는다. 없으면 동의 철회와 겹친 등록이 음색을 남길 수 있다.
-        voiceCloneRepository.lockByMemberId(memberId)
-        val clone = voiceCloneRepository.findByMemberId(memberId) ?: return
-        voiceCloneRepository.delete(clone)
-        deleteProviderVoice(memberId, clone.providerVoiceId)
+        transactionTemplate.execute { voiceDeletionWorker.enqueue(memberId) }?.let(voiceDeletionWorker::attempt)
     }
-
-    /** 별도 동의를 철회하면 등록한 음색을 지운다. 이후 합성은 기본 음성으로 전환된다. */
-    @EventListener
-    @Transactional
-    fun onConsentRevoked(event: ConsentRevokedEvent) {
-        if (event.consentType == ConsentType.VOICE_CLONE) delete(event.memberId)
-    }
-
-    /** 탈퇴하면 DB 행(ON DELETE CASCADE)만으로는 공급자 음색이 남으므로 먼저 지운다. */
-    @EventListener
-    @Transactional
-    fun onMemberWithdrawn(event: MemberWithdrawnEvent) = delete(event.memberId)
 
     // 한도 기록은 자체 트랜잭션으로 커밋한다. 통화는 시작할 때 한 번만 센다.
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -167,15 +151,20 @@ class VoiceCloneServiceImpl(
         }
     }
 
-    // ponytail: 공급자 삭제가 실패해도 DB 행은 지워 다시 쓰이지 않게 한다. 남은 음색은 로그로 찾아 지운다. 잦으면 삭제 대기 테이블과 재시도를 붙인다.
-    private fun deleteProviderVoice(
+    /** 저장하지 못한 음색을 공급자에서 지운다. 실패하면 삭제 대기 행을 남겨 VoiceDeletionWorker가 다시 지운다. */
+    private fun discardUnsavedVoice(
         memberId: Long,
         voiceId: String,
     ) {
         try {
-            aiVoiceCloneClient.deleteVoice(memberId, voiceId)
-        } catch (e: ExpectedException) {
-            log.error("Failed to delete AI service voice memberId={} voiceId={}", memberId, voiceId, e)
+            aiVoiceCloneClient.deleteVoice(voiceId)
+        } catch (e: Exception) {
+            try {
+                voiceDeletionRepository.save(VoiceDeletion(providerVoiceId = voiceId))
+            } catch (saveFailure: Exception) {
+                // AI 서비스와 DB가 모두 실패했다. 이 로그가 남은 음색을 찾을 유일한 단서라 음색 ID를 남긴다.
+                log.error("Failed to delete or enqueue unsaved voice memberId={} voiceId={}", memberId, voiceId, saveFailure)
+            }
         }
     }
 

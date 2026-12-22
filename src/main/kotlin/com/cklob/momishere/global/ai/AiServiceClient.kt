@@ -82,8 +82,9 @@ class AiServiceClient(
 
     // ponytail: 재시도 없이 한 번만 부른다. retryable 오류가 잦으면 여기서 짧은 재시도를 붙인다.
     // readTimeout을 주면 이 호출만 그 시간으로 기다린다. 정해진 시각에 도는 스케줄러·브리핑처럼 오래 막히면 안 되는 호출이 쓴다.
+    // userId가 null이면 X-User-Id를 보내지 않는다. 탈퇴한 회원의 데이터를 지울 때 쓴다.
     fun <T> call(
-        userId: Long,
+        userId: Long?,
         readTimeout: Duration? = null,
         request: (RestClient) -> T,
     ): T {
@@ -96,8 +97,8 @@ class AiServiceClient(
         val clientBuilder =
             base
                 .mutate()
-                .defaultHeader(USER_ID_HEADER, userId.toString())
                 .defaultHeader(REQUEST_ID_HEADER, requestId)
+        if (userId != null) clientBuilder.defaultHeader(USER_ID_HEADER, userId.toString())
         if (readTimeout != null) {
             clientBuilder.requestFactory(JdkClientHttpRequestFactory(httpClient).apply { setReadTimeout(readTimeout) })
         }

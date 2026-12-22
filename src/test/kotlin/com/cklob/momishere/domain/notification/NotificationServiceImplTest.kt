@@ -6,9 +6,13 @@ import com.cklob.momishere.domain.ai.AiStyleService
 import com.cklob.momishere.domain.ai.GetAiStyleReqDto
 import com.cklob.momishere.domain.auth.MemberLanguage
 import com.cklob.momishere.domain.auth.MemberService
+import com.cklob.momishere.global.InMemoryTransactionManager
+import com.cklob.momishere.global.TxState
 import com.cklob.momishere.global.ai.AiServiceClient
 import com.cklob.momishere.global.ai.AiServiceProperties
+import com.cklob.momishere.global.currentTxState
 import com.cklob.momishere.global.exception.ExpectedException
+import com.cklob.momishere.global.transactionalProxy
 import org.mockito.ArgumentCaptor
 import org.mockito.BDDMockito.given
 import org.mockito.Mockito.any
@@ -19,6 +23,7 @@ import org.mockito.Mockito.verify
 import org.mockito.Mockito.verifyNoInteractions
 import org.springframework.data.domain.PageRequest
 import org.springframework.http.HttpStatus
+import org.springframework.transaction.support.TransactionTemplate
 import org.springframework.web.client.RestClient
 import java.time.Instant
 import java.time.LocalTime
@@ -72,6 +77,7 @@ class NotificationServiceImplTest {
             memberService,
             AiServiceClient(RestClient.builder(), AiServiceProperties()),
             properties,
+            TransactionTemplate(InMemoryTransactionManager()),
         )
 
     @Test
@@ -206,7 +212,7 @@ class NotificationServiceImplTest {
             deviceTokenRepository.findAllByMemberIdAndPlatformIn(2L, listOf(Platform.ANDROID, Platform.IOS)),
         ).willReturn(listOf(DeviceToken(memberId = 2L, token = "tok", platform = Platform.ANDROID)))
 
-        service.sendNotice(
+        sendNotice(
             memberId = 2L,
             title = "엄빠",
             body = "부모님이 질문에 답했어요.",
@@ -234,7 +240,7 @@ class NotificationServiceImplTest {
             deviceTokenRepository.findAllByMemberIdAndPlatformIn(2L, listOf(Platform.ANDROID, Platform.IOS)),
         ).willReturn(listOf(DeviceToken(memberId = 2L, token = "tok", platform = Platform.IOS)))
 
-        service.sendNotice(2L, "엄빠", "안녕", NotificationKind.FAMILY, null)
+        sendNotice(2L, "엄빠", "안녕", NotificationKind.FAMILY, null)
 
         verify(pushSender).send("tok", Platform.IOS, "엄빠", "안녕", mapOf("notificationId" to "77"))
     }
@@ -245,7 +251,7 @@ class NotificationServiceImplTest {
             NotificationSetting(memberId = 2L, snoozeUntil = Instant.now().plusSeconds(600)),
         )
 
-        service.sendNotice(2L, "엄빠", "질문이 도착했어요.", NotificationKind.FAMILY, "/family/questions/1")
+        sendNotice(2L, "엄빠", "질문이 도착했어요.", NotificationKind.FAMILY, "/family/questions/1")
 
         verify(historyRepository).save(anyHistory())
         verifyNoInteractions(pushSender)
@@ -445,7 +451,7 @@ class NotificationServiceImplTest {
             deviceTokenRepository.findAllByMemberIdAndPlatformIn(3L, listOf(Platform.ANDROID, Platform.IOS)),
         ).willReturn(emptyList())
 
-        service.sendNotice(3L, "엄빠", "새 소식이 있어요.", NotificationKind.FAMILY, null)
+        sendNotice(3L, "엄빠", "새 소식이 있어요.", NotificationKind.FAMILY, null)
 
         verify(deviceTokenRepository).findAllByMemberIdAndPlatformIn(3L, listOf(Platform.ANDROID, Platform.IOS))
         verify(deviceTokenRepository, never()).findAllByMemberId(3L)
@@ -474,7 +480,7 @@ class NotificationServiceImplTest {
             NotificationSetting(memberId = 2L, careEnabled = true, familyEnabled = false),
         )
 
-        service.sendNotice(2L, "엄빠", "부모님이 질문에 답했어요.", NotificationKind.FAMILY, "/family/questions/3")
+        sendNotice(2L, "엄빠", "부모님이 질문에 답했어요.", NotificationKind.FAMILY, "/family/questions/3")
 
         val captor = ArgumentCaptor.forClass(NotificationHistory::class.java)
         verify(historyRepository).save(captureHistory(captor))
@@ -507,7 +513,7 @@ class NotificationServiceImplTest {
             deviceTokenRepository.findAllByMemberIdAndPlatformIn(2L, listOf(Platform.ANDROID, Platform.IOS)),
         ).willReturn(listOf(DeviceToken(memberId = 2L, token = "tok", platform = Platform.ANDROID)))
 
-        service.sendNotice(2L, "엄빠", "자녀가 질문을 보냈어요.", NotificationKind.FAMILY, "/family/questions/5")
+        sendNotice(2L, "엄빠", "자녀가 질문을 보냈어요.", NotificationKind.FAMILY, "/family/questions/5")
 
         verify(historyRepository).save(anyHistory())
         verify(pushSender).send(
@@ -638,6 +644,7 @@ class NotificationServiceImplTest {
                     memberService,
                     aiClient,
                     properties,
+                    TransactionTemplate(InMemoryTransactionManager()),
                 )
             given(memberService.findLanguage(1L)).willReturn(MemberLanguage.EN)
             given(settingRepository.findByMemberId(1L)).willReturn(NotificationSetting(memberId = 1L))
@@ -653,6 +660,98 @@ class NotificationServiceImplTest {
         } finally {
             server.stop(0)
         }
+    }
+
+    @Test
+    fun `AI 문구와 푸시는 트랜잭션 밖에서 부르고 이력과 중복 기록은 푸시 전에 쓰기 트랜잭션에서 저장한다`() {
+        givenNaggingTarget(NotificationSetting(memberId = 1L))
+        val calls = mutableListOf<Pair<String, TxState>>()
+
+        proxiedService(calls).sendNagging(1L, "빨래", 1)
+
+        assertEquals(
+            listOf("ai" to TxState.NONE, "sent" to TxState.WRITABLE, "history" to TxState.WRITABLE, "push" to TxState.NONE),
+            calls,
+        )
+    }
+
+    @Test
+    fun `AI 문구를 만드는 사이 미루거나 끄거나 다른 실행이 보냈으면 기록도 푸시도 하지 않는다`() {
+        val changes =
+            listOf<(NotificationSetting) -> Unit>(
+                { it.enabled = false },
+                { it.snoozeUntil = Instant.now().plusSeconds(3600) },
+                { given(sentRepository.existsByMemberIdAndDedupKey(anyLong(), anyString())).willReturn(true) },
+            )
+
+        changes.forEach { change ->
+            val setting = NotificationSetting(memberId = 1L)
+            givenNaggingTarget(setting)
+            val calls = mutableListOf<Pair<String, TxState>>()
+
+            proxiedService(calls, onAi = { change(setting) }).sendNagging(1L, "빨래", 1)
+
+            assertEquals(listOf("ai" to TxState.NONE), calls)
+        }
+    }
+
+    @Test
+    fun `한 기기의 푸시가 예외로 끝나도 던지지 않고 다음 기기로 보낸다`() {
+        val push = PushMessage(linkedMapOf("bad" to Platform.IOS, "good" to Platform.ANDROID), "엄빠", "안녕", emptyMap())
+        given(pushSender.send("bad", Platform.IOS, "엄빠", "안녕", emptyMap())).willThrow(IllegalStateException("boom"))
+
+        service.sendPush(push)
+
+        verify(pushSender).send("good", Platform.ANDROID, "엄빠", "안녕", emptyMap())
+    }
+
+    /** 운영처럼 트랜잭션 프록시로 감싸고, 외부 호출과 저장 때의 트랜잭션 상태를 calls에 남긴다. */
+    private fun proxiedService(
+        calls: MutableList<Pair<String, TxState>>,
+        onAi: () -> Unit = {},
+    ): NotificationService {
+        val transactionManager = InMemoryTransactionManager()
+        given(historyRepository.save(anyHistory())).willAnswer {
+            calls += "history" to currentTxState()
+            NotificationHistory(memberId = 1L, kind = NotificationKind.CARE, title = "엄빠", body = "빨래", id = 77L)
+        }
+        given(sentRepository.save(anySent())).willAnswer {
+            calls += "sent" to currentTxState()
+            it.getArgument(0)
+        }
+        return transactionalProxy<NotificationService>(
+            NotificationServiceImpl(
+                settingRepository,
+                deviceTokenRepository,
+                sentRepository,
+                historyRepository,
+                mock(PushSender::class.java) {
+                    calls += "push" to currentTxState()
+                    null
+                },
+                styleService,
+                memberService,
+                mock(AiServiceClient::class.java) {
+                    calls += "ai" to currentTxState()
+                    onAi()
+                    null
+                },
+                properties,
+                TransactionTemplate(transactionManager),
+            ),
+            transactionManager,
+        )
+    }
+
+    /** 부른 쪽이 하듯 이력을 저장하고 푸시를 보낸다. */
+    private fun sendNotice(
+        memberId: Long,
+        title: String,
+        body: String,
+        kind: NotificationKind,
+        deepLink: String?,
+    ) {
+        service.saveNotice(memberId, title, body, kind, deepLink)?.let(service::sendPush)
     }
 
     private fun givenNaggingTarget(setting: NotificationSetting) {
