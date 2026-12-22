@@ -42,3 +42,16 @@ fun SharedPost.toResDto(
     createdAt = createdAt,
     displayName = displayName,
 )
+
+fun SharedPostSummary.toResDto(
+    targetMemberIds: List<Long>,
+    displayName: String? = null,
+) = SharedPostResDto(
+    id = id,
+    authorMemberId = authorMemberId,
+    caption = caption,
+    hasImage = hasImage,
+    targetMemberIds = targetMemberIds,
+    createdAt = createdAt,
+    displayName = displayName,
+)

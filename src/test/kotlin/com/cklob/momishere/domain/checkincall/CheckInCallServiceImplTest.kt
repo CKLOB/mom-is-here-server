@@ -12,20 +12,25 @@ import com.cklob.momishere.domain.notification.DeviceTokenRepository
 import com.cklob.momishere.domain.notification.Platform
 import com.cklob.momishere.domain.notification.PushSender
 import com.cklob.momishere.domain.notification.VoipPushSender
+import com.cklob.momishere.global.InMemoryTransactionManager
+import com.cklob.momishere.global.TxState
+import com.cklob.momishere.global.currentTxState
 import com.cklob.momishere.global.exception.ExpectedException
+import com.cklob.momishere.global.transactionalProxy
 import org.mockito.BDDMockito.given
+import org.mockito.BDDMockito.willAnswer
 import org.mockito.Mockito.any
 import org.mockito.Mockito.anyLong
+import org.mockito.Mockito.anyMap
+import org.mockito.Mockito.anyString
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.never
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.verifyNoInteractions
+import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.http.HttpStatus
-import org.springframework.transaction.PlatformTransactionManager
-import org.springframework.transaction.TransactionDefinition
-import org.springframework.transaction.TransactionStatus
-import org.springframework.transaction.support.SimpleTransactionStatus
 import org.springframework.transaction.support.TransactionTemplate
+import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -49,28 +54,22 @@ class CheckInCallServiceImplTest {
             given(findLanguage(anyLong())).willReturn(MemberLanguage.KO)
         }
     private val properties = CheckInCallProperties(ringTimeoutSeconds = 60L)
-    private val transactionTemplate =
-        TransactionTemplate(
-            object : PlatformTransactionManager {
-                override fun getTransaction(definition: TransactionDefinition?): TransactionStatus = SimpleTransactionStatus()
-
-                override fun commit(status: TransactionStatus) = Unit
-
-                override fun rollback(status: TransactionStatus) = Unit
-            },
-        )
+    private val transactionManager = InMemoryTransactionManager()
 
     private val service =
-        CheckInCallServiceImpl(
-            settingRepository = settingRepository,
-            checkInCallRepository = checkInCallRepository,
-            deviceTokenRepository = deviceTokenRepository,
-            pushSender = pushSender,
-            voipPushSender = voipPushSender,
-            cloneService = cloneService,
-            memberService = memberService,
-            properties = properties,
-            transactionTemplate = transactionTemplate,
+        transactionalProxy<CheckInCallService>(
+            CheckInCallServiceImpl(
+                settingRepository = settingRepository,
+                checkInCallRepository = checkInCallRepository,
+                deviceTokenRepository = deviceTokenRepository,
+                pushSender = pushSender,
+                voipPushSender = voipPushSender,
+                cloneService = cloneService,
+                memberService = memberService,
+                properties = properties,
+                transactionTemplate = TransactionTemplate(transactionManager),
+            ),
+            transactionManager,
         )
 
     private val zoneId = ZoneId.of("Asia/Seoul")
@@ -136,7 +135,7 @@ class CheckInCallServiceImplTest {
             ),
         )
 
-        val count = service.dispatchDueCheckInCalls(now, zoneId)
+        val count = service.dispatchDueCheckInCalls(Clock.fixed(now, zoneId))
 
         assertEquals(1, count)
         val expectedPayload = mapOf("type" to "CHECK_IN_CALL", "checkInCallId" to "55", "callerName" to "아빠")
@@ -168,7 +167,7 @@ class CheckInCallServiceImplTest {
         )
         given(cloneService.list(ListClonesReqDto(2L))).willReturn(emptyList())
 
-        val count = service.dispatchDueCheckInCalls(now, zoneId)
+        val count = service.dispatchDueCheckInCalls(Clock.fixed(now, zoneId))
 
         assertEquals(1, count)
         verify(pushSender).sendData(
@@ -203,7 +202,7 @@ class CheckInCallServiceImplTest {
         )
         given(cloneService.list(ListClonesReqDto(3L))).willReturn(emptyList())
 
-        val count = service.dispatchDueCheckInCalls(now, zoneId)
+        val count = service.dispatchDueCheckInCalls(Clock.fixed(now, zoneId))
 
         assertEquals(1, count)
         verify(pushSender).sendData(
@@ -222,7 +221,7 @@ class CheckInCallServiceImplTest {
         given(settingRepository.findAllByEnabledTrue()).willReturn(listOf(setting))
         given(checkInCallRepository.existsByMemberIdAndScheduledDate(1L, date)).willReturn(true)
 
-        val count = service.dispatchDueCheckInCalls(now, zoneId)
+        val count = service.dispatchDueCheckInCalls(Clock.fixed(now, zoneId))
 
         assertEquals(0, count)
         verifyNoInteractions(voipPushSender, pushSender)
@@ -312,6 +311,104 @@ class CheckInCallServiceImplTest {
         assertEquals(CheckInCallStatus.ACCEPTED, res.status)
         assertEquals(300L, res.aiCallId)
         assertNotNull(res.respondedAt)
+    }
+
+    @Test
+    fun `안부 전화 기록은 읽기 전용이 아닌 트랜잭션에서 저장하고 푸시는 트랜잭션 밖에서 보낸다`() {
+        givenDueMembers(1L)
+        val saveStates = mutableListOf<TxState>()
+        val pushStates = mutableListOf<TxState>()
+        given(checkInCallRepository.save(anyCheckInCall())).willAnswer {
+            saveStates += currentTxState()
+            it.getArgument<CheckInCall>(0).withId(55L)
+        }
+        onPush { pushStates += currentTxState() }
+
+        val count = service.dispatchDueCheckInCalls(Clock.fixed(dueAt, zoneId))
+
+        assertEquals(1, count)
+        assertEquals(listOf(TxState.WRITABLE), saveStates)
+        assertEquals(listOf(TxState.NONE), pushStates)
+    }
+
+    @Test
+    fun `앞 회원의 발송이 오래 걸려도 예정 시각과 만료 시각은 각 발송 시점 기준이다`() {
+        givenDueMembers(1L, 2L)
+        val clock = MutableClock(dueAt, zoneId)
+        val scheduledAts = mutableListOf<Instant>()
+        val expirations = mutableListOf<Long>()
+        given(checkInCallRepository.save(anyCheckInCall())).willAnswer {
+            val call = it.getArgument<CheckInCall>(0)
+            scheduledAts += call.scheduledAt
+            call.withId(call.memberId)
+        }
+        onPush { expiration ->
+            expirations += expiration
+            clock.now = clock.now.plusSeconds(90)
+        }
+
+        assertEquals(2, service.dispatchDueCheckInCalls(clock))
+
+        val secondAt = dueAt.plusSeconds(90)
+        assertEquals(listOf(dueAt, secondAt), scheduledAts)
+        assertEquals(listOf(dueAt.epochSecond + 60L, secondAt.epochSecond + 60L), expirations)
+    }
+
+    @Test
+    fun `다른 인스턴스가 먼저 저장해 유일 제약에 걸린 회원은 건너뛰고 다음 회원에게는 발송한다`() {
+        givenDueMembers(1L, 2L)
+        given(checkInCallRepository.save(anyCheckInCall())).willAnswer {
+            val call = it.getArgument<CheckInCall>(0)
+            if (call.memberId == 1L) throw DataIntegrityViolationException("uq_check_in_call_member_date")
+            call.withId(call.memberId)
+        }
+        var pushCount = 0
+        onPush { pushCount++ }
+
+        assertEquals(1, service.dispatchDueCheckInCalls(Clock.fixed(dueAt, zoneId)))
+        assertEquals(1, pushCount)
+    }
+
+    // 두 회원의 무작위 예정 시각이 모두 지난 때
+    private val dueAt =
+        LocalDate.of(2026, 12, 21).let { date ->
+            val target = listOf(1L, 2L).maxOf { scheduledTimeFor(it, date, LocalTime.of(10, 0), LocalTime.of(20, 0)) }
+            LocalDateTime.of(date, target).atZone(zoneId).toInstant()
+        }
+
+    private fun givenDueMembers(vararg memberIds: Long) {
+        given(settingRepository.findAllByEnabledTrue()).willReturn(
+            memberIds.map {
+                CheckInCallSetting(
+                    memberId = it,
+                    enabled = true,
+                    preferredWindowStart = LocalTime.of(10, 0),
+                    preferredWindowEnd = LocalTime.of(20, 0),
+                )
+            },
+        )
+        memberIds.forEach {
+            given(deviceTokenRepository.findAllByMemberIdAndPlatformIn(it, listOf(Platform.IOS_VOIP, Platform.ANDROID)))
+                .willReturn(listOf(DeviceToken(memberId = it, token = "voip-$it", platform = Platform.IOS_VOIP)))
+        }
+    }
+
+    private fun onPush(block: (Long) -> Unit) {
+        willAnswer { block(it.getArgument(2)) }.given(voipPushSender).sendVoip(anyString(), anyMap(), anyLong())
+    }
+
+    private fun CheckInCall.withId(id: Long) =
+        CheckInCall(memberId = memberId, scheduledDate = scheduledDate, scheduledAt = scheduledAt, status = status, id = id)
+
+    private class MutableClock(
+        var now: Instant,
+        private val zone: ZoneId,
+    ) : Clock() {
+        override fun getZone(): ZoneId = zone
+
+        override fun withZone(zone: ZoneId): Clock = MutableClock(now, zone)
+
+        override fun instant(): Instant = now
     }
 
     private fun anyCheckInCall(): CheckInCall {

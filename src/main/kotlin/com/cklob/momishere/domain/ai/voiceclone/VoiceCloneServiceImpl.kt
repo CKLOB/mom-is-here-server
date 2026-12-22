@@ -17,8 +17,6 @@ import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
-import org.springframework.transaction.support.TransactionSynchronization
-import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.transaction.support.TransactionTemplate
 import java.time.Duration
 import java.time.Instant
@@ -42,25 +40,50 @@ class VoiceCloneServiceImpl(
 ) : VoiceCloneService {
     private val log = LoggerFactory.getLogger(javaClass)
 
-    @Transactional
+    // AI 서비스 호출(최대 60초) 동안 DB 트랜잭션을 잡지 않는다. 동의·중복은 저장할 때 다시 확인한다.
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     override fun register(reqDto: RegisterVoiceCloneReqDto): VoiceCloneResDto {
         consentService.requireAgreed(reqDto.memberId, ConsentType.VOICE_CLONE)
         requireSelfVoiceConfirmed(reqDto.selfVoiceConfirmed)
         requireAdult(reqDto.birthDate, LocalDate.now(ZoneId.systemDefault()))
         authService.verifyReauthentication(reqDto.memberId, reqDto.reauthProvider, reqDto.reauthIdToken)
-        if (voiceCloneRepository.findByMemberId(reqDto.memberId) != null) {
+        requireNotRegistered(reqDto.memberId)
+        val voiceId = aiVoiceCloneClient.createVoice(reqDto.memberId, reqDto.sample)
+        return try {
+            saveClone(reqDto.memberId, voiceId)
+        } catch (e: Throwable) {
+            // 커넥션 획득·저장·커밋 어디서 실패하든 방금 만든 공급자 음색을 남기지 않는다.
+            deleteProviderVoice(reqDto.memberId, voiceId)
+            throw e
+        }
+    }
+
+    /** 음색을 만드는 동안 동의를 철회했거나 다른 요청이 먼저 등록했으면 던진다. */
+    private fun saveClone(
+        memberId: Long,
+        voiceId: String,
+    ): VoiceCloneResDto =
+        requireNotNull(
+            transactionTemplate.execute {
+                voiceCloneRepository.lockByMemberId(memberId)
+                consentService.requireAgreed(memberId, ConsentType.VOICE_CLONE)
+                requireNotRegistered(memberId)
+                voiceCloneRepository.save(VoiceClone(memberId = memberId, providerVoiceId = voiceId)).toResDto()
+            },
+        )
+
+    private fun requireNotRegistered(memberId: Long) {
+        if (voiceCloneRepository.findByMemberId(memberId) != null) {
             throw ExpectedException("이미 등록한 음색이 있습니다. 삭제한 뒤 다시 등록해 주세요.", HttpStatus.CONFLICT)
         }
-        val voiceId = aiVoiceCloneClient.createVoice(reqDto.memberId, reqDto.sample)
-        deleteProviderVoiceOnRollback(reqDto.memberId, voiceId)
-        val clone = voiceCloneRepository.save(VoiceClone(memberId = reqDto.memberId, providerVoiceId = voiceId))
-        return clone.toResDto()
     }
 
     override fun get(memberId: Long): VoiceCloneResDto = voiceCloneRepository.findByMemberId(memberId).toResDto()
 
     @Transactional
     override fun delete(memberId: Long) {
+        // 저장 중인 등록이 있으면 끝난 뒤에 찾는다. 없으면 동의 철회와 겹친 등록이 음색을 남길 수 있다.
+        voiceCloneRepository.lockByMemberId(memberId)
         val clone = voiceCloneRepository.findByMemberId(memberId) ?: return
         voiceCloneRepository.delete(clone)
         deleteProviderVoice(memberId, clone.providerVoiceId)
@@ -154,20 +177,6 @@ class VoiceCloneServiceImpl(
         } catch (e: ExpectedException) {
             log.error("Failed to delete AI service voice memberId={} voiceId={}", memberId, voiceId, e)
         }
-    }
-
-    /** 동시 등록(UNIQUE 위반) 등으로 저장이 롤백되면 방금 만든 공급자 음색을 지운다. */
-    private fun deleteProviderVoiceOnRollback(
-        memberId: Long,
-        voiceId: String,
-    ) {
-        TransactionSynchronizationManager.registerSynchronization(
-            object : TransactionSynchronization {
-                override fun afterCompletion(status: Int) {
-                    if (status != TransactionSynchronization.STATUS_COMMITTED) deleteProviderVoice(memberId, voiceId)
-                }
-            },
-        )
     }
 
     private fun isConnected(

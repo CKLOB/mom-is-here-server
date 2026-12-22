@@ -4,7 +4,13 @@ import com.cklob.momishere.domain.auth.MemberWithdrawnEvent
 import com.cklob.momishere.domain.connect.ConnectService
 import com.cklob.momishere.domain.connect.ConnectionDeletedEvent
 import com.cklob.momishere.domain.consent.ConsentService
+import com.cklob.momishere.global.InMemoryTransactionManager
+import com.cklob.momishere.global.TxState
 import com.cklob.momishere.global.ai.AiServiceClient
+import com.cklob.momishere.global.ai.client.models.ProfileDraft
+import com.cklob.momishere.global.ai.client.models.ProfileItem
+import com.cklob.momishere.global.currentTxState
+import com.cklob.momishere.global.transactionalProxy
 import org.mockito.BDDMockito.given
 import org.mockito.Mockito.anyCollection
 import org.mockito.Mockito.anyList
@@ -12,7 +18,9 @@ import org.mockito.Mockito.mock
 import org.mockito.Mockito.never
 import org.mockito.Mockito.verify
 import org.springframework.transaction.support.TransactionTemplate
+import java.util.Optional
 import kotlin.test.Test
+import kotlin.test.assertEquals
 
 class CloneServiceImplTest {
     private val parentCloneRepository = mock(ParentCloneRepository::class.java)
@@ -120,5 +128,51 @@ class CloneServiceImplTest {
 
         verify(cloneInterviewAnswerRepository).deleteAllByCloneIdIn(listOf(2L, 1L))
         verify(parentCloneRepository).deleteAll(listOf(asParent, asChild))
+    }
+
+    @Test
+    fun `프로필 초안은 AI 호출 뒤 읽기 전용이 아닌 트랜잭션에서 저장한다`() {
+        val transactionManager = InMemoryTransactionManager()
+        val clone =
+            ParentClone(childId = 10L, parentId = 20L, parentLabel = ParentLabel.MOM, status = CloneStatus.INTERVIEWING, id = 1L)
+        val loadStates = mutableListOf<TxState>()
+        val aiCallStates = mutableListOf<TxState>()
+        val draft =
+            ProfileDraft(
+                lifestyleTips = listOf(ProfileItem(text = "수건은 따로 빤다", quotes = listOf("수건은 따로"))),
+                advice = emptyList(),
+                expressionTraits = emptyList(),
+            )
+        val aiServiceClient =
+            mock(AiServiceClient::class.java) {
+                aiCallStates += currentTxState()
+                draft
+            }
+        given(parentCloneRepository.findById(1L)).willAnswer {
+            loadStates += currentTxState()
+            Optional.of(clone)
+        }
+        given(cloneInterviewAnswerRepository.findAllByCloneIdOrderByQuestionNoAsc(1L))
+            .willReturn(listOf(CloneInterviewAnswer(cloneId = 1L, questionNo = 1, question = "질문", answer = "수건은 따로 빨아")))
+        val proxied =
+            transactionalProxy<CloneService>(
+                CloneServiceImpl(
+                    parentCloneRepository = parentCloneRepository,
+                    cloneInterviewAnswerRepository = cloneInterviewAnswerRepository,
+                    connectService = connectService,
+                    consentService = consentService,
+                    aiServiceClient = aiServiceClient,
+                    transactionTemplate = TransactionTemplate(transactionManager),
+                ),
+                transactionManager,
+            )
+
+        proxied.generateProfile(CloneTargetReqDto(memberId = 20L, cloneId = 1L))
+
+        // 마지막 조회로 얻은 엔티티를 변경 감지로 저장하므로, 그 조회가 쓰기 트랜잭션 안이어야 한다.
+        assertEquals(TxState.WRITABLE, loadStates.last())
+        assertEquals(listOf(TxState.NONE), aiCallStates)
+        assertEquals(CloneStatus.REVIEWING, clone.status)
+        assertEquals(1, clone.draftProfile.size)
     }
 }

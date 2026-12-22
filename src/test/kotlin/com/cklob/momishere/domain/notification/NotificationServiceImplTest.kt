@@ -98,14 +98,40 @@ class NotificationServiceImplTest {
     }
 
     @Test
-    fun `스누즈 중에는 푸시를 생략하지만 알림 이력은 저장한다`() {
-        val snoozedSetting =
-            NotificationSetting(
-                memberId = 1L,
-                snoozeUntil = Instant.now().plusSeconds(3600),
-            )
-        given(settingRepository.findByMemberId(1L)).willReturn(snoozedSetting)
-        given(styleService.get(GetAiStyleReqDto(1L))).willReturn(AiStyleResDto(AiStyle.GENTLE, "부드러운 안내"))
+    fun `스누즈로 건너뛴 잔소리는 AI 호출과 기록 없이 넘어가고 다음 실행에서 발송한다`() {
+        val setting = NotificationSetting(memberId = 1L, snoozeUntil = Instant.now().plusSeconds(3600))
+        givenNaggingTarget(setting)
+
+        service.sendNagging(1L, "빨래", 1)
+
+        verifyNaggingSkipped()
+
+        setting.snoozeUntil = Instant.now().minusSeconds(1)
+        service.sendNagging(1L, "빨래", 1)
+
+        verifyNaggingPushed("빨래")
+    }
+
+    @Test
+    fun `방해 금지 시간에 건너뛴 잔소리는 AI 호출과 기록 없이 넘어가고 다음 실행에서 발송한다`() {
+        val setting = NotificationSetting(memberId = 1L, quietHoursStart = LocalTime.MIN, quietHoursEnd = LocalTime.MAX)
+        givenNaggingTarget(setting)
+
+        service.sendNagging(1L, "설거지", 0)
+
+        verifyNaggingSkipped()
+
+        setting.quietHoursEnd = LocalTime.MIN
+        service.sendNagging(1L, "설거지", 0)
+
+        verifyNaggingPushed("설거지")
+    }
+
+    @Test
+    fun `잔소리 종류를 끈 회원은 스누즈 중에도 푸시 없이 이력을 저장한다`() {
+        givenNaggingTarget(
+            NotificationSetting(memberId = 1L, careEnabled = false, snoozeUntil = Instant.now().plusSeconds(3600)),
+        )
 
         service.sendNagging(1L, "빨래", 1)
 
@@ -115,20 +141,23 @@ class NotificationServiceImplTest {
     }
 
     @Test
-    fun `방해 금지 시간에는 푸시를 생략하지만 알림 이력은 저장한다`() {
-        val quietSetting =
-            NotificationSetting(
-                memberId = 1L,
-                quietHoursStart = LocalTime.MIN,
-                quietHoursEnd = LocalTime.MAX,
-            )
-        given(settingRepository.findByMemberId(1L)).willReturn(quietSetting)
-        given(styleService.get(GetAiStyleReqDto(1L))).willReturn(AiStyleResDto(AiStyle.GENTLE, "부드러운 안내"))
+    fun `같은 할 일은 하루 한 번만 보낸다`() {
+        givenNaggingTarget(NotificationSetting(memberId = 1L))
+        given(sentRepository.existsByMemberIdAndDedupKey(anyLong(), anyString())).willReturn(true)
 
-        service.sendNagging(1L, "설거지", 0)
+        service.sendNagging(1L, "빨래", 1)
 
-        verify(historyRepository).save(anyHistory())
-        verifyNoInteractions(pushSender)
+        verifyNaggingSkipped()
+    }
+
+    @Test
+    fun `하루 한도에 닿으면 잔소리를 보내지 않는다`() {
+        givenNaggingTarget(NotificationSetting(memberId = 1L))
+        given(sentRepository.countByMemberIdAndSentAtAfter(anyLong(), anyInstant())).willReturn(2L)
+
+        service.sendNagging(1L, "빨래", 1)
+
+        verifyNaggingSkipped()
     }
 
     @Test
@@ -624,6 +653,34 @@ class NotificationServiceImplTest {
         } finally {
             server.stop(0)
         }
+    }
+
+    private fun givenNaggingTarget(setting: NotificationSetting) {
+        given(settingRepository.findByMemberId(1L)).willReturn(setting)
+        given(styleService.get(GetAiStyleReqDto(1L))).willReturn(AiStyleResDto(AiStyle.GENTLE, "부드러운 안내"))
+        given(
+            deviceTokenRepository.findAllByMemberIdAndPlatformIn(1L, listOf(Platform.ANDROID, Platform.IOS)),
+        ).willReturn(listOf(DeviceToken(memberId = 1L, token = "t", platform = Platform.IOS)))
+    }
+
+    // styleService는 AI 요청을 만들 때만 부른다.
+    private fun verifyNaggingSkipped() {
+        verifyNoInteractions(styleService)
+        verify(historyRepository, never()).save(anyHistory())
+        verify(sentRepository, never()).save(anySent())
+        verifyNoInteractions(pushSender)
+    }
+
+    private fun verifyNaggingPushed(activityKey: String) {
+        verify(historyRepository).save(anyHistory())
+        verify(sentRepository).save(anySent())
+        verify(pushSender).send(
+            "t",
+            Platform.IOS,
+            "엄빠",
+            buildNaggingMessage(activityKey, NotificationIntensity.MEDIUM),
+            pushData("/routines"),
+        )
     }
 
     private fun anyString(): String {
