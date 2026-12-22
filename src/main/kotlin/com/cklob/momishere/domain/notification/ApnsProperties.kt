@@ -14,7 +14,7 @@ data class ApnsProperties(
     val authKeyBase64: String = "",
     /** PushKit VoIP 토픽(보통 `<bundleId>.voip`). 일반 alert 토픽은 `.voip` 접미사를 떼어 유도한다. */
     val voipTopic: String = DEFAULT_VOIP_TOPIC,
-    /** false면 sandbox(api.sandbox.push.apple.com), true면 운영(api.push.apple.com). */
+    /** 먼저 보낼 환경. false면 sandbox(api.sandbox.push.apple.com), true면 운영(api.push.apple.com). */
     val production: Boolean = false,
 ) {
     fun resolvedVoipTopic(): String = voipTopic.trim().ifEmpty { DEFAULT_VOIP_TOPIC }

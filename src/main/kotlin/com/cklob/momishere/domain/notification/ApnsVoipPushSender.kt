@@ -18,7 +18,8 @@ import java.util.concurrent.atomic.AtomicReference
  * APNs HTTP/2 + .p8 토큰 인증(JWT ES256)으로 iOS VoIP(PushKit)·일반 alert 푸시를 발송한다 (docs/setup/apns-voip.md).
  *
  * - APNs 권장에 따라 provider JWT는 최대 45분 동안 재사용한다.
- * - 410(Unregistered) 또는 400(BadDeviceToken·DeviceTokenNotForTopic)이면 만료·무효 토큰으로 보고 삭제한다.
+ * - 설정된 환경이 BadDeviceToken으로 거절하면 다른 환경으로 한 번 더 보낸다. 개발 빌드와 TestFlight 빌드가 한 서버를 함께 쓴다.
+ * - 410, 400(DeviceTokenNotForTopic) 또는 두 환경 모두 400(BadDeviceToken)이면 만료·무효 토큰으로 보고 삭제한다.
  * - 발송 실패 시 예외를 전파하지 않아 다른 기기·회원 발송을 막지 않는다.
  */
 class ApnsVoipPushSender(
@@ -41,8 +42,8 @@ class ApnsVoipPushSender(
         payload: Map<String, String>,
         expirationEpochSeconds: Long,
     ) {
-        sendApns(token, "voip") {
-            buildRequest(token, payload, expirationEpochSeconds)
+        sendApns(token, "voip") { targetProduction ->
+            buildRequest(token, payload, expirationEpochSeconds, targetProduction)
         }
     }
 
@@ -52,34 +53,48 @@ class ApnsVoipPushSender(
         body: String,
         data: Map<String, String>,
     ) {
-        sendApns(token, "alert") {
-            buildAlertRequest(token, title, body, data)
+        sendApns(token, "alert") { targetProduction ->
+            buildAlertRequest(token, title, body, data, targetProduction)
         }
     }
 
+    /** 설정된 환경으로 보내고, BadDeviceToken일 때만 다른 환경으로 한 번 더 보낸다. 다른 실패는 중복 수신을 막으려고 다시 보내지 않는다. */
     private fun sendApns(
         token: String,
         pushType: String,
-        requestBuilder: () -> HttpRequest,
+        requestBuilder: (production: Boolean) -> HttpRequest,
     ) {
-        try {
-            val request = requestBuilder()
-            val response = httpClient.send(request, HttpResponse.BodyHandlers.ofString())
-            val status = response.statusCode()
-            if (status == 200) return
+        for (targetProduction in listOf(production, !production)) {
+            val environment = if (targetProduction) "production" else "sandbox"
+            try {
+                val response = httpClient.send(requestBuilder(targetProduction), HttpResponse.BodyHandlers.ofString())
+                val status = response.statusCode()
+                if (status == 200) {
+                    log.info("APNs {} push accepted: environment={}", pushType, environment)
+                    return
+                }
 
-            val body = response.body().orEmpty()
-            if (isInvalidTokenResponse(status, body)) {
-                log.info("Removing invalid APNs {} token: status={} body={}", pushType, status, body)
-                deleteInvalidToken(token)
-                return
+                val body = response.body().orEmpty()
+                if (targetProduction == production && status == 400 && body.contains(BAD_DEVICE_TOKEN)) {
+                    log.info("APNs {} token rejected, trying the other environment: environment={} body={}", pushType, environment, body)
+                    continue
+                }
+                if (isInvalidTokenResponse(status, body)) {
+                    log.info("Removing invalid APNs {} token: environment={} status={} body={}", pushType, environment, status, body)
+                    deleteInvalidToken(token)
+                } else {
+                    log.warn("APNs {} push failed: environment={} status={} body={}", pushType, environment, status, body)
+                }
+            } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt()
+                log.warn("APNs {} push interrupted: environment={}", pushType, environment)
+            } catch (e: IllegalArgumentException) {
+                // 요청 주소를 만들지 못한 예외 메시지에는 토큰이 들어 있어 예외를 로그에 남기지 않는다.
+                log.warn("Invalid APNs {} request: environment={}", pushType, environment)
+            } catch (e: Exception) {
+                log.warn("Unexpected error while sending APNs {} push: environment={}", pushType, environment, e)
             }
-            log.warn("APNs {} push failed: status={} body={}", pushType, status, body)
-        } catch (e: InterruptedException) {
-            Thread.currentThread().interrupt()
-            log.warn("APNs {} push interrupted", pushType)
-        } catch (e: Exception) {
-            log.warn("Unexpected error while sending APNs {} push", pushType, e)
+            return
         }
     }
 
@@ -87,6 +102,7 @@ class ApnsVoipPushSender(
         token: String,
         payload: Map<String, String>,
         expirationEpochSeconds: Long,
+        targetProduction: Boolean = production,
     ): HttpRequest =
         buildApnsRequest(
             token = token,
@@ -94,6 +110,7 @@ class ApnsVoipPushSender(
             pushType = "voip",
             bodyPayload = payload,
             expirationEpochSeconds = expirationEpochSeconds,
+            targetProduction = targetProduction,
         )
 
     internal fun buildAlertRequest(
@@ -101,6 +118,7 @@ class ApnsVoipPushSender(
         title: String,
         body: String,
         data: Map<String, String> = emptyMap(),
+        targetProduction: Boolean = production,
     ): HttpRequest {
         val payload = linkedMapOf<String, Any>()
         payload["aps"] =
@@ -118,6 +136,7 @@ class ApnsVoipPushSender(
             apnsTopic = alertTopic,
             pushType = "alert",
             bodyPayload = payload,
+            targetProduction = targetProduction,
         )
     }
 
@@ -126,9 +145,10 @@ class ApnsVoipPushSender(
         apnsTopic: String,
         pushType: String,
         bodyPayload: Any,
+        targetProduction: Boolean,
         expirationEpochSeconds: Long? = null,
     ): HttpRequest {
-        val host = if (production) PROD_HOST else SANDBOX_HOST
+        val host = if (targetProduction) PROD_HOST else SANDBOX_HOST
         val jwt = providerToken(clock.instant())
         val jsonBody = objectMapper.writeValueAsString(bodyPayload)
         val builder =
@@ -198,7 +218,8 @@ class ApnsVoipPushSender(
         val TOKEN_TTL: Duration = Duration.ofMinutes(45)
         private val CONNECT_TIMEOUT: Duration = Duration.ofSeconds(5)
         private val REQUEST_TIMEOUT: Duration = Duration.ofSeconds(10)
-        private val INVALID_TOKEN_REASONS = listOf("BadDeviceToken", "DeviceTokenNotForTopic")
+        private const val BAD_DEVICE_TOKEN = "BadDeviceToken"
+        private val INVALID_TOKEN_REASONS = listOf(BAD_DEVICE_TOKEN, "DeviceTokenNotForTopic")
 
         fun defaultHttpClient(): HttpClient =
             HttpClient
