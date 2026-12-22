@@ -118,6 +118,35 @@ class NotificationServiceImplTest {
     }
 
     @Test
+    fun `본인 소유 디바이스 토큰이면 삭제한다`() {
+        val token = DeviceToken(memberId = 1L, token = "tok", platform = Platform.ANDROID)
+        given(deviceTokenRepository.findByToken("tok")).willReturn(token)
+
+        service.deleteDeviceToken(1L, "tok")
+
+        verify(deviceTokenRepository).delete(token)
+    }
+
+    @Test
+    fun `다른 회원 소유 토큰이면 삭제하지 않는다`() {
+        val token = DeviceToken(memberId = 2L, token = "tok", platform = Platform.ANDROID)
+        given(deviceTokenRepository.findByToken("tok")).willReturn(token)
+
+        service.deleteDeviceToken(1L, "tok")
+
+        verify(deviceTokenRepository, never()).delete(token)
+    }
+
+    @Test
+    fun `토큰이 이미 없으면 그대로 멱등하게 끝난다`() {
+        given(deviceTokenRepository.findByToken("tok")).willReturn(null)
+
+        service.deleteDeviceToken(1L, "tok")
+
+        verify(deviceTokenRepository, never()).delete(any(DeviceToken::class.java))
+    }
+
+    @Test
     fun `일반 알림 발송 시 종류와 딥링크를 포함해 이력을 저장하고 푸시를 보낸다`() {
         given(settingRepository.findByMemberId(2L)).willReturn(NotificationSetting(memberId = 2L))
         given(

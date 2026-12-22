@@ -7,6 +7,7 @@ import org.springdoc.core.annotations.ParameterObject
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
 import org.springframework.security.core.annotation.AuthenticationPrincipal
+import org.springframework.web.bind.annotation.DeleteMapping
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.ModelAttribute
 import org.springframework.web.bind.annotation.PatchMapping
@@ -79,5 +80,18 @@ class NotificationController(
     ): ResponseEntity<Void> {
         notificationService.registerDeviceToken(memberId, reqDto)
         return ResponseEntity.status(HttpStatus.CREATED).build()
+    }
+
+    @Operation(
+        summary = "디바이스 토큰 삭제",
+        description = "본인 소유 기기 토큰을 지웁니다. 로그아웃 직전에 호출해 로그아웃 뒤 알림·안부 전화가 가지 않게 합니다. 이미 없거나 다른 회원 소유면 그대로 204를 반환합니다.",
+    )
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @DeleteMapping("/device-tokens")
+    fun deleteDeviceToken(
+        @AuthenticationPrincipal memberId: Long,
+        @Valid @RequestBody reqDto: DeleteDeviceTokenReqDto,
+    ) {
+        notificationService.deleteDeviceToken(memberId, reqDto.token)
     }
 }

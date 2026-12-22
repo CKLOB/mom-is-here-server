@@ -19,6 +19,12 @@ interface NotificationService {
         reqDto: RegisterDeviceTokenReqDto,
     )
 
+    /** 본인 소유 토큰이면 지운다. 토큰이 없거나 다른 회원 소유면 아무 일도 하지 않는다(멱등). */
+    fun deleteDeviceToken(
+        memberId: Long,
+        token: String,
+    )
+
     /** 끄기·미루기·조용한 시간·중복·일일 한도를 모두 통과해야 실제로 보낸다. 문구는 AI 서비스가 만들고, 실패하면 템플릿 문구를 쓴다. */
     fun sendNagging(
         memberId: Long,
