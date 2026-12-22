@@ -119,9 +119,13 @@ server는 `sample` 크기·형식 → `VOICE_CLONE` 동의 → `selfVoiceConfirm
 | API | 응답 | 설명 |
 | --- | --- | --- |
 | `GET /v1/ai-voice/clones/me` | `200` `{ "registered": boolean, "createdAt": Instant \| null }` | 내 음색 등록 여부 조회 |
-| `DELETE /v1/ai-voice/clones/me` | `204` | 공급자와 서버에서 음색 삭제. 등록된 음색이 없어도 `204`. `VOICE_CLONE` 동의 철회·회원 탈퇴 시에도 자동 삭제된다 |
+| `DELETE /v1/ai-voice/clones/me` | `204` | 공급자와 서버에서 음색 삭제. 등록된 음색이 없어도 `204`. `VOICE_CLONE` 동의 철회·회원 탈퇴 시에도 자동 삭제된다. 공급자 삭제가 실패하면 `502`·`503`·`504` |
 
-- 부모-자녀 연결을 끊어도(`DELETE /v1/connections/{id}`) 등록된 음색은 회원 단위이므로 지워지지 않으며, 부모 본인이 `DELETE /v1/ai-voice/clones/me`로 직접 삭제할 수 있다. (공급자 삭제가 실패해도 서버 DB에서는 삭제된다.)
+- 부모-자녀 연결을 끊어도(`DELETE /v1/connections/{id}`) 등록된 음색은 회원 단위이므로 지워지지 않으며, 부모 본인이 `DELETE /v1/ai-voice/clones/me`로 직접 삭제할 수 있다.
+- 공급자 음색을 지운 뒤에만 서버 DB 기록을 지운다. 공급자 삭제가 실패하면 기록이 남아 다시 지울 수 있다 (이슈 #188).
+  - 직접 삭제: 오류를 응답한다. 음색은 등록된 상태로 남는다. 앱은 잠시 후 다시 시도하도록 안내한다.
+  - 동의 철회: 철회는 그대로 성공한다. 철회한 동안 이 음색은 합성에 쓰이지 않는다. `GET /v1/ai-voice/clones/me`는 `registered: true`이고, 음색 삭제나 동의 철회를 다시 요청하면 지운다.
+  - 회원 탈퇴: 탈퇴하지 않고 오류를 응답한다. 다시 탈퇴를 요청하면 된다 ([oauth-login.md](oauth-login.md) 5장).
 
 ### 3-3. 연결된 사람의 음색으로 생활 안내 합성
 

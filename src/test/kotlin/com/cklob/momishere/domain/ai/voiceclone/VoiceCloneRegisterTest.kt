@@ -167,9 +167,21 @@ class VoiceCloneRegisterTest {
     }
 
     @Test
-    fun `삭제는 등록과 같은 잠금을 먼저 잡고 음색을 찾는다`() {
+    fun `삭제는 등록과 같은 잠금으로 음색을 찾고 트랜잭션 밖에서 공급자 음색을 지운 뒤 DB 행을 지운다`() {
+        existing = VoiceClone(memberId = 20L, providerVoiceId = "voice_new", id = 1L)
+
         service().delete(20L)
 
-        assertEquals(listOf("lockByMemberId" to TxState.WRITABLE, "findByMemberId" to TxState.WRITABLE), calls)
+        assertEquals(
+            listOf(
+                "lockByMemberId" to TxState.WRITABLE,
+                "findByMemberId" to TxState.WRITABLE,
+                "deleteVoice" to TxState.NONE,
+                "lockByMemberId" to TxState.WRITABLE,
+                "findByMemberId" to TxState.WRITABLE,
+                "delete" to TxState.WRITABLE,
+            ),
+            calls,
+        )
     }
 }

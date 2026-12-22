@@ -8,6 +8,7 @@ import com.cklob.momishere.domain.auth.oauth.OAuthIdTokenVerifier
 import com.cklob.momishere.domain.auth.oauth.OAuthIdentity
 import com.cklob.momishere.domain.auth.oauth.OAuthProperties
 import com.cklob.momishere.domain.auth.oauth.OAuthProvider
+import com.cklob.momishere.domain.auth.oauth.OAuthUnlinkOnWithdrawal
 import com.cklob.momishere.domain.auth.oauth.isFreshlyIssued
 import com.cklob.momishere.domain.auth.oauth.resolveNickname
 import com.cklob.momishere.global.exception.ExpectedException
@@ -15,10 +16,12 @@ import com.cklob.momishere.global.security.JwtProperties
 import com.cklob.momishere.global.security.JwtProvider
 import org.slf4j.LoggerFactory
 import org.springframework.context.ApplicationEventPublisher
+import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
+import org.springframework.transaction.support.TransactionTemplate
 import java.time.Duration
 
 @Service
@@ -34,12 +37,32 @@ class AuthServiceImpl(
     private val jwtProvider: JwtProvider,
     private val jwtProperties: JwtProperties,
     private val eventPublisher: ApplicationEventPublisher,
+    private val oauthUnlinkOnWithdrawal: OAuthUnlinkOnWithdrawal,
+    private val transactionTemplate: TransactionTemplate,
 ) : AuthService {
     private val log = LoggerFactory.getLogger(javaClass)
 
-    @Transactional
+    // 공개키 조회와 Apple 코드 교환(각 최대 10초) 동안 DB 커넥션을 잡지 않는다. 가입과 토큰 저장만 트랜잭션으로 묶는다.
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     override fun loginWithOAuth(reqDto: OAuthLoginReqDto): OAuthLoginResDto {
         val identity = oauthIdTokenVerifier.verify(reqDto.provider, reqDto.idToken, reqDto.nonce)
+        val appleRefreshToken =
+            reqDto.authorizationCode
+                ?.takeIf { identity.provider == OAuthProvider.APPLE && it.isNotBlank() }
+                ?.let(::exchangeAppleRefreshToken)
+        return try {
+            requireNotNull(transactionTemplate.execute { saveLogin(identity, reqDto.nickname, appleRefreshToken) })
+        } catch (e: DataIntegrityViolationException) {
+            keepAppleRefreshToken(identity, appleRefreshToken)
+            throw e
+        }
+    }
+
+    private fun saveLogin(
+        identity: OAuthIdentity,
+        nickname: String?,
+        appleRefreshToken: String?,
+    ): OAuthLoginResDto {
         // ponytail: 같은 계정으로 동시에 처음 로그인하면 UNIQUE 위반으로 한쪽이 500이 된다. 앱이 다시 시도하면 로그인된다.
         val existing = oauthAccountRepository.findByProviderAndSubject(identity.provider, identity.subject)
         val (account, member) =
@@ -50,11 +73,9 @@ class AuthServiceImpl(
                     }
                 existing to existingMember
             } else {
-                signUp(identity, reqDto.nickname)
+                signUp(identity, nickname)
             }
-        if (identity.provider == OAuthProvider.APPLE && !reqDto.authorizationCode.isNullOrBlank()) {
-            storeAppleRefreshToken(account, reqDto.authorizationCode)
-        }
+        appleRefreshToken?.let { account.appleRefreshToken = it }
         val tokens = issueTokens(account.memberId)
         return OAuthLoginResDto(
             accessToken = tokens.accessToken,
@@ -78,14 +99,25 @@ class AuthServiceImpl(
         refreshTokenStore.deleteAllByMemberId(memberId)
     }
 
-    @Transactional
+    // 외부 호출은 트랜잭션 앞(음색 삭제)과 뒤(공급자 연결 끊기)에서 한다. 앞에서 실패하면 탈퇴하지 않는다.
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     override fun withdraw(memberId: Long) {
-        eventPublisher.publishEvent(MemberWithdrawnEvent(memberId))
-        memberRepository.deleteById(memberId)
-        // 트랜잭션 안에서 지운다. Redis가 실패하면 탈퇴가 롤백되고, 다시 요청하면 된다.
-        refreshTokenStore.deleteAllByMemberId(memberId)
+        eventPublisher.publishEvent(MemberWithdrawalStartedEvent(memberId))
+        val unlink =
+            transactionTemplate.execute {
+                // 공급자 계정 행은 회원과 함께 지워지므로 먼저 읽어 둔다.
+                val unlink = oauthUnlinkOnWithdrawal.prepare(memberId)
+                eventPublisher.publishEvent(MemberWithdrawnEvent(memberId))
+                memberRepository.deleteById(memberId)
+                // 트랜잭션 안에서 지운다. Redis가 실패하면 탈퇴가 롤백되고, 다시 요청하면 된다.
+                refreshTokenStore.deleteAllByMemberId(memberId)
+                unlink
+            }
+        unlink?.invoke()
     }
 
+    // 공개키 조회 동안 DB 커넥션을 잡지 않는다.
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     override fun verifyReauthentication(
         memberId: Long,
         provider: OAuthProvider,
@@ -101,18 +133,24 @@ class AuthServiceImpl(
         }
     }
 
-    private fun storeAppleRefreshToken(
-        account: OAuthAccount,
-        authorizationCode: String,
-    ) {
+    /** 암호화한 refresh token을 돌려준다. 키가 없거나 교환에 실패하면 null이고 로그인은 계속한다. */
+    private fun exchangeAppleRefreshToken(authorizationCode: String): String? {
         if (!appleRefreshTokenCipher.configured) {
             log.warn("Apple refresh token key is not set. Skipping refresh token storage")
-            return
+            return null
         }
-        appleAuthClient
-            .exchangeCode(authorizationCode)
-            ?.let(appleRefreshTokenCipher::encrypt)
-            ?.let { account.appleRefreshToken = it }
+        return appleAuthClient.exchangeCode(authorizationCode)?.let(appleRefreshTokenCipher::encrypt)
+    }
+
+    /** 첫 로그인이 겹쳐 가입에 졌어도, 한 번만 쓸 수 있는 코드로 받은 토큰은 이긴 쪽 계정에 남긴다. 없으면 탈퇴할 때 Apple 연결을 철회하지 못한다. */
+    private fun keepAppleRefreshToken(
+        identity: OAuthIdentity,
+        appleRefreshToken: String?,
+    ) {
+        if (appleRefreshToken == null) return
+        transactionTemplate.executeWithoutResult {
+            oauthAccountRepository.findByProviderAndSubject(identity.provider, identity.subject)?.appleRefreshToken = appleRefreshToken
+        }
     }
 
     private fun signUp(

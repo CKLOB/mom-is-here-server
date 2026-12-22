@@ -4,10 +4,11 @@ import com.cklob.momishere.domain.ai.chat.ChatService
 import com.cklob.momishere.domain.ai.voice.AiSpeechClient
 import com.cklob.momishere.domain.auth.AuthService
 import com.cklob.momishere.domain.auth.MemberService
+import com.cklob.momishere.domain.auth.MemberWithdrawalStartedEvent
 import com.cklob.momishere.domain.auth.MemberWithdrawnEvent
 import com.cklob.momishere.domain.connect.ConnectionRepository
 import com.cklob.momishere.domain.connect.canonicalPair
-import com.cklob.momishere.domain.consent.ConsentRevokedEvent
+import com.cklob.momishere.domain.consent.ConsentRevocationCommittedEvent
 import com.cklob.momishere.domain.consent.ConsentService
 import com.cklob.momishere.domain.consent.ConsentType
 import com.cklob.momishere.global.exception.ExpectedException
@@ -80,26 +81,51 @@ class VoiceCloneServiceImpl(
 
     override fun get(memberId: Long): VoiceCloneResDto = voiceCloneRepository.findByMemberId(memberId).toResDto()
 
-    @Transactional
+    // 공급자 음색을 지운 뒤에만 DB 행을 지운다. 공급자 삭제가 실패하면 행이 남아 다시 지울 수 있다. 공급자 삭제는 멱등이다.
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     override fun delete(memberId: Long) {
-        // 저장 중인 등록이 있으면 끝난 뒤에 찾는다. 없으면 동의 철회와 겹친 등록이 음색을 남길 수 있다.
+        val voiceId = transactionTemplate.execute { findAfterPendingRegistration(memberId)?.providerVoiceId } ?: return
+        aiVoiceCloneClient.deleteVoice(memberId, voiceId)
+        transactionTemplate.executeWithoutResult {
+            // 그사이 다른 요청이 지우고 새로 등록한 음색은 건드리지 않는다.
+            findAfterPendingRegistration(memberId)?.takeIf { it.providerVoiceId == voiceId }?.let(voiceCloneRepository::delete)
+        }
+    }
+
+    /** 저장 중인 등록이 있으면 끝난 뒤에 찾는다. 기다리지 않으면 동의 철회·탈퇴와 겹친 등록이 음색을 남길 수 있다. */
+    private fun findAfterPendingRegistration(memberId: Long): VoiceClone? {
         voiceCloneRepository.lockByMemberId(memberId)
-        val clone = voiceCloneRepository.findByMemberId(memberId) ?: return
-        voiceCloneRepository.delete(clone)
-        deleteProviderVoice(memberId, clone.providerVoiceId)
+        return voiceCloneRepository.findByMemberId(memberId)
     }
 
-    /** 별도 동의를 철회하면 등록한 음색을 지운다. 이후 합성은 기본 음성으로 전환된다. */
+    /**
+     * 별도 동의를 철회하면 등록한 음색을 지운다. 이후 합성은 기본 음성으로 전환된다.
+     * 철회는 이미 커밋됐으므로 삭제가 실패해도 던지지 않는다. 행이 남아 음색 삭제나 철회를 다시 요청하면 지운다.
+     */
     @EventListener
-    @Transactional
-    fun onConsentRevoked(event: ConsentRevokedEvent) {
-        if (event.consentType == ConsentType.VOICE_CLONE) delete(event.memberId)
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    fun onConsentRevocationCommitted(event: ConsentRevocationCommittedEvent) {
+        if (event.consentType != ConsentType.VOICE_CLONE) return
+        try {
+            delete(event.memberId)
+        } catch (e: Exception) {
+            log.error("Failed to delete voice after consent revocation. The row is kept for retry memberId={}", event.memberId, e)
+        }
     }
 
-    /** 탈퇴하면 DB 행(ON DELETE CASCADE)만으로는 공급자 음색이 남으므로 먼저 지운다. */
+    /** 탈퇴하면 DB 행이 함께 지워져(ON DELETE CASCADE) 공급자 음색을 찾을 수 없으므로 먼저 지운다. 실패하면 던져 탈퇴를 막는다. */
+    @EventListener
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    fun onMemberWithdrawalStarted(event: MemberWithdrawalStartedEvent) = delete(event.memberId)
+
+    /** 위에서 지운 뒤 회원 행을 지우기 전에 새로 등록한 음색이 있으면 탈퇴를 되돌린다. 잠금은 탈퇴가 커밋될 때까지 등록을 막는다. */
     @EventListener
     @Transactional
-    fun onMemberWithdrawn(event: MemberWithdrawnEvent) = delete(event.memberId)
+    fun onMemberWithdrawn(event: MemberWithdrawnEvent) {
+        if (findAfterPendingRegistration(event.memberId) != null) {
+            throw ExpectedException("등록한 음색을 지우지 못했습니다. 잠시 후 다시 시도해 주세요.", HttpStatus.SERVICE_UNAVAILABLE)
+        }
+    }
 
     // 한도 기록은 자체 트랜잭션으로 커밋한다. 통화는 시작할 때 한 번만 센다.
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -167,7 +193,7 @@ class VoiceCloneServiceImpl(
         }
     }
 
-    // ponytail: 공급자 삭제가 실패해도 DB 행은 지워 다시 쓰이지 않게 한다. 남은 음색은 로그로 찾아 지운다. 잦으면 삭제 대기 테이블과 재시도를 붙인다.
+    // ponytail: 저장하지 못한 음색이라 DB 행이 없다. 삭제까지 실패하면 남은 음색은 로그로 찾아 지운다. 잦으면 삭제 대기 테이블과 재시도를 붙인다.
     private fun deleteProviderVoice(
         memberId: Long,
         voiceId: String,

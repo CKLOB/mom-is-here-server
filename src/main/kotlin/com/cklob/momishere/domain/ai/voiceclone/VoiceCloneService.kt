@@ -6,7 +6,7 @@ interface VoiceCloneService {
 
     fun get(memberId: Long): VoiceCloneResDto
 
-    /** 등록한 음색을 공급자와 DB에서 지운다. 없으면 아무것도 하지 않는다. */
+    /** 등록한 음색을 공급자와 DB에서 지운다. 없으면 아무것도 하지 않는다. 공급자 삭제가 실패하면 DB 행을 남기고 던진다. 다시 부르면 된다. */
     fun delete(memberId: Long)
 
     /**
