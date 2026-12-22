@@ -14,6 +14,11 @@ data class RegisterDeviceTokenReqDto(
     val platform: Platform,
 )
 
+data class DeleteDeviceTokenReqDto(
+    @field:NotBlank(message = "token은 필수입니다.")
+    val token: String,
+)
+
 data class UpdateNotificationSettingReqDto(
     val enabled: Boolean,
     val intensity: NotificationIntensity,
