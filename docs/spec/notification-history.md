@@ -6,6 +6,7 @@
 
 - 모든 알림은 발송 시점(`NotificationService.sendNagging`, `NotificationService.sendNotice`)에 `notification_history` 테이블에 저장한다.
 - **알림 전체 끄기(`enabled = false`)** 인 회원에게는 푸시를 보내지 않고 이력에도 저장하지 않는다.
+- **종류별 받기 설정(`careEnabled = false`, `familyEnabled = false`)** 이 꺼진 종류는 기기 푸시만 생략하고, **알림 이력에는 남긴다** (이슈 #161). `AI`, `ROUTINE`은 현재 발송처가 없어 별도 토글을 두지 않으며, 안부 전화는 `check_in_call_setting`에서 따로 관리한다.
 - **방해 금지 시간(조용한 시간) 또는 스누즈(미루기)** 중에는 기기 푸시만 생략하고, **알림 이력에는 남긴다**. 기기 토큰이 없거나 푸시 권한이 꺼진 회원도 이력에는 남는다.
 - 맞춤형 잔소리(`sendNagging`)의 당일 중복 방지(`dedup_key`)와 일일 한도는 이력 저장 전 단계에서 적용하므로, 조용한 시간·스누즈 중에도 같은 항목이 매시 중복 기록되지 않는다.
 - 앱의 "오늘 / 어제 / 이번 주" 구간 그룹핑은 각 항목의 `createdAt`(UTC ISO-8601)을 기준으로 클라이언트가 나눈다.
@@ -116,3 +117,55 @@
   "updatedCount": 3
 }
 ```
+
+## 5. 알림 설정 API (종류별 받기)
+
+이슈 #161에서 알림 종류별 받기 설정(`careEnabled`, `familyEnabled`)이 추가되었다.
+
+### 5-1. 알림 설정 조회
+
+`GET /v1/notifications/settings`
+
+응답 `200 OK`
+
+```json
+{
+  "enabled": true,
+  "intensity": "MEDIUM",
+  "quietHoursStart": "22:00:00",
+  "quietHoursEnd": "07:00:00",
+  "snoozeUntil": null,
+  "careEnabled": true,
+  "familyEnabled": true
+}
+```
+
+- 설정이 아직 없는 회원은 기본값(`enabled = true`, `intensity = MEDIUM`, `careEnabled = true`, `familyEnabled = true`)으로 반환한다.
+
+### 5-2. 알림 설정 변경
+
+`PUT /v1/notifications/settings`
+
+요청 본문
+
+```json
+{
+  "enabled": true,
+  "intensity": "MEDIUM",
+  "quietHoursStart": "22:00:00",
+  "quietHoursEnd": "07:00:00",
+  "careEnabled": false,
+  "familyEnabled": true
+}
+```
+
+| 필드 | 필수 | 설명 |
+| --- | --- | --- |
+| `enabled` | O | 알림 전체 켜기/끄기 |
+| `intensity` | O | 잔소리 강도 (`LOW`, `MEDIUM`, `HIGH`) |
+| `quietHoursStart` | | 방해 금지 시작 시각 (`HH:mm:ss` 또는 `null`) |
+| `quietHoursEnd` | | 방해 금지 종료 시각 (`HH:mm:ss` 또는 `null`) |
+| `careEnabled` | | 할 일 잔소리(`CARE`) 푸시 받기. 생략(`null`) 시 기존 값 유지 (하위 호환) |
+| `familyEnabled` | | 가족 질문·답장(`FAMILY`) 푸시 받기. 생략(`null`) 시 기존 값 유지 (하위 호환) |
+
+응답 `200 OK` — 조회 응답과 동일한 `NotificationSettingResDto`를 반환한다.
