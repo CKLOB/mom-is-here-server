@@ -106,6 +106,8 @@ class NotificationServiceImpl(
         val setting = findOrCreateSetting(memberId)
         val now = Instant.now()
         if (!setting.enabled) return
+        // 중복 키를 남기면 오늘 다시 보내지 못한다. 기록 없이 넘겨 다음 실행이 보내게 한다. 종류를 끈 회원은 미룰 푸시가 없어 이력만 남긴다.
+        if (setting.careEnabled && isPaused(setting, now)) return
 
         val dedupKey = "$activityKey:${LocalDate.now(ZoneId.systemDefault())}"
         if (sentNotificationRepository.existsByMemberIdAndDedupKey(memberId, dedupKey)) return
@@ -237,10 +239,16 @@ class NotificationServiceImpl(
         now: Instant,
     ): Boolean {
         if (setting == null) return false
-        if (!isKindEnabled(setting, kind)) return true
-        if (setting.snoozeUntil?.isAfter(now) == true) return true
-        return isWithinQuietHours(LocalTime.now(ZoneId.systemDefault()), setting.quietHoursStart, setting.quietHoursEnd)
+        return !isKindEnabled(setting, kind) || isPaused(setting, now)
     }
+
+    // 시각은 now로만 판단한다. 문구를 만드는 사이 조용한 시간이 시작돼도 중복 키만 남고 푸시가 빠지는 일이 없다.
+    private fun isPaused(
+        setting: NotificationSetting,
+        now: Instant,
+    ): Boolean =
+        setting.snoozeUntil?.isAfter(now) == true ||
+            isWithinQuietHours(LocalTime.ofInstant(now, ZoneId.systemDefault()), setting.quietHoursStart, setting.quietHoursEnd)
 
     private fun isKindEnabled(
         setting: NotificationSetting,
