@@ -22,6 +22,12 @@ interface PatternService {
         activityKey: String,
     ): PatternResDto
 
+    /** 여러 활동의 패턴을 한 번에 조회한다. 패턴이 없는 활동도 [getPattern]과 같은 기본값으로 담는다. */
+    fun getPatterns(
+        memberId: Long,
+        activityKeys: Collection<String>,
+    ): Map<String, PatternResDto>
+
     /** 완료로 치지 않고 다음 예정일만 뒤로 미룬다. */
     fun postpone(
         memberId: Long,
