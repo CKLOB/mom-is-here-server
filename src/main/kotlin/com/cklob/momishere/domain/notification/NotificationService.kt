@@ -32,14 +32,20 @@ interface NotificationService {
         overdueDays: Int = 0,
     )
 
-    /** 잔소리가 아닌 알림(가족 질문·답변 등)을 보낸다. 알림을 끈 회원에게는 보내지 않는다. */
-    fun sendNotice(
+    /**
+     * 잔소리가 아닌 알림(가족 질문·답변 등)의 이력을 저장한다. 부른 쪽 트랜잭션이 있으면 함께 커밋된다.
+     * 돌려준 푸시는 커밋한 뒤 트랜잭션 밖에서 [sendPush]로 보낸다. 보낼 푸시가 없으면 null이다. 알림을 끈 회원에게는 이력도 남기지 않는다.
+     */
+    fun saveNotice(
         memberId: Long,
         title: String,
         body: String,
         kind: NotificationKind = NotificationKind.FAMILY,
         deepLink: String? = null,
-    )
+    ): PushMessage?
+
+    /** 푸시를 기기마다 보낸다. 실패해도 던지지 않는다. 외부 호출이므로 트랜잭션 안에서 부르지 않는다. */
+    fun sendPush(push: PushMessage)
 
     fun listNotifications(
         memberId: Long,

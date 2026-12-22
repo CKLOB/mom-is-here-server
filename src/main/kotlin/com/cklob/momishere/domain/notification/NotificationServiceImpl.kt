@@ -15,7 +15,9 @@ import org.springframework.data.domain.PageRequest
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
 import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
+import org.springframework.transaction.support.TransactionTemplate
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
@@ -35,6 +37,7 @@ class NotificationServiceImpl(
     private val memberService: MemberService,
     private val aiServiceClient: AiServiceClient,
     private val notificationProperties: NotificationProperties,
+    private val transactionTemplate: TransactionTemplate,
 ) : NotificationService {
     private val log = LoggerFactory.getLogger(javaClass)
 
@@ -97,66 +100,88 @@ class NotificationServiceImpl(
             ?.let { deviceTokenRepository.delete(it) }
     }
 
-    @Transactional
+    // AI 문구 생성과 푸시 동안 DB 커넥션을 잡지 않는다. 기록을 먼저 커밋해, 푸시한 뒤 기록에 실패해 다음 실행이 또 보내는 일이 없게 한다.
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     override fun sendNagging(
         memberId: Long,
         activityKey: String,
         overdueDays: Int,
     ) {
-        val setting = findOrCreateSetting(memberId)
         val now = Instant.now()
-        if (!setting.enabled) return
-        // 중복 키를 남기면 오늘 다시 보내지 못한다. 기록 없이 넘겨 다음 실행이 보내게 한다. 종류를 끈 회원은 미룰 푸시가 없어 이력만 남긴다.
-        if (setting.careEnabled && isPaused(setting, now)) return
-
         val dedupKey = "$activityKey:${LocalDate.now(ZoneId.systemDefault())}"
-        if (sentNotificationRepository.existsByMemberIdAndDedupKey(memberId, dedupKey)) return
-
-        val startOfToday = LocalDate.now(ZoneId.systemDefault()).atStartOfDay(ZoneId.systemDefault()).toInstant()
-        if (sentNotificationRepository.countByMemberIdAndSentAtAfter(memberId, startOfToday) >= dailyLimitFor(setting.intensity)) return
+        val intensity = transactionTemplate.execute { findSettingToNag(memberId, dedupKey, now)?.intensity } ?: return
 
         val language = memberService.findLanguage(memberId)
-        val title = defaultNotificationTitle(language)
-        val message = nagMessage(memberId, activityKey, overdueDays, setting.intensity, language)
-        val history =
-            notificationHistoryRepository.save(
-                NotificationHistory(
-                    memberId = memberId,
-                    kind = NotificationKind.CARE,
-                    title = title,
-                    body = message,
-                    deepLink = NAGGING_DEEP_LINK,
-                    createdAt = now,
-                ),
-            )
-        sentNotificationRepository.save(SentNotification(memberId = memberId, dedupKey = dedupKey, sentAt = now))
+        val message = nagMessage(memberId, activityKey, overdueDays, intensity, language)
+        val push =
+            transactionTemplate.execute {
+                // 문구를 만드는 사이 알림을 껐거나 미뤘거나 다른 실행이 먼저 보냈으면 기록 없이 끝낸다.
+                findSettingToNag(memberId, dedupKey, now)?.let { setting ->
+                    sentNotificationRepository.save(SentNotification(memberId = memberId, dedupKey = dedupKey, sentAt = now))
+                    saveHistory(
+                        setting,
+                        NotificationHistory(
+                            memberId = memberId,
+                            kind = NotificationKind.CARE,
+                            title = defaultNotificationTitle(language),
+                            body = message,
+                            deepLink = NAGGING_DEEP_LINK,
+                            createdAt = now,
+                        ),
+                    )
+                }
+            }
+        push?.let(::sendPush)
+    }
 
-        sendPushIfAllowed(setting, history, now)
+    /** 지금 잔소리를 보내도 되면 설정을, 아니면 null을 돌려준다. */
+    private fun findSettingToNag(
+        memberId: Long,
+        dedupKey: String,
+        now: Instant,
+    ): NotificationSetting? {
+        val setting = findOrCreateSetting(memberId)
+        if (!setting.enabled) return null
+        // 중복 키를 남기면 오늘 다시 보내지 못한다. 기록 없이 넘겨 다음 실행이 보내게 한다. 종류를 끈 회원은 미룰 푸시가 없어 이력만 남긴다.
+        if (setting.careEnabled && isPaused(setting, now)) return null
+
+        if (sentNotificationRepository.existsByMemberIdAndDedupKey(memberId, dedupKey)) return null
+
+        val startOfToday = LocalDate.now(ZoneId.systemDefault()).atStartOfDay(ZoneId.systemDefault()).toInstant()
+        if (sentNotificationRepository.countByMemberIdAndSentAtAfter(memberId, startOfToday) >=
+            dailyLimitFor(setting.intensity)
+        ) {
+            return null
+        }
+        return setting
     }
 
     @Transactional
-    override fun sendNotice(
+    override fun saveNotice(
         memberId: Long,
         title: String,
         body: String,
         kind: NotificationKind,
         deepLink: String?,
-    ) {
+    ): PushMessage? {
         val setting = notificationSettingRepository.findByMemberId(memberId)
-        if (setting?.enabled == false) return
-        val now = Instant.now()
-        val history =
-            notificationHistoryRepository.save(
-                NotificationHistory(
-                    memberId = memberId,
-                    kind = kind,
-                    title = title,
-                    body = body,
-                    deepLink = deepLink,
-                    createdAt = now,
-                ),
-            )
-        sendPushIfAllowed(setting, history, now)
+        if (setting?.enabled == false) return null
+        return saveHistory(
+            setting,
+            NotificationHistory(memberId = memberId, kind = kind, title = title, body = body, deepLink = deepLink),
+        )
+    }
+
+    // 이력은 이미 커밋됐다. 던지면 부른 쪽 요청이 저장된 채 실패로 끝나 다시 저장될 수 있으므로 기기마다 로그만 남긴다.
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    override fun sendPush(push: PushMessage) {
+        push.targets.forEach { (token, platform) ->
+            try {
+                pushSender.send(token, platform, push.title, push.body, push.data)
+            } catch (e: Exception) {
+                log.warn("Failed to send push platform={} notificationId={}", platform, push.data["notificationId"], e)
+            }
+        }
     }
 
     override fun listNotifications(
@@ -217,20 +242,23 @@ class NotificationServiceImpl(
         return deleted
     }
 
-    private fun sendPushIfAllowed(
+    /** 이력을 저장하고 커밋 뒤에 보낼 푸시를 돌려준다. 푸시를 생략해야 하면 null이다. */
+    private fun saveHistory(
         setting: NotificationSetting?,
-        history: NotificationHistory,
-        now: Instant,
-    ) {
-        if (isPushSuppressed(setting, history.kind, now)) return
+        unsaved: NotificationHistory,
+    ): PushMessage? {
+        val history = notificationHistoryRepository.save(unsaved)
+        if (isPushSuppressed(setting, history.kind, history.createdAt)) return null
         val data =
             buildMap {
                 put("notificationId", history.id!!.toString())
                 history.deepLink?.let { put("deepLink", it) }
             }
-        deviceTokenRepository.findAllByMemberIdAndPlatformIn(history.memberId, STANDARD_PUSH_PLATFORMS).forEach {
-            pushSender.send(it.token, it.platform, history.title, history.body, data)
-        }
+        val targets =
+            deviceTokenRepository
+                .findAllByMemberIdAndPlatformIn(history.memberId, STANDARD_PUSH_PLATFORMS)
+                .associate { it.token to it.platform }
+        return PushMessage(targets = targets, title = history.title, body = history.body, data = data)
     }
 
     private fun isPushSuppressed(
@@ -261,7 +289,6 @@ class NotificationServiceImpl(
         }
 
     // 조용한 시간·일일 한도는 위에서 이미 판단했다. AI 서비스가 실패해도 템플릿 문구로 보낸다 (ADR 0015 §3).
-    // ponytail: 트랜잭션 안에서 부른다. AI 응답 지연이 잦으면 문구를 먼저 만들고 저장만 트랜잭션에 넣는다.
     private fun nagMessage(
         memberId: Long,
         activityKey: String,

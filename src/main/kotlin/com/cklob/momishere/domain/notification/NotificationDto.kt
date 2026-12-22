@@ -96,3 +96,11 @@ fun NotificationHistory.toResDto() =
         readAt = readAt,
         createdAt = createdAt,
     )
+
+/** 이력을 저장한 뒤 보낼 푸시. targets는 기기 토큰별 플랫폼이다. */
+data class PushMessage(
+    val targets: Map<String, Platform>,
+    val title: String,
+    val body: String,
+    val data: Map<String, String>,
+)
