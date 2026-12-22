@@ -351,4 +351,14 @@ class CalendarServiceImplTest {
             }
         }
     }
+
+    @Test
+    fun `지원 날씨 지역 목록은 서울 마포구와 경기 성남시와 광역시 구군과 시도를 포함한다`() {
+        val regions = service.listWeatherRegions()
+
+        assertTrue(regions.contains(WeatherRegionResDto(code = "서울 마포구", sido = "서울", name = "마포구")))
+        assertTrue(regions.contains(WeatherRegionResDto(code = "경기 성남시", sido = "경기", name = "성남시")))
+        assertTrue(regions.contains(WeatherRegionResDto(code = "부산 해운대구", sido = "부산", name = "해운대구")))
+        assertTrue(regions.contains(WeatherRegionResDto(code = "강원", sido = "강원", name = "전체")))
+    }
 }

@@ -155,6 +155,15 @@ class CalendarServiceImpl(
         )
     }
 
+    override fun listWeatherRegions(): List<WeatherRegionResDto> =
+        KmaRegionGrid.supportedRegions().map { region ->
+            WeatherRegionResDto(
+                code = region.code,
+                sido = region.sido,
+                name = region.name,
+            )
+        }
+
     private fun findSettingOrDefault(memberId: Long): CalendarSyncSetting =
         calendarSyncSettingRepository.findByMemberId(memberId) ?: CalendarSyncSetting(memberId = memberId)
 }

@@ -90,3 +90,12 @@ data class CalendarMonthResDto(
     val calendarIntegrated: Boolean,
     val days: List<CalendarDayResDto>,
 )
+
+data class WeatherRegionResDto(
+    @Schema(description = "날씨 조회 및 설정(regionCode)에 전달할 지역 코드입니다.", example = "서울 마포구")
+    val code: String,
+    @Schema(description = "광역 시·도 이름입니다.", example = "서울")
+    val sido: String,
+    @Schema(description = "시·군·구 이름(시·도 대표 지역은 '전체')입니다.", example = "마포구")
+    val name: String,
+)
