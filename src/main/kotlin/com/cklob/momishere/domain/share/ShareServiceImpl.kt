@@ -54,7 +54,8 @@ class ShareServiceImpl(
         postId: Long,
         reqDto: UpdateTargetsReqDto,
     ): SharedPostResDto {
-        val post = findAuthoredPost(memberId, postId)
+        val post = findSummary(postId)
+        requireAuthor(memberId, post.authorMemberId)
         requireAllSharing(memberId, reqDto.targetMemberIds)
         sharedPostTargetRepository.deleteAllByPostId(postId)
         val targetIds = saveTargets(postId, reqDto.targetMemberIds)
@@ -76,30 +77,34 @@ class ShareServiceImpl(
         postId: Long,
     ): SharedPostResDto {
         val connections = connectService.listConnections(viewerMemberId)
-        val post = findVisiblePost(viewerMemberId, postId, connections)
+        val post = findSummary(postId)
+        val targetIds = targetIdsOf(postId)
+        requireVisible(viewerMemberId, post.authorMemberId, targetIds, connections)
         val displayName =
             if (post.authorMemberId == viewerMemberId) {
                 memberService.findDisplayName(viewerMemberId)
             } else {
                 connections.firstOrNull { it.counterpartMemberId == post.authorMemberId }?.displayName
             }
-        return post.toResDto(targetIdsOf(postId), displayName)
+        return post.toResDto(targetIds, displayName)
     }
 
     override fun getImage(
         viewerMemberId: Long,
         postId: Long,
     ): ImageContent {
-        val post = findVisiblePost(viewerMemberId, postId, connectService.listConnections(viewerMemberId))
+        val connections = connectService.listConnections(viewerMemberId)
+        val post = findById(postId)
+        requireVisible(viewerMemberId, post.authorMemberId, targetIdsOf(postId), connections)
         val bytes = post.imageData ?: throw ExpectedException("사진이 없는 글입니다.", HttpStatus.NOT_FOUND)
         return ImageContent(bytes = bytes, contentType = post.imageContentType ?: "application/octet-stream")
     }
 
     override fun listSent(memberId: Long): List<SharedPostResDto> {
         val displayName = memberService.findDisplayName(memberId)
-        return sharedPostRepository.findAllByAuthorMemberId(memberId).map {
-            it.toResDto(targetIdsOf(requireNotNull(it.id)), displayName)
-        }
+        val posts = sharedPostRepository.findSummariesByAuthorMemberId(memberId)
+        val targetIds = targetIdsByPostId(posts)
+        return posts.map { it.toResDto(targetIds[it.id].orEmpty(), displayName) }
     }
 
     override fun listReceived(memberId: Long): List<SharedPostResDto> {
@@ -107,10 +112,9 @@ class ShareServiceImpl(
         val connections = connectService.listConnections(memberId)
         val sharingIds = sharingMemberIdsOf(connections)
         val displayNames = connections.associate { it.counterpartMemberId to it.displayName }
-        return sharedPostRepository
-            .findAllById(postIds)
-            .filter { it.authorMemberId in sharingIds }
-            .map { it.toResDto(targetIdsOf(requireNotNull(it.id)), displayNames[it.authorMemberId]) }
+        val posts = findSummaries(postIds).filter { it.authorMemberId in sharingIds }
+        val targetIds = targetIdsByPostId(posts)
+        return posts.map { it.toResDto(targetIds[it.id].orEmpty(), displayNames[it.authorMemberId]) }
     }
 
     /** 연결을 끊으면 두 사람 사이의 공개 대상을 지운다. 다시 연결해도 끊기 전의 글은 보이지 않는다. */
@@ -118,8 +122,7 @@ class ShareServiceImpl(
     @Transactional
     fun onConnectionDeleted(event: ConnectionDeletedEvent) {
         val targets = sharedPostTargetRepository.findAllByTargetMemberIdIn(listOf(event.memberLowId, event.memberHighId))
-        val authorIdByPostId =
-            sharedPostRepository.findAllById(targets.map { it.postId }.distinct()).associate { requireNotNull(it.id) to it.authorMemberId }
+        val authorIdByPostId = findSummaries(targets.map { it.postId }.distinct()).associate { it.id to it.authorMemberId }
         sharedPostTargetRepository.deleteAll(targetsBetween(targets, authorIdByPostId, event.memberLowId, event.memberHighId))
     }
 
@@ -145,31 +148,48 @@ class ShareServiceImpl(
 
     private fun targetIdsOf(postId: Long): List<Long> = sharedPostTargetRepository.findAllByPostId(postId).map { it.targetMemberId }
 
+    private fun targetIdsByPostId(posts: List<SharedPostSummary>): Map<Long, List<Long>> =
+        if (posts.isEmpty()) {
+            emptyMap()
+        } else {
+            sharedPostTargetRepository.findAllByPostIdIn(posts.map { it.id }).groupBy({ it.postId }, { it.targetMemberId })
+        }
+
     private fun findAuthoredPost(
         memberId: Long,
         postId: Long,
     ): SharedPost {
         val post = findById(postId)
-        if (post.authorMemberId != memberId) {
+        requireAuthor(memberId, post.authorMemberId)
+        return post
+    }
+
+    private fun requireAuthor(
+        memberId: Long,
+        authorMemberId: Long,
+    ) {
+        if (authorMemberId != memberId) {
             throw ExpectedException("본인이 올린 글만 바꿀 수 있습니다.", HttpStatus.FORBIDDEN)
         }
-        return post
     }
 
-    private fun findVisiblePost(
+    private fun requireVisible(
         viewerMemberId: Long,
-        postId: Long,
+        authorMemberId: Long,
+        targetMemberIds: List<Long>,
         connections: List<ConnectionResDto>,
-    ): SharedPost {
-        val post = findById(postId)
-        if (!canView(viewerMemberId, post.authorMemberId, targetIdsOf(postId), sharingMemberIdsOf(connections))) {
-            throw ExpectedException("존재하지 않는 글입니다.", HttpStatus.NOT_FOUND)
+    ) {
+        if (!canView(viewerMemberId, authorMemberId, targetMemberIds, sharingMemberIdsOf(connections))) {
+            throw postNotFound()
         }
-        return post
     }
 
-    private fun findById(postId: Long): SharedPost =
-        sharedPostRepository.findById(postId).orElseThrow {
-            ExpectedException("존재하지 않는 글입니다.", HttpStatus.NOT_FOUND)
-        }
+    private fun findSummary(postId: Long): SharedPostSummary = findSummaries(listOf(postId)).firstOrNull() ?: throw postNotFound()
+
+    private fun findSummaries(postIds: List<Long>): List<SharedPostSummary> =
+        if (postIds.isEmpty()) emptyList() else sharedPostRepository.findSummariesByIdIn(postIds)
+
+    private fun findById(postId: Long): SharedPost = sharedPostRepository.findById(postId).orElseThrow { postNotFound() }
+
+    private fun postNotFound() = ExpectedException("존재하지 않는 글입니다.", HttpStatus.NOT_FOUND)
 }
