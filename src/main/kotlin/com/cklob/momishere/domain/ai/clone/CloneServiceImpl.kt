@@ -15,6 +15,7 @@ import org.springframework.context.event.EventListener
 import org.springframework.data.repository.findByIdOrNull
 import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
 import org.springframework.transaction.support.TransactionTemplate
 
@@ -84,6 +85,7 @@ class CloneServiceImpl(
     }
 
     // AI 서비스 호출은 수십 초 걸릴 수 있어 트랜잭션 밖에서 하고, 저장만 트랜잭션으로 묶는다.
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     override fun generateProfile(reqDto: CloneTargetReqDto): CloneProfileResDto {
         val clone = findAsParent(reqDto)
         nextStatus(clone.status, CloneAction.GENERATE_PROFILE)
