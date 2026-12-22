@@ -55,6 +55,12 @@ data class ListConversationsReqDto(
     val size: Int = 20,
 )
 
+/** 통화가 이어받을 대화를 찾는 조건. cloneId는 이번 통화에 실제로 쓰는 부모 클론이고, 쓰지 않으면 null이다. */
+data class FindCallHistoryReqDto(
+    val memberId: Long,
+    val cloneId: Long?,
+)
+
 data class DeleteConversationReqDto(
     val memberId: Long,
     val conversationId: Long,

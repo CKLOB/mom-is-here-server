@@ -1,9 +1,15 @@
 package com.cklob.momishere.domain.ai.call
 
 import com.cklob.momishere.domain.ai.AiStyle
+import com.cklob.momishere.domain.ai.AiStyleResDto
 import com.cklob.momishere.domain.ai.AiStyleService
 import com.cklob.momishere.domain.ai.GetAiStyleReqDto
+import com.cklob.momishere.domain.ai.chat.ChatService
+import com.cklob.momishere.domain.ai.chat.FindCallHistoryReqDto
+import com.cklob.momishere.domain.ai.clone.CloneProfileItem
 import com.cklob.momishere.domain.ai.clone.CloneService
+import com.cklob.momishere.domain.ai.clone.FindUsableProfileReqDto
+import com.cklob.momishere.domain.ai.clone.ProfileCategory
 import com.cklob.momishere.domain.ai.persona.AiPersonaIdReqDto
 import com.cklob.momishere.domain.ai.persona.AiPersonaPromptData
 import com.cklob.momishere.domain.ai.persona.AiPersonaService
@@ -16,6 +22,7 @@ import com.cklob.momishere.domain.routine.RoutineService
 import com.cklob.momishere.global.ai.AiServiceProperties
 import com.cklob.momishere.global.ai.CallTicketIssuer
 import com.cklob.momishere.global.ai.client.infrastructure.Serializer
+import com.cklob.momishere.global.ai.client.models.ChatTurn
 import com.cklob.momishere.global.exception.ExpectedException
 import org.mockito.BDDMockito.given
 import org.mockito.Mockito.any
@@ -27,6 +34,9 @@ import org.springframework.http.HttpStatus
 import org.springframework.transaction.TransactionStatus
 import org.springframework.transaction.support.TransactionCallback
 import org.springframework.transaction.support.TransactionTemplate
+import java.security.MessageDigest
+import java.util.Base64
+import java.util.HexFormat
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -49,6 +59,7 @@ class AiCallServiceImplTest {
             callWsUrl = "wss://ai.test/v1/calls",
             callTicketSecret = "0123456789abcdef0123456789abcdef",
         )
+    private val chatService = mock(ChatService::class.java)
     private val callTicketIssuer = CallTicketIssuer(properties)
     private val transactionTemplate =
         object : TransactionTemplate() {
@@ -65,6 +76,7 @@ class AiCallServiceImplTest {
             voiceCloneService = voiceCloneService,
             checkInCallService = checkInCallService,
             memberService = memberService,
+            chatService = chatService,
             callTicketIssuer = callTicketIssuer,
             properties = properties,
             transactionTemplate = transactionTemplate,
@@ -107,6 +119,61 @@ class AiCallServiceImplTest {
             }
 
         assertEquals(HttpStatus.NOT_FOUND, ex.status)
+    }
+
+    @Test
+    fun `최근 대화를 통화 맥락에 넣고 ctxHash는 보내는 문자열과 같다`() {
+        givenBasicCall()
+        given(chatService.findCallHistory(FindCallHistoryReqDto(1L, null)))
+            .willReturn(listOf(ChatTurn(ChatTurn.Role.USER, "김치찌개 끓일 거야 🍲")))
+
+        val res = service.start(StartAiCallReqDto(memberId = 1L, persona = CallPersona.MOM))
+
+        val history = Serializer.jacksonObjectMapper.readTree(res.context).path("history")
+        assertEquals(1, history.size())
+        assertEquals("user", history[0].path("role").asText())
+        assertEquals("김치찌개 끓일 거야 🍲", history[0].path("content").asText())
+        val claims = Serializer.jacksonObjectMapper.readTree(Base64.getUrlDecoder().decode(res.ticket.split(".")[1]))
+        val hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(res.context.toByteArray()))
+        assertEquals(hash, claims.path("ctxHash").asText())
+        assertEquals(false, claims.has("checkIn"))
+    }
+
+    @Test
+    fun `대화가 없거나 조회가 실패하면 지금과 같은 맥락으로 통화를 시작한다`() {
+        givenBasicCall()
+        given(chatService.findCallHistory(FindCallHistoryReqDto(1L, null)))
+            .willReturn(emptyList())
+            .willThrow(IllegalStateException("db down"))
+
+        repeat(2) {
+            val res = service.start(StartAiCallReqDto(memberId = 1L, persona = CallPersona.MOM))
+
+            assertEquals("""{"style":"gentle","history":[]}""", res.context)
+        }
+    }
+
+    @Test
+    fun `쓸 수 있는 클론이면 그 클론의 대화를 찾고 쓸 수 없으면 기본 AI의 대화를 찾는다`() {
+        givenBasicCall()
+        given(cloneService.findUsableProfile(FindUsableProfileReqDto(1L, 7L))).willReturn(
+            listOf(CloneProfileItem(id = 1, category = ProfileCategory.ADVICE, summary = "요약", quote = "인용", questionNo = 1)),
+        )
+        given(cloneService.findUsableProfile(FindUsableProfileReqDto(1L, 9L))).willReturn(emptyList())
+
+        service.start(StartAiCallReqDto(memberId = 1L, persona = CallPersona.MOM, cloneId = 7L))
+        service.start(StartAiCallReqDto(memberId = 1L, persona = CallPersona.MOM, cloneId = 9L))
+
+        verify(chatService).findCallHistory(FindCallHistoryReqDto(1L, 7L))
+        verify(chatService).findCallHistory(FindCallHistoryReqDto(1L, null))
+    }
+
+    private fun givenBasicCall() {
+        given(aiStyleService.get(GetAiStyleReqDto(1L))).willReturn(AiStyleResDto(AiStyle.GENTLE, "부드러운 안내"))
+        given(connectService.listConnections(1L)).willReturn(emptyList())
+        given(aiCallRepository.save(anyCall())).willReturn(
+            AiCall(memberId = 1L, persona = CallPersona.MOM, model = "ai-service", setupLatencyMs = 1, id = 42L),
+        )
     }
 
     private fun anyCall(): AiCall {

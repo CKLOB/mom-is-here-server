@@ -16,6 +16,7 @@ import com.cklob.momishere.domain.auth.MemberService
 import com.cklob.momishere.domain.connect.ConnectService
 import com.cklob.momishere.global.ai.AiServiceClient
 import com.cklob.momishere.global.ai.AiServiceProperties
+import com.cklob.momishere.global.ai.client.models.ChatTurn
 import com.cklob.momishere.global.exception.ExpectedException
 import org.mockito.ArgumentCaptor
 import org.mockito.BDDMockito.given
@@ -189,6 +190,40 @@ class ChatServiceImplTest {
 
         assertNull(res.items[0].cloneId)
         assertEquals(7L, res.items[1].cloneId)
+    }
+
+    @Test
+    fun `통화 이력은 보관 기간 안의 같은 상대 대화에서 사용자 발화만 오래된 것부터 준다`() {
+        val beforeCall = Instant.now().minus(90, ChronoUnit.DAYS)
+        val cutoffCaptor = ArgumentCaptor.forClass(Instant::class.java)
+        given(conversationRepository.findLatestWithClone(eqLong(1L), eqNullableLong(7L), captureInstant(cutoffCaptor)))
+            .willReturn(AiConversation(memberId = 1L, cloneId = 7L, id = 30L))
+        given(messageRepository.findTop20ByConversationIdOrderByIdDesc(30L)).willReturn(
+            listOf(
+                message(ChatRole.ASSISTANT, "일곱 답변 2", 7L),
+                message(ChatRole.USER, "일곱 질문 2"),
+                message(ChatRole.ASSISTANT, "철회된 클론 답변", 9L),
+                message(ChatRole.USER, "철회된 클론에게 한 질문"),
+                message(ChatRole.ASSISTANT, "기본 AI 답변", null),
+                message(ChatRole.USER, "기본 AI에게 한 질문"),
+                message(ChatRole.ASSISTANT, "일곱 답변 1", 7L),
+                message(ChatRole.USER, "일곱 질문 1"),
+            ),
+        )
+
+        val history = service.findCallHistory(FindCallHistoryReqDto(memberId = 1L, cloneId = 7L))
+
+        assertEquals(listOf("일곱 질문 1", "일곱 질문 2"), history.map { it.content })
+        assertTrue(history.all { it.role == ChatTurn.Role.USER })
+        assertFalse(cutoffCaptor.value.isBefore(beforeCall))
+        assertFalse(cutoffCaptor.value.isAfter(Instant.now().minus(90, ChronoUnit.DAYS)))
+    }
+
+    @Test
+    fun `통화 이력은 같은 상대의 대화가 없으면 메시지를 조회하지 않고 비운다`() {
+        assertEquals(emptyList(), service.findCallHistory(FindCallHistoryReqDto(memberId = 1L, cloneId = null)))
+
+        verify(messageRepository, never()).findTop20ByConversationIdOrderByIdDesc(anyLong())
     }
 
     @Test
@@ -414,6 +449,17 @@ class ChatServiceImplTest {
         org.mockito.Mockito.eq(value)
         return value
     }
+
+    private fun eqNullableLong(value: Long?): Long? {
+        org.mockito.Mockito.eq(value)
+        return value
+    }
+
+    private fun message(
+        role: ChatRole,
+        content: String,
+        cloneId: Long? = null,
+    ) = AiMessage(conversationId = 30L, role = role, content = content, cloneId = cloneId)
 
     private fun anyInstant(): Instant {
         any(Instant::class.java)
