@@ -1,9 +1,14 @@
 package com.cklob.momishere.global
 
+import com.cklob.momishere.domain.ai.clone.CloneInterviewAnswerRepository
 import com.cklob.momishere.domain.ai.voiceclone.VoiceCloneRepository
 import com.cklob.momishere.domain.briefing.BriefingItemRepository
 import com.cklob.momishere.domain.calendar.CalendarEventRepository
 import com.cklob.momishere.domain.calendar.CalendarSyncSettingRepository
+import com.cklob.momishere.domain.checkincall.CheckInCallRepository
+import com.cklob.momishere.domain.checkincall.CheckInCallSettingRepository
+import com.cklob.momishere.domain.connect.ConnectionRepository
+import com.cklob.momishere.domain.notification.DeviceTokenRepository
 import org.springframework.transaction.annotation.Transactional
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -18,6 +23,12 @@ class ShortReadTransactionTest {
                 VoiceCloneRepository::class.java to "findByMemberId",
                 CalendarSyncSettingRepository::class.java to "findByMemberId",
                 CalendarEventRepository::class.java to "findAllByMemberIdAndStartAtBetween",
+                ConnectionRepository::class.java to "findByMemberLowIdAndMemberHighId",
+                CloneInterviewAnswerRepository::class.java to "findAllByCloneIdOrderByQuestionNoAsc",
+                CheckInCallSettingRepository::class.java to "findAllByEnabledTrue",
+                CheckInCallRepository::class.java to "existsByMemberIdAndScheduledDate",
+                CheckInCallRepository::class.java to "findTopByMemberIdOrderByScheduledAtDesc",
+                DeviceTokenRepository::class.java to "findAllByMemberIdAndPlatformIn",
             )
 
         queries.forEach { (repository, name) ->
