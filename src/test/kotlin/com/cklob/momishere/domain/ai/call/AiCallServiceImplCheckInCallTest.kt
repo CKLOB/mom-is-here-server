@@ -4,6 +4,7 @@ import com.cklob.momishere.domain.ai.AiStyle
 import com.cklob.momishere.domain.ai.AiStyleResDto
 import com.cklob.momishere.domain.ai.AiStyleService
 import com.cklob.momishere.domain.ai.GetAiStyleReqDto
+import com.cklob.momishere.domain.ai.chat.ChatService
 import com.cklob.momishere.domain.ai.clone.CloneService
 import com.cklob.momishere.domain.ai.persona.AiPersonaService
 import com.cklob.momishere.domain.ai.voiceclone.VoiceCloneService
@@ -74,6 +75,7 @@ class AiCallServiceImplCheckInCallTest {
             voiceCloneService = voiceCloneService,
             checkInCallService = checkInCallService,
             memberService = memberService,
+            chatService = mock(ChatService::class.java),
             callTicketIssuer = callTicketIssuer,
             properties = properties,
             transactionTemplate = transactionTemplate,
@@ -97,6 +99,7 @@ class AiCallServiceImplCheckInCallTest {
                 context = CallContext(style = CallContext.Style.GENTLE, parentProfile = null, familyId = null),
                 persona = CallTicket.Persona.MOM,
                 voiceId = null,
+                checkIn = true,
             ),
         ).willReturn(IssuedCallTicket(ticket = "ticket-1", expiresAt = now.plusSeconds(60), context = "{}"))
 

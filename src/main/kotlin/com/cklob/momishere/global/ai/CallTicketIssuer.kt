@@ -55,6 +55,7 @@ class CallTicketIssuer(
         persona: CallTicket.Persona?,
         voiceId: String?,
         language: MemberLanguage = MemberLanguage.KO,
+        checkIn: Boolean = false,
     ): IssuedCallTicket {
         val signingKey =
             key ?: run {
@@ -77,6 +78,8 @@ class CallTicketIssuer(
                 voiceId = voiceId,
             )
         val claimsNode = withLanguage(claims, language)
+        // 안부 전화일 때만 넣는 선택 클레임이다. AI 서비스는 모르는 클레임을 무시한다.
+        if (checkIn) claimsNode.put("checkIn", true)
         val ticket =
             Jwts
                 .builder()
