@@ -61,6 +61,18 @@ class PatternServiceImpl(
         (activityPatternRepository.findByMemberIdAndActivityKey(memberId, activityKey) ?: ActivityPattern(memberId, activityKey))
             .toResDto()
 
+    override fun getPatterns(
+        memberId: Long,
+        activityKeys: Collection<String>,
+    ): Map<String, PatternResDto> {
+        if (activityKeys.isEmpty()) return emptyMap()
+        val patterns =
+            activityPatternRepository
+                .findAllByMemberIdAndActivityKeyIn(memberId, activityKeys)
+                .associateBy { it.activityKey }
+        return activityKeys.associateWith { (patterns[it] ?: ActivityPattern(memberId, it)).toResDto() }
+    }
+
     @Transactional
     override fun postpone(
         memberId: Long,

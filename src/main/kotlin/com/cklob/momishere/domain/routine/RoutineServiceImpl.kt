@@ -26,10 +26,11 @@ class RoutineServiceImpl(
         return routine.toResDto(pattern)
     }
 
-    override fun listRoutines(memberId: Long): List<RoutineResDto> =
-        routineTaskRepository.findAllByMemberId(memberId).map { routine ->
-            routine.toResDto(patternService.getPattern(memberId, activityKeyFor(requireNotNull(routine.id))))
-        }
+    override fun listRoutines(memberId: Long): List<RoutineResDto> {
+        val routines = routineTaskRepository.findAllByMemberId(memberId)
+        val patterns = patternService.getPatterns(memberId, routines.map { activityKeyFor(requireNotNull(it.id)) })
+        return routines.map { it.toResDto(patterns.getValue(activityKeyFor(requireNotNull(it.id)))) }
+    }
 
     override fun getRoutine(
         memberId: Long,
