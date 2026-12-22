@@ -1,5 +1,7 @@
 package com.cklob.momishere.domain.connect
 
+import com.cklob.momishere.domain.auth.MemberLanguage
+
 interface ConnectService {
     fun createInvite(
         inviterId: Long,
@@ -36,4 +38,7 @@ interface ConnectService {
 
     /** 초대 웹 안내 페이지가 앱으로 넘길 초대 관계를 조회한다. 없는 코드면 null이다. */
     fun getInviteRelation(code: String): RelationType?
+
+    /** 초대 웹 안내 페이지에 쓸 초대한 회원의 언어를 조회한다. 없는 코드면 null이다. */
+    fun getInviteLanguage(code: String): MemberLanguage?
 }

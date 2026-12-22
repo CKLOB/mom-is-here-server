@@ -4,6 +4,8 @@ import com.cklob.momishere.domain.ai.AiStyle
 import com.cklob.momishere.domain.ai.AiStyleResDto
 import com.cklob.momishere.domain.ai.AiStyleService
 import com.cklob.momishere.domain.ai.GetAiStyleReqDto
+import com.cklob.momishere.domain.auth.MemberLanguage
+import com.cklob.momishere.domain.auth.MemberService
 import com.cklob.momishere.global.ai.AiServiceClient
 import com.cklob.momishere.global.ai.AiServiceProperties
 import com.cklob.momishere.global.exception.ExpectedException
@@ -35,6 +37,10 @@ class NotificationServiceImplTest {
     private val historyRepository = mock(NotificationHistoryRepository::class.java)
     private val pushSender = mock(PushSender::class.java)
     private val styleService = mock(AiStyleService::class.java)
+    private val memberService =
+        mock(MemberService::class.java).apply {
+            given(findLanguage(anyLong())).willReturn(MemberLanguage.KO)
+        }
     private val properties = NotificationProperties(historyRetentionDays = 30)
 
     // AI_BASE_URL이 비어 있어 모든 호출이 503으로 실패한다.
@@ -46,6 +52,7 @@ class NotificationServiceImplTest {
             historyRepository,
             pushSender,
             styleService,
+            memberService,
             AiServiceClient(RestClient.builder(), AiServiceProperties()),
             properties,
         )
@@ -510,6 +517,73 @@ class NotificationServiceImplTest {
         assertTrue(res.enabled)
         assertTrue(res.careEnabled)
         assertTrue(res.familyEnabled)
+    }
+
+    @Test
+    fun `스케줄 잔소리 푸시는 수신자의 저장된 언어로 제목과 대체 문구를 보낸다`() {
+        given(memberService.findLanguage(1L)).willReturn(MemberLanguage.JA)
+        given(settingRepository.findByMemberId(1L)).willReturn(NotificationSetting(memberId = 1L))
+        given(styleService.get(GetAiStyleReqDto(1L))).willReturn(AiStyleResDto(AiStyle.GENTLE, "부드러운 안내"))
+        given(
+            deviceTokenRepository.findAllByMemberIdAndPlatformIn(1L, listOf(Platform.ANDROID, Platform.IOS)),
+        ).willReturn(listOf(DeviceToken(memberId = 1L, token = "tok-ja", platform = Platform.IOS)))
+
+        service.sendNagging(1L, "洗濯", 2)
+
+        val expectedBody = buildNaggingMessage("洗濯", NotificationIntensity.MEDIUM, MemberLanguage.JA)
+        verify(pushSender).send("tok-ja", Platform.IOS, "ママ来た", expectedBody)
+        val captor = ArgumentCaptor.forClass(NotificationHistory::class.java)
+        verify(historyRepository).save(captureHistory(captor))
+        assertEquals("ママ来た", captor.value.title)
+        assertEquals(expectedBody, captor.value.body)
+    }
+
+    @Test
+    fun `AI 잔소리 요청 본문에 회원 language를 소문자로 포함한다`() {
+        var capturedBody: String? = null
+        val server =
+            com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0).apply {
+                createContext("/v1/nags") { exchange ->
+                    capturedBody = exchange.requestBody.readAllBytes().decodeToString()
+                    val body = """{"text":"Time to do laundry!"}""".toByteArray()
+                    exchange.responseHeaders.add("Content-Type", "application/json")
+                    exchange.sendResponseHeaders(200, body.size.toLong())
+                    exchange.responseBody.use { it.write(body) }
+                }
+                start()
+            }
+        try {
+            val aiClient =
+                AiServiceClient(
+                    RestClient.builder(),
+                    AiServiceProperties(baseUrl = "http://127.0.0.1:${server.address.port}", serviceToken = "svc-token"),
+                )
+            val svc =
+                NotificationServiceImpl(
+                    settingRepository,
+                    deviceTokenRepository,
+                    sentRepository,
+                    historyRepository,
+                    pushSender,
+                    styleService,
+                    memberService,
+                    aiClient,
+                    properties,
+                )
+            given(memberService.findLanguage(1L)).willReturn(MemberLanguage.EN)
+            given(settingRepository.findByMemberId(1L)).willReturn(NotificationSetting(memberId = 1L))
+            given(styleService.get(GetAiStyleReqDto(1L))).willReturn(AiStyleResDto(AiStyle.GENTLE, "부드러운 안내"))
+            given(
+                deviceTokenRepository.findAllByMemberIdAndPlatformIn(1L, listOf(Platform.ANDROID, Platform.IOS)),
+            ).willReturn(listOf(DeviceToken(memberId = 1L, token = "tok-en", platform = Platform.ANDROID)))
+
+            svc.sendNagging(1L, "laundry", 1)
+
+            assertTrue(capturedBody!!.contains("\"language\":\"en\""))
+            verify(pushSender).send("tok-en", Platform.ANDROID, "Mom Is Here", "Time to do laundry!")
+        } finally {
+            server.stop(0)
+        }
     }
 
     private fun anyString(): String {

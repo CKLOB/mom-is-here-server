@@ -1,5 +1,6 @@
 package com.cklob.momishere.domain.calendar
 
+import com.cklob.momishere.domain.auth.MemberLanguage
 import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -104,6 +105,39 @@ internal fun toWeatherSummary(
         else -> null
     }
 }
+
+private val WEATHER_SUMMARY_EN =
+    mapOf(
+        "비" to "Rain",
+        "비/눈" to "Rain/Snow",
+        "눈" to "Snow",
+        "소나기" to "Showers",
+        "맑음" to "Clear",
+        "구름 많음" to "Mostly Cloudy",
+        "흐림" to "Cloudy",
+    )
+
+private val WEATHER_SUMMARY_JA =
+    mapOf(
+        "비" to "雨",
+        "비/눈" to "雨/雪",
+        "눈" to "雪",
+        "소나기" to "にわか雨",
+        "맑음" to "晴れ",
+        "구름 많음" to "曇りがち",
+        "흐림" to "曇り",
+    )
+
+/** 기상청 한국어 날씨 요약을 회원 언어에 맞게 바꾼다. 알 수 없는 문구는 그대로 둔다. */
+fun localizeWeatherSummary(
+    summary: String,
+    language: MemberLanguage = MemberLanguage.KO,
+): String =
+    when (language) {
+        MemberLanguage.KO -> summary
+        MemberLanguage.EN -> WEATHER_SUMMARY_EN[summary] ?: summary
+        MemberLanguage.JA -> WEATHER_SUMMARY_JA[summary] ?: summary
+    }
 
 private fun parseSlotDateTime(
     fcstDate: String,

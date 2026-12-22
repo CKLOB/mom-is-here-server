@@ -1,5 +1,6 @@
 package com.cklob.momishere.domain.connect
 
+import com.cklob.momishere.domain.auth.MemberLanguage
 import com.cklob.momishere.domain.auth.MemberService
 import com.cklob.momishere.global.exception.ExpectedException
 import org.springframework.context.ApplicationEventPublisher
@@ -117,6 +118,9 @@ class ConnectServiceImpl(
     override fun getInvitePageStatus(code: String): InvitePageStatus = resolveInvitePageStatus(connectionInviteRepository.findByCode(code))
 
     override fun getInviteRelation(code: String): RelationType? = connectionInviteRepository.findByCode(code)?.relationType
+
+    override fun getInviteLanguage(code: String): MemberLanguage? =
+        connectionInviteRepository.findByCode(code)?.let { memberService.findLanguage(it.inviterId) }
 
     private fun findUsableInvite(code: String): ConnectionInvite {
         val invite =

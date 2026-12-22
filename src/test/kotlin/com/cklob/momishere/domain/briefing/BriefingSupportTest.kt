@@ -1,7 +1,9 @@
 package com.cklob.momishere.domain.briefing
 
 import com.cklob.momishere.domain.ai.AiStyle
+import com.cklob.momishere.domain.auth.MemberLanguage
 import com.cklob.momishere.domain.calendar.WeatherForecast
+import com.cklob.momishere.domain.calendar.localizeWeatherSummary
 import com.cklob.momishere.global.ai.client.models.BriefingRequest
 import com.cklob.momishere.global.ai.client.models.Weather
 import java.time.Instant
@@ -70,5 +72,23 @@ class BriefingSupportTest {
 
         assertEquals(BriefingPriority.HIGH, item(AiBriefingItem.Priority._1).toBriefingPriority())
         assertEquals(BriefingPriority.LOW, item(AiBriefingItem.Priority._3).toBriefingPriority())
+    }
+
+    @Test
+    fun `브리핑 날씨 제목과 요약과 AI 날씨 변환은 영어와 일본어를 지원한다`() {
+        assertEquals("Today's Weather", todayWeatherTitle(MemberLanguage.EN))
+        assertEquals("今日の天気", todayWeatherTitle(MemberLanguage.JA))
+
+        val enSummary = localizeWeatherSummary("맑음", MemberLanguage.EN)
+        val jaSummary = localizeWeatherSummary("비", MemberLanguage.JA)
+        assertEquals("Clear", enSummary)
+        assertEquals("雨", jaSummary)
+
+        val enForecast = WeatherForecast(regionCode = "11", summary = enSummary, temperatureCelsius = 20.0)
+        val jaForecast = WeatherForecast(regionCode = "11", summary = jaSummary, temperatureCelsius = 14.0)
+        assertEquals("Today's weather: Clear, 20.0°C", weatherReason(enForecast, MemberLanguage.EN))
+        assertEquals("今日の天気: 雨、14.0°C", weatherReason(jaForecast, MemberLanguage.JA))
+        assertEquals(Weather.Condition.CLEAR, enForecast.toAiWeather()?.condition)
+        assertEquals(Weather.Condition.RAIN, jaForecast.toAiWeather()?.condition)
     }
 }

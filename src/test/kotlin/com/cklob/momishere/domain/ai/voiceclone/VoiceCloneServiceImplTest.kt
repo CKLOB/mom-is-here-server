@@ -3,6 +3,8 @@ package com.cklob.momishere.domain.ai.voiceclone
 import com.cklob.momishere.domain.ai.chat.ChatService
 import com.cklob.momishere.domain.ai.voice.AiSpeechClient
 import com.cklob.momishere.domain.auth.AuthService
+import com.cklob.momishere.domain.auth.MemberLanguage
+import com.cklob.momishere.domain.auth.MemberService
 import com.cklob.momishere.domain.auth.MemberWithdrawnEvent
 import com.cklob.momishere.domain.connect.ConnectionRepository
 import com.cklob.momishere.domain.consent.ConsentService
@@ -28,6 +30,10 @@ class VoiceCloneServiceImplTest {
     private val connectionRepository = mock(ConnectionRepository::class.java)
     private val authService = mock(AuthService::class.java)
     private val chatService = mock(ChatService::class.java)
+    private val memberService =
+        mock(MemberService::class.java).apply {
+            given(findLanguage(anyLong())).willReturn(MemberLanguage.KO)
+        }
     private val voiceCloneSynthesisRepository = mock(VoiceCloneSynthesisRepository::class.java)
     private val transactionTemplate = mock(TransactionTemplate::class.java)
     private val service =
@@ -39,6 +45,7 @@ class VoiceCloneServiceImplTest {
             connectionRepository = connectionRepository,
             authService = authService,
             chatService = chatService,
+            memberService = memberService,
             voiceCloneSynthesisRepository = voiceCloneSynthesisRepository,
             rateLimit = VoiceCloneRateLimitProperties(),
             transactionTemplate = transactionTemplate,

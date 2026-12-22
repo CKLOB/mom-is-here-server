@@ -8,6 +8,7 @@ import com.cklob.momishere.domain.ai.clone.ListClonesReqDto
 import com.cklob.momishere.domain.ai.persona.AiPersonaIdReqDto
 import com.cklob.momishere.domain.ai.persona.AiPersonaService
 import com.cklob.momishere.domain.ai.voiceclone.VoiceCloneService
+import com.cklob.momishere.domain.auth.MemberService
 import com.cklob.momishere.domain.checkincall.CheckInCallService
 import com.cklob.momishere.domain.connect.ConnectService
 import com.cklob.momishere.domain.connect.RelationType
@@ -37,6 +38,7 @@ class AiCallServiceImpl(
     private val connectService: ConnectService,
     private val voiceCloneService: VoiceCloneService,
     private val checkInCallService: CheckInCallService,
+    private val memberService: MemberService,
     private val callTicketIssuer: CallTicketIssuer,
     private val properties: AiServiceProperties,
     private val transactionTemplate: TransactionTemplate,
@@ -63,6 +65,7 @@ class AiCallServiceImpl(
                 customPersona = customPersona?.toCustomPersona(),
             )
         val voiceId = reqDto.voiceOwnerId?.let { voiceCloneService.findCallVoiceId(reqDto.memberId, it) }
+        val language = memberService.findLanguage(reqDto.memberId)
         val (call, issued) =
             requireNotNull(
                 transactionTemplate.execute {
@@ -86,6 +89,7 @@ class AiCallServiceImpl(
                             context = context,
                             persona = reqDto.persona.toTicketPersona(),
                             voiceId = voiceId,
+                            language = language,
                         )
                 },
             )

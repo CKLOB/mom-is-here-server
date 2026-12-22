@@ -1,5 +1,6 @@
 package com.cklob.momishere.global.ai
 
+import com.cklob.momishere.domain.auth.MemberLanguage
 import com.cklob.momishere.global.ai.client.infrastructure.Serializer
 import com.cklob.momishere.global.ai.client.models.CallContext
 import com.cklob.momishere.global.ai.client.models.CallTicket
@@ -53,6 +54,7 @@ class CallTicketIssuer(
         context: CallContext,
         persona: CallTicket.Persona?,
         voiceId: String?,
+        language: MemberLanguage = MemberLanguage.KO,
     ): IssuedCallTicket {
         val signingKey =
             key ?: run {
@@ -74,10 +76,11 @@ class CallTicketIssuer(
                 persona = persona,
                 voiceId = voiceId,
             )
+        val claimsNode = withLanguage(claims, language)
         val ticket =
             Jwts
                 .builder()
-                .content(Serializer.jacksonObjectMapper.writeValueAsBytes(claims))
+                .content(Serializer.jacksonObjectMapper.writeValueAsBytes(claimsNode))
                 .signWith(signingKey, Jwts.SIG.HS256)
                 .compact()
         return IssuedCallTicket(ticket = ticket, context = contextJson, expiresAt = expiresAt)

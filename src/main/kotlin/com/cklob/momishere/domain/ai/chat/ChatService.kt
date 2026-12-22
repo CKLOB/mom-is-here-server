@@ -6,11 +6,14 @@ import com.cklob.momishere.domain.ai.clone.CloneService
 import com.cklob.momishere.domain.ai.clone.FindUsableProfileReqDto
 import com.cklob.momishere.domain.ai.persona.AiPersonaIdReqDto
 import com.cklob.momishere.domain.ai.persona.AiPersonaService
+import com.cklob.momishere.domain.auth.MemberLanguage
+import com.cklob.momishere.domain.auth.MemberService
 import com.cklob.momishere.domain.connect.ConnectService
 import com.cklob.momishere.global.ai.AiServiceClient
 import com.cklob.momishere.global.ai.client.infrastructure.Serializer
 import com.cklob.momishere.global.ai.client.models.ChatRequest
 import com.cklob.momishere.global.ai.client.models.Problem
+import com.cklob.momishere.global.ai.withLanguage
 import com.cklob.momishere.global.exception.ExpectedException
 import org.springframework.data.domain.PageRequest
 import org.springframework.http.HttpStatus
@@ -46,6 +49,7 @@ class ChatServiceImpl(
     private val cloneService: CloneService,
     private val aiPersonaService: AiPersonaService,
     private val connectService: ConnectService,
+    private val memberService: MemberService,
     private val aiServiceClient: AiServiceClient,
     private val transactionTemplate: TransactionTemplate,
     private val chatProperties: ChatProperties,
@@ -65,8 +69,9 @@ class ChatServiceImpl(
                 ?.let { cloneService.findUsableClone(FindUsableProfileReqDto(reqDto.memberId, it)) }
                 ?.let { ChatParent(it.parentId, it.profile, it.parentLabel) }
         val parent = pickChatParent(clone, connectService.listConnections(reqDto.memberId))
+        val language = memberService.findLanguage(reqDto.memberId)
         val request = buildChatRequest(reqDto.question, history, style, parent, persona?.toCustomPersona())
-        val result = aiServiceClient.call(reqDto.memberId) { readChat(it, request) }
+        val result = aiServiceClient.call(reqDto.memberId) { readChat(it, request, language) }
         val family = parent?.profile.orEmpty()
 
         return requireNotNull(
@@ -123,6 +128,7 @@ class ChatServiceImpl(
     private fun readChat(
         client: RestClient,
         request: ChatRequest,
+        language: MemberLanguage,
     ): ChatStreamResult =
         requireNotNull(
             client
@@ -130,7 +136,7 @@ class ChatServiceImpl(
                 .uri("/v1/chat")
                 .contentType(MediaType.APPLICATION_JSON)
                 .accept(MediaType.TEXT_EVENT_STREAM)
-                .body(request)
+                .body(withLanguage(request, language))
                 .exchange { _, response ->
                     if (response.statusCode.isError) {
                         val problem = runCatching { response.bodyTo(Problem::class.java) }.getOrNull()

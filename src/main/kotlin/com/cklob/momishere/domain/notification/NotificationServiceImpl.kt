@@ -2,14 +2,18 @@ package com.cklob.momishere.domain.notification
 
 import com.cklob.momishere.domain.ai.AiStyleService
 import com.cklob.momishere.domain.ai.GetAiStyleReqDto
+import com.cklob.momishere.domain.auth.MemberLanguage
+import com.cklob.momishere.domain.auth.MemberService
 import com.cklob.momishere.global.ai.AiServiceClient
-import com.cklob.momishere.global.ai.client.apis.NagsApi
 import com.cklob.momishere.global.ai.client.models.NagRequest
+import com.cklob.momishere.global.ai.client.models.NagResponse
 import com.cklob.momishere.global.ai.client.models.NagSituation
+import com.cklob.momishere.global.ai.withLanguage
 import com.cklob.momishere.global.exception.ExpectedException
 import org.slf4j.LoggerFactory
 import org.springframework.data.domain.PageRequest
 import org.springframework.http.HttpStatus
+import org.springframework.http.MediaType
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.time.Duration
@@ -28,6 +32,7 @@ class NotificationServiceImpl(
     private val notificationHistoryRepository: NotificationHistoryRepository,
     private val pushSender: PushSender,
     private val aiStyleService: AiStyleService,
+    private val memberService: MemberService,
     private val aiServiceClient: AiServiceClient,
     private val notificationProperties: NotificationProperties,
 ) : NotificationService {
@@ -108,12 +113,14 @@ class NotificationServiceImpl(
         val startOfToday = LocalDate.now(ZoneId.systemDefault()).atStartOfDay(ZoneId.systemDefault()).toInstant()
         if (sentNotificationRepository.countByMemberIdAndSentAtAfter(memberId, startOfToday) >= dailyLimitFor(setting.intensity)) return
 
-        val message = nagMessage(memberId, activityKey, overdueDays, setting.intensity)
+        val language = memberService.findLanguage(memberId)
+        val title = defaultNotificationTitle(language)
+        val message = nagMessage(memberId, activityKey, overdueDays, setting.intensity, language)
         notificationHistoryRepository.save(
             NotificationHistory(
                 memberId = memberId,
                 kind = NotificationKind.CARE,
-                title = DEFAULT_TITLE,
+                title = title,
                 body = message,
                 deepLink = NAGGING_DEEP_LINK,
                 createdAt = now,
@@ -121,7 +128,7 @@ class NotificationServiceImpl(
         )
         sentNotificationRepository.save(SentNotification(memberId = memberId, dedupKey = dedupKey, sentAt = now))
 
-        sendPushIfAllowed(memberId, setting, NotificationKind.CARE, DEFAULT_TITLE, message, now)
+        sendPushIfAllowed(memberId, setting, NotificationKind.CARE, title, message, now)
     }
 
     @Transactional
@@ -248,8 +255,9 @@ class NotificationServiceImpl(
         activityKey: String,
         overdueDays: Int,
         intensity: NotificationIntensity,
+        language: MemberLanguage,
     ): String {
-        val fallback = buildNaggingMessage(activityKey, intensity)
+        val fallback = buildNaggingMessage(activityKey, intensity, language)
         return try {
             val request =
                 NagRequest(
@@ -257,7 +265,18 @@ class NotificationServiceImpl(
                     style = aiStyleService.get(GetAiStyleReqDto(memberId)).style.toNagStyle(),
                     intensity = intensity.toNagIntensity(),
                 )
-            aiServiceClient.call(memberId, AI_READ_TIMEOUT) { NagsApi(it).createNagV1NagsPost(request) }.text.ifBlank { fallback }
+            aiServiceClient
+                .call(memberId, AI_READ_TIMEOUT) {
+                    it
+                        .post()
+                        .uri("/v1/nags")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .body(withLanguage(request, language))
+                        .retrieve()
+                        .body(NagResponse::class.java)
+                }?.text
+                ?.ifBlank { fallback }
+                ?: fallback
         } catch (e: Exception) {
             log.warn("AI nag failed, using template memberId={}", memberId, e)
             fallback
@@ -269,7 +288,6 @@ class NotificationServiceImpl(
             ?: notificationSettingRepository.save(NotificationSetting(memberId = memberId))
 
     private companion object {
-        const val DEFAULT_TITLE = "엄빠"
         const val NAGGING_DEEP_LINK = "/routines"
         val STANDARD_PUSH_PLATFORMS = listOf(Platform.ANDROID, Platform.IOS)
 

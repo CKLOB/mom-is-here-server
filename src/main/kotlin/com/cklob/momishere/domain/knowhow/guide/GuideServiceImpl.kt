@@ -2,12 +2,14 @@ package com.cklob.momishere.domain.knowhow.guide
 
 import com.cklob.momishere.domain.ai.AiStyleService
 import com.cklob.momishere.domain.ai.GetAiStyleReqDto
+import com.cklob.momishere.domain.auth.MemberService
 import com.cklob.momishere.domain.routine.CreateRoutineReqDto
 import com.cklob.momishere.domain.routine.RoutineResDto
 import com.cklob.momishere.domain.routine.RoutineService
 import com.cklob.momishere.global.ai.AiServiceClient
 import com.cklob.momishere.global.ai.client.models.GuideDone
 import com.cklob.momishere.global.ai.client.models.GuideRequest
+import com.cklob.momishere.global.ai.withLanguage
 import com.cklob.momishere.global.exception.ExpectedException
 import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
@@ -29,6 +31,7 @@ class GuideServiceImpl(
     private val lifeGuideSourceRepository: LifeGuideSourceRepository,
     private val routineService: RoutineService,
     private val aiStyleService: AiStyleService,
+    private val memberService: MemberService,
     private val aiServiceClient: AiServiceClient,
     private val transactionTemplate: TransactionTemplate,
 ) : GuideService {
@@ -51,7 +54,8 @@ class GuideServiceImpl(
                 environment = reqDto.environment?.trim()?.takeIf { it.isNotEmpty() },
                 experience = reqDto.experience?.trim()?.takeIf { it.isNotEmpty() },
             )
-        val done = aiServiceClient.stream(memberId, "/v1/guides", request, GuideDone::class.java)
+        val language = memberService.findLanguage(memberId)
+        val done = aiServiceClient.stream(memberId, "/v1/guides", withLanguage(request, language), GuideDone::class.java)
         val drafts = done.toItemDrafts()
         // AI가 구조화에 실패하면 세 목록이 모두 비어 온다.
         if (drafts.isEmpty()) {

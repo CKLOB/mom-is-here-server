@@ -5,6 +5,8 @@ import com.cklob.momishere.domain.ai.clone.CloneService
 import com.cklob.momishere.domain.ai.clone.CloneStatus
 import com.cklob.momishere.domain.ai.clone.ListClonesReqDto
 import com.cklob.momishere.domain.ai.clone.ParentLabel
+import com.cklob.momishere.domain.auth.MemberLanguage
+import com.cklob.momishere.domain.auth.MemberService
 import com.cklob.momishere.domain.notification.DeviceToken
 import com.cklob.momishere.domain.notification.DeviceTokenRepository
 import com.cklob.momishere.domain.notification.Platform
@@ -13,6 +15,7 @@ import com.cklob.momishere.domain.notification.VoipPushSender
 import com.cklob.momishere.global.exception.ExpectedException
 import org.mockito.BDDMockito.given
 import org.mockito.Mockito.any
+import org.mockito.Mockito.anyLong
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.never
 import org.mockito.Mockito.verify
@@ -41,6 +44,10 @@ class CheckInCallServiceImplTest {
     private val pushSender = mock(PushSender::class.java)
     private val voipPushSender = mock(VoipPushSender::class.java)
     private val cloneService = mock(CloneService::class.java)
+    private val memberService =
+        mock(MemberService::class.java).apply {
+            given(findLanguage(anyLong())).willReturn(MemberLanguage.KO)
+        }
     private val properties = CheckInCallProperties(ringTimeoutSeconds = 60L)
     private val transactionTemplate =
         TransactionTemplate(
@@ -61,6 +68,7 @@ class CheckInCallServiceImplTest {
             pushSender = pushSender,
             voipPushSender = voipPushSender,
             cloneService = cloneService,
+            memberService = memberService,
             properties = properties,
             transactionTemplate = transactionTemplate,
         )
@@ -167,6 +175,41 @@ class CheckInCallServiceImplTest {
             "fcm-2",
             Platform.ANDROID,
             mapOf("type" to "CHECK_IN_CALL", "checkInCallId" to "77", "callerName" to "엄마"),
+        )
+    }
+
+    @Test
+    fun `안부 전화 푸시 발신자 이름은 수신자의 저장된 언어를 따른다`() {
+        val date = LocalDate.of(2026, 12, 21)
+        val setting =
+            CheckInCallSetting(
+                memberId = 3L,
+                enabled = true,
+                preferredWindowStart = LocalTime.of(10, 0),
+                preferredWindowEnd = LocalTime.of(20, 0),
+            )
+        val target = scheduledTimeFor(3L, date, setting.preferredWindowStart, setting.preferredWindowEnd)
+        val now = LocalDateTime.of(date, target).atZone(zoneId).toInstant()
+
+        given(memberService.findLanguage(3L)).willReturn(MemberLanguage.EN)
+        given(settingRepository.findAllByEnabledTrue()).willReturn(listOf(setting))
+        given(checkInCallRepository.existsByMemberIdAndScheduledDate(3L, date)).willReturn(false)
+        given(checkInCallRepository.findTopByMemberIdOrderByScheduledAtDesc(3L)).willReturn(null)
+        given(
+            deviceTokenRepository.findAllByMemberIdAndPlatformIn(3L, listOf(Platform.IOS_VOIP, Platform.ANDROID)),
+        ).willReturn(listOf(DeviceToken(memberId = 3L, token = "fcm-3", platform = Platform.ANDROID)))
+        given(checkInCallRepository.save(anyCheckInCall())).willReturn(
+            CheckInCall(memberId = 3L, scheduledDate = date, scheduledAt = now, id = 88L),
+        )
+        given(cloneService.list(ListClonesReqDto(3L))).willReturn(emptyList())
+
+        val count = service.dispatchDueCheckInCalls(now, zoneId)
+
+        assertEquals(1, count)
+        verify(pushSender).sendData(
+            "fcm-3",
+            Platform.ANDROID,
+            mapOf("type" to "CHECK_IN_CALL", "checkInCallId" to "88", "callerName" to "Mom"),
         )
     }
 
