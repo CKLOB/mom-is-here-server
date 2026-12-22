@@ -50,7 +50,14 @@ class PushSenderConfig {
             } catch (e: IOException) {
                 throw IllegalStateException("FCM_CREDENTIALS_BASE64 is not a valid Firebase service account JSON", e)
             }
-        val options = FirebaseOptions.builder().setCredentials(credentials).build()
+        // 지정하지 않으면 0(무한 대기)이다. 응답이 없으면 스케줄러 스레드가 계속 묶인다.
+        val options =
+            FirebaseOptions
+                .builder()
+                .setCredentials(credentials)
+                .setConnectTimeout(CONNECT_TIMEOUT_MILLIS)
+                .setReadTimeout(READ_TIMEOUT_MILLIS)
+                .build()
 
         FirebaseApp.getApps().firstOrNull { it.name == FIREBASE_APP_NAME }?.delete()
         val app = FirebaseApp.initializeApp(options, FIREBASE_APP_NAME)
@@ -69,6 +76,10 @@ class PushSenderConfig {
 
     private companion object {
         const val FIREBASE_APP_NAME = "mom-is-here-fcm"
+
+        // APNs(ApnsVoipPushSender)와 같은 값이다.
+        const val CONNECT_TIMEOUT_MILLIS = 5_000
+        const val READ_TIMEOUT_MILLIS = 10_000
     }
 }
 

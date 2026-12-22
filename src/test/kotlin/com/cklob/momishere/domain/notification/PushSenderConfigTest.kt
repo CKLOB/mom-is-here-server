@@ -1,10 +1,13 @@
 package com.cklob.momishere.domain.notification
 
+import com.google.firebase.FirebaseApp
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.verifyNoInteractions
+import java.security.KeyPairGenerator
 import java.util.Base64
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 
@@ -52,6 +55,21 @@ class PushSenderConfigTest {
     }
 
     @Test
+    fun `FCM 연결과 읽기에 타임아웃을 지정한다`() {
+        val config = PushSenderConfig()
+
+        try {
+            config.pushSender(FcmProperties(credentialsBase64 = fakeCredentialsBase64()), deviceTokenCleaner, voipPushSender)
+
+            val options = FirebaseApp.getInstance("mom-is-here-fcm").options
+            assertEquals(5_000, options.connectTimeout)
+            assertEquals(10_000, options.readTimeout)
+        } finally {
+            config.destroy()
+        }
+    }
+
+    @Test
     fun `플랫폼별로 ANDROID는 FCM으로 IOS는 APNs alert로 IOS_VOIP는 APNs voip로 라우팅한다`() {
         val fcmDelegate = mock(PushSender::class.java)
         val apnsDelegate = mock(VoipPushSender::class.java)
@@ -80,5 +98,28 @@ class PushSenderConfigTest {
 
         verifyNoInteractions(fcmDelegate)
         verifyNoInteractions(apnsDelegate)
+    }
+
+    // 테스트마다 새로 만드는 가짜 키다. 실제 서비스 계정과 관계없다.
+    private fun fakeCredentialsBase64(): String {
+        val key =
+            KeyPairGenerator
+                .getInstance("RSA")
+                .apply { initialize(2048) }
+                .generateKeyPair()
+                .private
+        val body = Base64.getEncoder().encodeToString(key.encoded)
+        val json =
+            """
+            {
+              "type": "service_account",
+              "project_id": "test",
+              "private_key_id": "test",
+              "private_key": "-----BEGIN PRIVATE KEY-----\n$body\n-----END PRIVATE KEY-----\n",
+              "client_email": "test@test.iam.gserviceaccount.com",
+              "client_id": "1"
+            }
+            """.trimIndent()
+        return Base64.getEncoder().encodeToString(json.toByteArray())
     }
 }
