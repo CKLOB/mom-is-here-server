@@ -1,5 +1,6 @@
 package com.cklob.momishere.domain.connect
 
+import com.cklob.momishere.domain.auth.MemberLanguage
 import io.swagger.v3.oas.annotations.Hidden
 import org.springframework.http.CacheControl
 import org.springframework.http.HttpStatus
@@ -53,7 +54,9 @@ class InviteLinkController(
                 InvitePageStatus.NOT_FOUND -> HttpStatus.NOT_FOUND
                 InvitePageStatus.EXPIRED, InvitePageStatus.ACCEPTED, InvitePageStatus.REJECTED -> HttpStatus.GONE
             }
-        val html = renderInviteLandingHtml(code, status, inviteLinkProperties)
+        val relation = if (status == InvitePageStatus.VALID) connectService.getInviteRelation(code) else null
+        val language = connectService.getInviteLanguage(code) ?: MemberLanguage.KO
+        val html = renderInviteLandingHtml(code, status, inviteLinkProperties, relation, language)
         return ResponseEntity
             .status(httpStatus)
             .contentType(MediaType.parseMediaType("text/html;charset=UTF-8"))

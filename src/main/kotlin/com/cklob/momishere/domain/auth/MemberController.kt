@@ -26,7 +26,7 @@ class MemberController(
         @AuthenticationPrincipal memberId: Long,
     ): MemberResDto = memberService.getMe(memberId)
 
-    @Operation(summary = "내 프로필 수정", description = "연결된 가족에게 보이는 표시 이름을 바꿉니다.")
+    @Operation(summary = "내 프로필 수정", description = "연결된 가족에게 보이는 표시 이름이나 언어를 바꿉니다.")
     @PatchMapping("/me")
     fun updateMe(
         @AuthenticationPrincipal memberId: Long,

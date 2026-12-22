@@ -57,7 +57,10 @@ class NotificationController(
         @AuthenticationPrincipal memberId: Long,
     ): NotificationSettingResDto = notificationService.getSetting(memberId)
 
-    @Operation(summary = "알림 설정 변경", description = "강도, 조용한 시간, 끄기를 설정합니다.")
+    @Operation(
+        summary = "알림 설정 변경",
+        description = "전체 끄기, 강도, 조용한 시간, 종류별 받기 설정(careEnabled, familyEnabled)을 변경합니다. careEnabled·familyEnabled를 생략하면 기존 값을 유지합니다.",
+    )
     @PutMapping("/settings")
     fun updateSetting(
         @AuthenticationPrincipal memberId: Long,

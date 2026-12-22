@@ -1,5 +1,7 @@
 package com.cklob.momishere.domain.calendar
 
+import com.cklob.momishere.domain.auth.MemberLanguage
+import com.cklob.momishere.domain.auth.MemberService
 import com.cklob.momishere.domain.consent.ConsentService
 import com.cklob.momishere.domain.consent.ConsentType
 import com.cklob.momishere.domain.pattern.CycleSource
@@ -32,6 +34,10 @@ class CalendarServiceImplTest {
     private val consentService = mock(ConsentService::class.java)
     private val weatherProvider = mock(WeatherProvider::class.java)
     private val routineService = mock(RoutineService::class.java)
+    private val memberService =
+        mock(MemberService::class.java).apply {
+            given(findLanguage(anyLong())).willReturn(MemberLanguage.KO)
+        }
 
     private val zone = ZoneId.of("Asia/Seoul")
     private val fixedClock =
@@ -51,6 +57,7 @@ class CalendarServiceImplTest {
             consentService = consentService,
             weatherProvider = weatherProvider,
             routineService = routineService,
+            memberService = memberService,
             clock = fixedClock,
         )
 
@@ -350,5 +357,15 @@ class CalendarServiceImplTest {
                 entity
             }
         }
+    }
+
+    @Test
+    fun `지원 날씨 지역 목록은 서울 마포구와 경기 성남시와 광역시 구군과 시도를 포함한다`() {
+        val regions = service.listWeatherRegions()
+
+        assertTrue(regions.contains(WeatherRegionResDto(code = "서울 마포구", sido = "서울", name = "마포구")))
+        assertTrue(regions.contains(WeatherRegionResDto(code = "경기 성남시", sido = "경기", name = "성남시")))
+        assertTrue(regions.contains(WeatherRegionResDto(code = "부산 해운대구", sido = "부산", name = "해운대구")))
+        assertTrue(regions.contains(WeatherRegionResDto(code = "강원", sido = "강원", name = "전체")))
     }
 }

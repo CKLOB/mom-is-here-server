@@ -1,8 +1,10 @@
 package com.cklob.momishere.global.ai
 
+import com.cklob.momishere.domain.auth.MemberLanguage
 import com.cklob.momishere.global.ai.client.infrastructure.Serializer
 import com.cklob.momishere.global.ai.client.models.Problem
 import com.cklob.momishere.global.exception.ExpectedException
+import com.fasterxml.jackson.databind.node.ObjectNode
 import org.slf4j.LoggerFactory
 import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.boot.context.properties.EnableConfigurationProperties
@@ -205,3 +207,9 @@ class AiServiceClient(
         private val RETRYABLE_STATUS = setOf(429, 502, 503, 504)
     }
 }
+
+/** 생성 모델 JSON에 회원 언어(`language: "ko"|"en"|"ja"`)를 덧붙인다. AI 서비스가 아직 모르는 필드는 무시한다. */
+fun withLanguage(
+    payload: Any,
+    language: MemberLanguage,
+): ObjectNode = Serializer.jacksonObjectMapper.valueToTree<ObjectNode>(payload).put("language", language.code)

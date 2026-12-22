@@ -4,6 +4,8 @@ import com.cklob.momishere.domain.ai.AiStyle
 import com.cklob.momishere.domain.ai.AiStyleResDto
 import com.cklob.momishere.domain.ai.AiStyleService
 import com.cklob.momishere.domain.ai.GetAiStyleReqDto
+import com.cklob.momishere.domain.auth.MemberLanguage
+import com.cklob.momishere.domain.auth.MemberService
 import com.cklob.momishere.global.ai.AiServiceClient
 import com.cklob.momishere.global.ai.AiServiceProperties
 import com.cklob.momishere.global.exception.ExpectedException
@@ -14,6 +16,7 @@ import org.mockito.Mockito.anyLong
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.never
 import org.mockito.Mockito.verify
+import org.mockito.Mockito.verifyNoInteractions
 import org.springframework.data.domain.PageRequest
 import org.springframework.http.HttpStatus
 import org.springframework.web.client.RestClient
@@ -32,9 +35,29 @@ class NotificationServiceImplTest {
     private val settingRepository = mock(NotificationSettingRepository::class.java)
     private val deviceTokenRepository = mock(DeviceTokenRepository::class.java)
     private val sentRepository = mock(SentNotificationRepository::class.java)
-    private val historyRepository = mock(NotificationHistoryRepository::class.java)
+
+    // DB처럼 저장할 때 id를 붙여 돌려준다.
+    private val historyRepository =
+        mock(NotificationHistoryRepository::class.java).apply {
+            given(save(anyHistory())).willAnswer {
+                val saved = it.getArgument<NotificationHistory>(0)
+                NotificationHistory(
+                    memberId = saved.memberId,
+                    kind = saved.kind,
+                    title = saved.title,
+                    body = saved.body,
+                    deepLink = saved.deepLink,
+                    createdAt = saved.createdAt,
+                    id = 77L,
+                )
+            }
+        }
     private val pushSender = mock(PushSender::class.java)
     private val styleService = mock(AiStyleService::class.java)
+    private val memberService =
+        mock(MemberService::class.java).apply {
+            given(findLanguage(anyLong())).willReturn(MemberLanguage.KO)
+        }
     private val properties = NotificationProperties(historyRetentionDays = 30)
 
     // AI_BASE_URL이 비어 있어 모든 호출이 503으로 실패한다.
@@ -46,6 +69,7 @@ class NotificationServiceImplTest {
             historyRepository,
             pushSender,
             styleService,
+            memberService,
             AiServiceClient(RestClient.builder(), AiServiceProperties()),
             properties,
         )
@@ -61,7 +85,7 @@ class NotificationServiceImplTest {
         service.sendNagging(1L, "빨래", 2)
 
         val expectedBody = buildNaggingMessage("빨래", NotificationIntensity.MEDIUM)
-        verify(pushSender).send("t", Platform.IOS, "엄빠", expectedBody)
+        verify(pushSender).send("t", Platform.IOS, "엄빠", expectedBody, pushData("/routines"))
 
         val captor = ArgumentCaptor.forClass(NotificationHistory::class.java)
         verify(historyRepository).save(captureHistory(captor))
@@ -87,7 +111,7 @@ class NotificationServiceImplTest {
 
         verify(historyRepository).save(anyHistory())
         verify(sentRepository).save(anySent())
-        verify(pushSender, never()).send(anyString(), anyPlatform(), anyString(), anyString())
+        verifyNoInteractions(pushSender)
     }
 
     @Test
@@ -104,7 +128,7 @@ class NotificationServiceImplTest {
         service.sendNagging(1L, "설거지", 0)
 
         verify(historyRepository).save(anyHistory())
-        verify(pushSender, never()).send(anyString(), anyPlatform(), anyString(), anyString())
+        verifyNoInteractions(pushSender)
     }
 
     @Test
@@ -114,7 +138,7 @@ class NotificationServiceImplTest {
         service.sendNagging(1L, "빨래", 1)
 
         verify(historyRepository, never()).save(anyHistory())
-        verify(pushSender, never()).send(anyString(), anyPlatform(), anyString(), anyString())
+        verifyNoInteractions(pushSender)
     }
 
     @Test
@@ -166,7 +190,24 @@ class NotificationServiceImplTest {
         assertEquals(2L, captor.value.memberId)
         assertEquals(NotificationKind.FAMILY, captor.value.kind)
         assertEquals("/family/questions/9", captor.value.deepLink)
-        verify(pushSender).send("tok", Platform.ANDROID, "엄빠", "부모님이 질문에 답했어요.")
+        verify(pushSender).send(
+            "tok",
+            Platform.ANDROID,
+            "엄빠",
+            "부모님이 질문에 답했어요.",
+            pushData("/family/questions/9"),
+        )
+    }
+
+    @Test
+    fun `딥링크가 없는 알림은 푸시 data에 notificationId만 넣는다`() {
+        given(
+            deviceTokenRepository.findAllByMemberIdAndPlatformIn(2L, listOf(Platform.ANDROID, Platform.IOS)),
+        ).willReturn(listOf(DeviceToken(memberId = 2L, token = "tok", platform = Platform.IOS)))
+
+        service.sendNotice(2L, "엄빠", "안녕", NotificationKind.FAMILY, null)
+
+        verify(pushSender).send("tok", Platform.IOS, "엄빠", "안녕", mapOf("notificationId" to "77"))
     }
 
     @Test
@@ -178,7 +219,7 @@ class NotificationServiceImplTest {
         service.sendNotice(2L, "엄빠", "질문이 도착했어요.", NotificationKind.FAMILY, "/family/questions/1")
 
         verify(historyRepository).save(anyHistory())
-        verify(pushSender, never()).send(anyString(), anyPlatform(), anyString(), anyString())
+        verifyNoInteractions(pushSender)
     }
 
     @Test
@@ -379,7 +420,210 @@ class NotificationServiceImplTest {
 
         verify(deviceTokenRepository).findAllByMemberIdAndPlatformIn(3L, listOf(Platform.ANDROID, Platform.IOS))
         verify(deviceTokenRepository, never()).findAllByMemberId(3L)
-        verify(pushSender, never()).send(anyString(), anyPlatform(), anyString(), anyString())
+        verifyNoInteractions(pushSender)
+    }
+
+    @Test
+    fun `잔소리 알림을 끄면 푸시는 보내지 않지만 이력은 저장한다`() {
+        given(settingRepository.findByMemberId(1L)).willReturn(
+            NotificationSetting(memberId = 1L, careEnabled = false, familyEnabled = true),
+        )
+        given(styleService.get(GetAiStyleReqDto(1L))).willReturn(AiStyleResDto(AiStyle.GENTLE, "부드러운 안내"))
+
+        service.sendNagging(1L, "빨래", 1)
+
+        val captor = ArgumentCaptor.forClass(NotificationHistory::class.java)
+        verify(historyRepository).save(captureHistory(captor))
+        assertEquals(NotificationKind.CARE, captor.value.kind)
+        verify(sentRepository).save(anySent())
+        verifyNoInteractions(pushSender)
+    }
+
+    @Test
+    fun `가족 알림을 끄면 푸시는 보내지 않지만 이력은 저장한다`() {
+        given(settingRepository.findByMemberId(2L)).willReturn(
+            NotificationSetting(memberId = 2L, careEnabled = true, familyEnabled = false),
+        )
+
+        service.sendNotice(2L, "엄빠", "부모님이 질문에 답했어요.", NotificationKind.FAMILY, "/family/questions/3")
+
+        val captor = ArgumentCaptor.forClass(NotificationHistory::class.java)
+        verify(historyRepository).save(captureHistory(captor))
+        assertEquals(NotificationKind.FAMILY, captor.value.kind)
+        verifyNoInteractions(pushSender)
+    }
+
+    @Test
+    fun `가족 알림이 꺼져 있어도 잔소리 알림이 켜져 있으면 잔소리 푸시를 보낸다`() {
+        given(settingRepository.findByMemberId(1L)).willReturn(
+            NotificationSetting(memberId = 1L, careEnabled = true, familyEnabled = false),
+        )
+        given(styleService.get(GetAiStyleReqDto(1L))).willReturn(AiStyleResDto(AiStyle.GENTLE, "부드러운 안내"))
+        given(
+            deviceTokenRepository.findAllByMemberIdAndPlatformIn(1L, listOf(Platform.ANDROID, Platform.IOS)),
+        ).willReturn(listOf(DeviceToken(memberId = 1L, token = "tok", platform = Platform.IOS)))
+
+        service.sendNagging(1L, "설거지", 0)
+
+        verify(historyRepository).save(anyHistory())
+        verify(pushSender).send("tok", Platform.IOS, "엄빠", buildNaggingMessage("설거지", NotificationIntensity.MEDIUM), pushData("/routines"))
+    }
+
+    @Test
+    fun `잔소리 알림이 꺼져 있어도 가족 알림이 켜져 있으면 가족 푸시를 보낸다`() {
+        given(settingRepository.findByMemberId(2L)).willReturn(
+            NotificationSetting(memberId = 2L, careEnabled = false, familyEnabled = true),
+        )
+        given(
+            deviceTokenRepository.findAllByMemberIdAndPlatformIn(2L, listOf(Platform.ANDROID, Platform.IOS)),
+        ).willReturn(listOf(DeviceToken(memberId = 2L, token = "tok", platform = Platform.ANDROID)))
+
+        service.sendNotice(2L, "엄빠", "자녀가 질문을 보냈어요.", NotificationKind.FAMILY, "/family/questions/5")
+
+        verify(historyRepository).save(anyHistory())
+        verify(pushSender).send(
+            "tok",
+            Platform.ANDROID,
+            "엄빠",
+            "자녀가 질문을 보냈어요.",
+            pushData("/family/questions/5"),
+        )
+    }
+
+    @Test
+    fun `설정 변경 시 careEnabled와 familyEnabled를 생략하면 기존 값을 유지한다`() {
+        val existing =
+            NotificationSetting(
+                memberId = 1L,
+                enabled = true,
+                careEnabled = false,
+                familyEnabled = false,
+                intensity = NotificationIntensity.MEDIUM,
+                id = 10L,
+            )
+        given(settingRepository.findByMemberId(1L)).willReturn(existing)
+        given(settingRepository.save(existing)).willReturn(existing)
+
+        val res =
+            service.updateSetting(
+                1L,
+                UpdateNotificationSettingReqDto(
+                    enabled = true,
+                    intensity = NotificationIntensity.HIGH,
+                    quietHoursStart = LocalTime.of(22, 0),
+                    quietHoursEnd = LocalTime.of(7, 0),
+                ),
+            )
+
+        assertFalse(res.careEnabled)
+        assertFalse(res.familyEnabled)
+        assertEquals(NotificationIntensity.HIGH, res.intensity)
+    }
+
+    @Test
+    fun `설정 변경 시 전달한 종류별 값만 갱신하고 생략한 필드는 유지한다`() {
+        val existing =
+            NotificationSetting(
+                memberId = 1L,
+                enabled = true,
+                careEnabled = true,
+                familyEnabled = true,
+                id = 10L,
+            )
+        given(settingRepository.findByMemberId(1L)).willReturn(existing)
+        given(settingRepository.save(existing)).willReturn(existing)
+
+        val res =
+            service.updateSetting(
+                1L,
+                UpdateNotificationSettingReqDto(
+                    enabled = true,
+                    intensity = NotificationIntensity.LOW,
+                    careEnabled = false,
+                    familyEnabled = null,
+                ),
+            )
+
+        assertFalse(res.careEnabled)
+        assertTrue(res.familyEnabled)
+    }
+
+    @Test
+    fun `설정이 없는 회원의 조회 응답은 종류별 받기가 모두 true다`() {
+        given(settingRepository.findByMemberId(9L)).willReturn(null)
+
+        val res = service.getSetting(9L)
+
+        assertTrue(res.enabled)
+        assertTrue(res.careEnabled)
+        assertTrue(res.familyEnabled)
+    }
+
+    @Test
+    fun `스케줄 잔소리 푸시는 수신자의 저장된 언어로 제목과 대체 문구를 보낸다`() {
+        given(memberService.findLanguage(1L)).willReturn(MemberLanguage.JA)
+        given(settingRepository.findByMemberId(1L)).willReturn(NotificationSetting(memberId = 1L))
+        given(styleService.get(GetAiStyleReqDto(1L))).willReturn(AiStyleResDto(AiStyle.GENTLE, "부드러운 안내"))
+        given(
+            deviceTokenRepository.findAllByMemberIdAndPlatformIn(1L, listOf(Platform.ANDROID, Platform.IOS)),
+        ).willReturn(listOf(DeviceToken(memberId = 1L, token = "tok-ja", platform = Platform.IOS)))
+
+        service.sendNagging(1L, "洗濯", 2)
+
+        val expectedBody = buildNaggingMessage("洗濯", NotificationIntensity.MEDIUM, MemberLanguage.JA)
+        verify(pushSender).send("tok-ja", Platform.IOS, "ママ来た", expectedBody, pushData("/routines"))
+        val captor = ArgumentCaptor.forClass(NotificationHistory::class.java)
+        verify(historyRepository).save(captureHistory(captor))
+        assertEquals("ママ来た", captor.value.title)
+        assertEquals(expectedBody, captor.value.body)
+    }
+
+    @Test
+    fun `AI 잔소리 요청 본문에 회원 language를 소문자로 포함한다`() {
+        var capturedBody: String? = null
+        val server =
+            com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0).apply {
+                createContext("/v1/nags") { exchange ->
+                    capturedBody = exchange.requestBody.readAllBytes().decodeToString()
+                    val body = """{"text":"Time to do laundry!"}""".toByteArray()
+                    exchange.responseHeaders.add("Content-Type", "application/json")
+                    exchange.sendResponseHeaders(200, body.size.toLong())
+                    exchange.responseBody.use { it.write(body) }
+                }
+                start()
+            }
+        try {
+            val aiClient =
+                AiServiceClient(
+                    RestClient.builder(),
+                    AiServiceProperties(baseUrl = "http://127.0.0.1:${server.address.port}", serviceToken = "svc-token"),
+                )
+            val svc =
+                NotificationServiceImpl(
+                    settingRepository,
+                    deviceTokenRepository,
+                    sentRepository,
+                    historyRepository,
+                    pushSender,
+                    styleService,
+                    memberService,
+                    aiClient,
+                    properties,
+                )
+            given(memberService.findLanguage(1L)).willReturn(MemberLanguage.EN)
+            given(settingRepository.findByMemberId(1L)).willReturn(NotificationSetting(memberId = 1L))
+            given(styleService.get(GetAiStyleReqDto(1L))).willReturn(AiStyleResDto(AiStyle.GENTLE, "부드러운 안내"))
+            given(
+                deviceTokenRepository.findAllByMemberIdAndPlatformIn(1L, listOf(Platform.ANDROID, Platform.IOS)),
+            ).willReturn(listOf(DeviceToken(memberId = 1L, token = "tok-en", platform = Platform.ANDROID)))
+
+            svc.sendNagging(1L, "laundry", 1)
+
+            assertTrue(capturedBody!!.contains("\"language\":\"en\""))
+            verify(pushSender).send("tok-en", Platform.ANDROID, "Mom Is Here", "Time to do laundry!", pushData("/routines"))
+        } finally {
+            server.stop(0)
+        }
     }
 
     private fun anyString(): String {
@@ -390,11 +634,6 @@ class NotificationServiceImplTest {
     private fun anyDeviceToken(): DeviceToken {
         any(DeviceToken::class.java)
         return DeviceToken(memberId = 0L, token = "", platform = Platform.IOS)
-    }
-
-    private fun anyPlatform(): Platform {
-        any(Platform::class.java)
-        return Platform.IOS
     }
 
     private fun anyInstant(): Instant {
@@ -421,4 +660,6 @@ class NotificationServiceImplTest {
         captor.capture()
         return Instant.EPOCH
     }
+
+    private fun pushData(deepLink: String) = mapOf("notificationId" to "77", "deepLink" to deepLink)
 }

@@ -3,6 +3,9 @@ package com.cklob.momishere.domain.checkincall
 import com.cklob.momishere.domain.ai.clone.CloneService
 import com.cklob.momishere.domain.ai.clone.CloneStatus
 import com.cklob.momishere.domain.ai.clone.ListClonesReqDto
+import com.cklob.momishere.domain.ai.clone.ParentLabel
+import com.cklob.momishere.domain.auth.MemberLanguage
+import com.cklob.momishere.domain.auth.MemberService
 import com.cklob.momishere.domain.notification.DeviceTokenRepository
 import com.cklob.momishere.domain.notification.Platform
 import com.cklob.momishere.domain.notification.PushSender
@@ -27,6 +30,7 @@ class CheckInCallServiceImpl(
     private val pushSender: PushSender,
     private val voipPushSender: VoipPushSender,
     private val cloneService: CloneService,
+    private val memberService: MemberService,
     private val properties: CheckInCallProperties,
     private val transactionTemplate: TransactionTemplate,
 ) : CheckInCallService {
@@ -172,6 +176,7 @@ class CheckInCallServiceImpl(
     }
 
     private fun resolveCallerName(memberId: Long): String {
+        val language = memberService.findLanguage(memberId)
         val childClones =
             try {
                 cloneService.list(ListClonesReqDto(memberId)).filter { it.childMemberId == memberId }
@@ -180,7 +185,7 @@ class CheckInCallServiceImpl(
                 emptyList()
             }
         val preferred = childClones.firstOrNull { it.status == CloneStatus.ACTIVE } ?: childClones.firstOrNull()
-        return preferred?.parentLabel?.label ?: DEFAULT_CALLER_NAME
+        return callerNameFor(preferred?.parentLabel, language)
     }
 
     private fun findOwnedCall(
@@ -194,5 +199,24 @@ class CheckInCallServiceImpl(
         const val CHECK_IN_CALL_PUSH_TYPE = "CHECK_IN_CALL"
         const val DEFAULT_CALLER_NAME = "엄마"
         val CALL_PUSH_PLATFORMS = listOf(Platform.IOS_VOIP, Platform.ANDROID)
+
+        fun callerNameFor(
+            parentLabel: ParentLabel?,
+            language: MemberLanguage = MemberLanguage.KO,
+        ): String =
+            when (parentLabel) {
+                ParentLabel.DAD ->
+                    when (language) {
+                        MemberLanguage.KO -> "아빠"
+                        MemberLanguage.EN -> "Dad"
+                        MemberLanguage.JA -> "お父さん"
+                    }
+                ParentLabel.MOM, null ->
+                    when (language) {
+                        MemberLanguage.KO -> DEFAULT_CALLER_NAME
+                        MemberLanguage.EN -> "Mom"
+                        MemberLanguage.JA -> "お母さん"
+                    }
+            }
     }
 }

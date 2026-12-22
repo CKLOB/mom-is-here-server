@@ -2,11 +2,14 @@ package com.cklob.momishere.domain.connect
 
 import com.cklob.momishere.domain.ai.chat.ChatService
 import com.cklob.momishere.domain.ai.chat.FindAiAnswerReqDto
+import com.cklob.momishere.domain.auth.MemberLanguage
+import com.cklob.momishere.domain.auth.MemberService
 import com.cklob.momishere.domain.knowhow.family.CreateFamilyRecipeReqDto
 import com.cklob.momishere.domain.knowhow.family.FamilyRecipeKind
 import com.cklob.momishere.domain.knowhow.family.FamilyRecipeService
 import com.cklob.momishere.domain.notification.NotificationKind
 import com.cklob.momishere.domain.notification.NotificationService
+import com.cklob.momishere.domain.notification.defaultNotificationTitle
 import com.cklob.momishere.global.exception.ExpectedException
 import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
@@ -21,6 +24,7 @@ class ParentQuestionServiceImpl(
     private val chatService: ChatService,
     private val familyRecipeService: FamilyRecipeService,
     private val notificationService: NotificationService,
+    private val memberService: MemberService,
 ) : ParentQuestionService {
     @Transactional
     override fun ask(
@@ -39,10 +43,16 @@ class ParentQuestionServiceImpl(
                     aiAnswer = aiAnswer,
                 ),
             )
+        val parentLanguage = memberService.findLanguage(reqDto.parentMemberId)
         notificationService.sendNotice(
             memberId = reqDto.parentMemberId,
-            title = "엄빠",
-            body = "자녀가 생활 질문을 보냈어요. 답변을 남겨 주세요.",
+            title = defaultNotificationTitle(parentLanguage),
+            body =
+                when (parentLanguage) {
+                    MemberLanguage.KO -> "자녀가 생활 질문을 보냈어요. 답변을 남겨 주세요."
+                    MemberLanguage.EN -> "Your child sent a question. Please leave an answer."
+                    MemberLanguage.JA -> "お子さんから質問が届きました。回答を残してください。"
+                },
             kind = NotificationKind.FAMILY,
             deepLink = question.id?.let { "/family/questions/$it" },
         )
@@ -74,10 +84,16 @@ class ParentQuestionServiceImpl(
                         CreateFamilyRecipeReqDto(kind = FamilyRecipeKind.TIP, title = familyTipTitle(question.question), body = answer),
                     ).id
         }
+        val askerLanguage = memberService.findLanguage(question.askerMemberId)
         notificationService.sendNotice(
             memberId = question.askerMemberId,
-            title = "엄빠",
-            body = "부모님이 질문에 답했어요.",
+            title = defaultNotificationTitle(askerLanguage),
+            body =
+                when (askerLanguage) {
+                    MemberLanguage.KO -> "부모님이 질문에 답했어요."
+                    MemberLanguage.EN -> "Your parent answered your question."
+                    MemberLanguage.JA -> "親が質問に回答しました。"
+                },
             kind = NotificationKind.FAMILY,
             deepLink = question.id?.let { "/family/questions/$it" },
         )

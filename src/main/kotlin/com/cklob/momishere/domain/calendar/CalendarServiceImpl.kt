@@ -1,5 +1,6 @@
 package com.cklob.momishere.domain.calendar
 
+import com.cklob.momishere.domain.auth.MemberService
 import com.cklob.momishere.domain.consent.ConsentService
 import com.cklob.momishere.domain.consent.ConsentType
 import com.cklob.momishere.domain.routine.RoutineService
@@ -20,6 +21,7 @@ class CalendarServiceImpl(
     private val consentService: ConsentService,
     private val weatherProvider: WeatherProvider,
     private val routineService: RoutineService,
+    private val memberService: MemberService,
     private val clock: Clock = Clock.systemDefaultZone(),
 ) : CalendarService {
     override fun getSetting(memberId: Long): CalendarSettingResDto = findSettingOrDefault(memberId).toResDto()
@@ -102,7 +104,11 @@ class CalendarServiceImpl(
                 emptyList()
             }
 
-        val weather = setting.regionCode?.let { weatherProvider.getForecast(it) }
+        val language = memberService.findLanguage(memberId)
+        val weather =
+            setting.regionCode?.let { weatherProvider.getForecast(it) }?.let { forecast ->
+                forecast.copy(summary = localizeWeatherSummary(forecast.summary, language))
+            }
         return TodayResDto(calendarIntegrated = integrated, events = events, weather = weather)
     }
 
@@ -154,6 +160,15 @@ class CalendarServiceImpl(
             days = days,
         )
     }
+
+    override fun listWeatherRegions(): List<WeatherRegionResDto> =
+        KmaRegionGrid.supportedRegions().map { region ->
+            WeatherRegionResDto(
+                code = region.code,
+                sido = region.sido,
+                name = region.name,
+            )
+        }
 
     private fun findSettingOrDefault(memberId: Long): CalendarSyncSetting =
         calendarSyncSettingRepository.findByMemberId(memberId) ?: CalendarSyncSetting(memberId = memberId)

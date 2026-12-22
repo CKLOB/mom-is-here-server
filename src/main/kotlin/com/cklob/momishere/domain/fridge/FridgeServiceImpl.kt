@@ -1,11 +1,14 @@
 package com.cklob.momishere.domain.fridge
 
+import com.cklob.momishere.domain.auth.MemberService
 import com.cklob.momishere.domain.knowhow.family.FamilyRecipeService
 import com.cklob.momishere.domain.knowhow.family.FindApprovedFamilyRecipesReqDto
 import com.cklob.momishere.global.ai.AiServiceClient
-import com.cklob.momishere.global.ai.client.apis.RecipesApi
+import com.cklob.momishere.global.ai.client.models.RecipeResponse
+import com.cklob.momishere.global.ai.withLanguage
 import com.cklob.momishere.global.exception.ExpectedException
 import org.springframework.http.HttpStatus
+import org.springframework.http.MediaType
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 
@@ -19,6 +22,7 @@ class FridgeServiceImpl(
     private val fridgeScanIngredientRepository: FridgeScanIngredientRepository,
     private val visionAnalyzer: IngredientVisionAnalyzer,
     private val familyRecipeService: FamilyRecipeService,
+    private val memberService: MemberService,
     private val aiServiceClient: AiServiceClient,
 ) : FridgeService {
     @Transactional
@@ -27,7 +31,7 @@ class FridgeServiceImpl(
         image: ByteArray,
     ): FridgeScanResDto {
         val scan = fridgeScanRepository.save(FridgeScan(memberId = memberId))
-        val candidates = visionAnalyzer.analyze(memberId, image)
+        val candidates = visionAnalyzer.analyze(memberId, image, memberService.findLanguage(memberId))
         val ingredients =
             fridgeScanIngredientRepository.saveAll(
                 candidates.map { FridgeScanIngredient(scanId = requireNotNull(scan.id), name = it) },
@@ -63,11 +67,18 @@ class FridgeServiceImpl(
             familyRecipeService.findApprovedFor(
                 FindApprovedFamilyRecipesReqDto(memberId = memberId, ingredients = ingredients, limit = FAMILY_RECIPE_LIMIT),
             )
+        val language = memberService.findLanguage(memberId)
         // AI 서비스가 내려가 있으면 AiServiceClient가 503을 던진다.
         val response =
-            aiServiceClient.call(
-                memberId,
-            ) { RecipesApi(it).recommendV1RecipesPost(toAiRecipeRequest(ingredients, familyRecipes)) }
+            aiServiceClient.call(memberId) {
+                it
+                    .post()
+                    .uri("/v1/recipes")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(withLanguage(toAiRecipeRequest(ingredients, familyRecipes), language))
+                    .retrieve()
+                    .body(RecipeResponse::class.java)
+            } ?: throw aiServiceClient.failed()
         return toRecommendations(response.dishes, familyRecipes)
     }
 

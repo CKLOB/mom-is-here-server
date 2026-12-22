@@ -3,6 +3,7 @@ package com.cklob.momishere.domain.ai.voiceclone
 import com.cklob.momishere.domain.ai.chat.ChatService
 import com.cklob.momishere.domain.ai.voice.AiSpeechClient
 import com.cklob.momishere.domain.auth.AuthService
+import com.cklob.momishere.domain.auth.MemberService
 import com.cklob.momishere.domain.auth.MemberWithdrawnEvent
 import com.cklob.momishere.domain.connect.ConnectionRepository
 import com.cklob.momishere.domain.connect.canonicalPair
@@ -34,6 +35,7 @@ class VoiceCloneServiceImpl(
     private val connectionRepository: ConnectionRepository,
     private val authService: AuthService,
     private val chatService: ChatService,
+    private val memberService: MemberService,
     private val voiceCloneSynthesisRepository: VoiceCloneSynthesisRepository,
     private val rateLimit: VoiceCloneRateLimitProperties,
     private val transactionTemplate: TransactionTemplate,
@@ -117,7 +119,7 @@ class VoiceCloneServiceImpl(
             text.length,
         )
         val voiceId = if (source == VoiceSource.CLONED) clone!!.providerVoiceId else null
-        val audio = aiSpeechClient.synthesize(reqDto.requesterId, text, voiceId)
+        val audio = aiSpeechClient.synthesize(reqDto.requesterId, text, voiceId, memberService.findLanguage(reqDto.requesterId))
         return SynthesizedSpeechResDto(audio, source)
     }
 

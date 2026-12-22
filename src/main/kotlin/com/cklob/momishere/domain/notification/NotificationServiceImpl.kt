@@ -2,14 +2,18 @@ package com.cklob.momishere.domain.notification
 
 import com.cklob.momishere.domain.ai.AiStyleService
 import com.cklob.momishere.domain.ai.GetAiStyleReqDto
+import com.cklob.momishere.domain.auth.MemberLanguage
+import com.cklob.momishere.domain.auth.MemberService
 import com.cklob.momishere.global.ai.AiServiceClient
-import com.cklob.momishere.global.ai.client.apis.NagsApi
 import com.cklob.momishere.global.ai.client.models.NagRequest
+import com.cklob.momishere.global.ai.client.models.NagResponse
 import com.cklob.momishere.global.ai.client.models.NagSituation
+import com.cklob.momishere.global.ai.withLanguage
 import com.cklob.momishere.global.exception.ExpectedException
 import org.slf4j.LoggerFactory
 import org.springframework.data.domain.PageRequest
 import org.springframework.http.HttpStatus
+import org.springframework.http.MediaType
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.time.Duration
@@ -28,6 +32,7 @@ class NotificationServiceImpl(
     private val notificationHistoryRepository: NotificationHistoryRepository,
     private val pushSender: PushSender,
     private val aiStyleService: AiStyleService,
+    private val memberService: MemberService,
     private val aiServiceClient: AiServiceClient,
     private val notificationProperties: NotificationProperties,
 ) : NotificationService {
@@ -46,6 +51,8 @@ class NotificationServiceImpl(
         setting.intensity = reqDto.intensity
         setting.quietHoursStart = reqDto.quietHoursStart
         setting.quietHoursEnd = reqDto.quietHoursEnd
+        reqDto.careEnabled?.let { setting.careEnabled = it }
+        reqDto.familyEnabled?.let { setting.familyEnabled = it }
         setting.updatedAt = Instant.now()
         return notificationSettingRepository.save(setting).toResDto()
     }
@@ -106,24 +113,23 @@ class NotificationServiceImpl(
         val startOfToday = LocalDate.now(ZoneId.systemDefault()).atStartOfDay(ZoneId.systemDefault()).toInstant()
         if (sentNotificationRepository.countByMemberIdAndSentAtAfter(memberId, startOfToday) >= dailyLimitFor(setting.intensity)) return
 
-        val message = nagMessage(memberId, activityKey, overdueDays, setting.intensity)
-        notificationHistoryRepository.save(
-            NotificationHistory(
-                memberId = memberId,
-                kind = NotificationKind.CARE,
-                title = DEFAULT_TITLE,
-                body = message,
-                deepLink = NAGGING_DEEP_LINK,
-                createdAt = now,
-            ),
-        )
+        val language = memberService.findLanguage(memberId)
+        val title = defaultNotificationTitle(language)
+        val message = nagMessage(memberId, activityKey, overdueDays, setting.intensity, language)
+        val history =
+            notificationHistoryRepository.save(
+                NotificationHistory(
+                    memberId = memberId,
+                    kind = NotificationKind.CARE,
+                    title = title,
+                    body = message,
+                    deepLink = NAGGING_DEEP_LINK,
+                    createdAt = now,
+                ),
+            )
         sentNotificationRepository.save(SentNotification(memberId = memberId, dedupKey = dedupKey, sentAt = now))
 
-        if (!isPushSuppressed(setting, now)) {
-            deviceTokenRepository.findAllByMemberIdAndPlatformIn(memberId, STANDARD_PUSH_PLATFORMS).forEach {
-                pushSender.send(it.token, it.platform, DEFAULT_TITLE, message)
-            }
-        }
+        sendPushIfAllowed(setting, history, now)
     }
 
     @Transactional
@@ -137,21 +143,18 @@ class NotificationServiceImpl(
         val setting = notificationSettingRepository.findByMemberId(memberId)
         if (setting?.enabled == false) return
         val now = Instant.now()
-        notificationHistoryRepository.save(
-            NotificationHistory(
-                memberId = memberId,
-                kind = kind,
-                title = title,
-                body = body,
-                deepLink = deepLink,
-                createdAt = now,
-            ),
-        )
-        if (!isPushSuppressed(setting, now)) {
-            deviceTokenRepository.findAllByMemberIdAndPlatformIn(memberId, STANDARD_PUSH_PLATFORMS).forEach {
-                pushSender.send(it.token, it.platform, title, body)
-            }
-        }
+        val history =
+            notificationHistoryRepository.save(
+                NotificationHistory(
+                    memberId = memberId,
+                    kind = kind,
+                    title = title,
+                    body = body,
+                    deepLink = deepLink,
+                    createdAt = now,
+                ),
+            )
+        sendPushIfAllowed(setting, history, now)
     }
 
     override fun listNotifications(
@@ -212,14 +215,42 @@ class NotificationServiceImpl(
         return deleted
     }
 
+    private fun sendPushIfAllowed(
+        setting: NotificationSetting?,
+        history: NotificationHistory,
+        now: Instant,
+    ) {
+        if (isPushSuppressed(setting, history.kind, now)) return
+        val data =
+            buildMap {
+                put("notificationId", history.id!!.toString())
+                history.deepLink?.let { put("deepLink", it) }
+            }
+        deviceTokenRepository.findAllByMemberIdAndPlatformIn(history.memberId, STANDARD_PUSH_PLATFORMS).forEach {
+            pushSender.send(it.token, it.platform, history.title, history.body, data)
+        }
+    }
+
     private fun isPushSuppressed(
         setting: NotificationSetting?,
+        kind: NotificationKind,
         now: Instant,
     ): Boolean {
         if (setting == null) return false
+        if (!isKindEnabled(setting, kind)) return true
         if (setting.snoozeUntil?.isAfter(now) == true) return true
         return isWithinQuietHours(LocalTime.now(ZoneId.systemDefault()), setting.quietHoursStart, setting.quietHoursEnd)
     }
+
+    private fun isKindEnabled(
+        setting: NotificationSetting,
+        kind: NotificationKind,
+    ): Boolean =
+        when (kind) {
+            NotificationKind.CARE -> setting.careEnabled
+            NotificationKind.FAMILY -> setting.familyEnabled
+            NotificationKind.AI, NotificationKind.ROUTINE -> true
+        }
 
     // 조용한 시간·일일 한도는 위에서 이미 판단했다. AI 서비스가 실패해도 템플릿 문구로 보낸다 (ADR 0015 §3).
     // ponytail: 트랜잭션 안에서 부른다. AI 응답 지연이 잦으면 문구를 먼저 만들고 저장만 트랜잭션에 넣는다.
@@ -228,8 +259,9 @@ class NotificationServiceImpl(
         activityKey: String,
         overdueDays: Int,
         intensity: NotificationIntensity,
+        language: MemberLanguage,
     ): String {
-        val fallback = buildNaggingMessage(activityKey, intensity)
+        val fallback = buildNaggingMessage(activityKey, intensity, language)
         return try {
             val request =
                 NagRequest(
@@ -237,7 +269,18 @@ class NotificationServiceImpl(
                     style = aiStyleService.get(GetAiStyleReqDto(memberId)).style.toNagStyle(),
                     intensity = intensity.toNagIntensity(),
                 )
-            aiServiceClient.call(memberId, AI_READ_TIMEOUT) { NagsApi(it).createNagV1NagsPost(request) }.text.ifBlank { fallback }
+            aiServiceClient
+                .call(memberId, AI_READ_TIMEOUT) {
+                    it
+                        .post()
+                        .uri("/v1/nags")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .body(withLanguage(request, language))
+                        .retrieve()
+                        .body(NagResponse::class.java)
+                }?.text
+                ?.ifBlank { fallback }
+                ?: fallback
         } catch (e: Exception) {
             log.warn("AI nag failed, using template memberId={}", memberId, e)
             fallback
@@ -249,7 +292,6 @@ class NotificationServiceImpl(
             ?: notificationSettingRepository.save(NotificationSetting(memberId = memberId))
 
     private companion object {
-        const val DEFAULT_TITLE = "엄빠"
         const val NAGGING_DEEP_LINK = "/routines"
         val STANDARD_PUSH_PLATFORMS = listOf(Platform.ANDROID, Platform.IOS)
 

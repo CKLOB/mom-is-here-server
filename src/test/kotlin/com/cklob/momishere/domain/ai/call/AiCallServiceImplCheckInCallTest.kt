@@ -7,6 +7,8 @@ import com.cklob.momishere.domain.ai.GetAiStyleReqDto
 import com.cklob.momishere.domain.ai.clone.CloneService
 import com.cklob.momishere.domain.ai.persona.AiPersonaService
 import com.cklob.momishere.domain.ai.voiceclone.VoiceCloneService
+import com.cklob.momishere.domain.auth.MemberLanguage
+import com.cklob.momishere.domain.auth.MemberService
 import com.cklob.momishere.domain.checkincall.CheckInCallResDto
 import com.cklob.momishere.domain.checkincall.CheckInCallService
 import com.cklob.momishere.domain.checkincall.CheckInCallStatus
@@ -20,6 +22,7 @@ import com.cklob.momishere.global.ai.client.models.CallTicket
 import com.cklob.momishere.global.exception.ExpectedException
 import org.mockito.BDDMockito.given
 import org.mockito.Mockito.any
+import org.mockito.Mockito.anyLong
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.verifyNoInteractions
@@ -43,6 +46,10 @@ class AiCallServiceImplCheckInCallTest {
     private val connectService = mock(ConnectService::class.java)
     private val voiceCloneService = mock(VoiceCloneService::class.java)
     private val checkInCallService = mock(CheckInCallService::class.java)
+    private val memberService =
+        mock(MemberService::class.java).apply {
+            given(findLanguage(anyLong())).willReturn(MemberLanguage.KO)
+        }
     private val callTicketIssuer = mock(CallTicketIssuer::class.java)
     private val properties = AiServiceProperties(callWsUrl = "wss://ai.example.com/v1/calls")
     private val transactionTemplate =
@@ -66,6 +73,7 @@ class AiCallServiceImplCheckInCallTest {
             connectService = connectService,
             voiceCloneService = voiceCloneService,
             checkInCallService = checkInCallService,
+            memberService = memberService,
             callTicketIssuer = callTicketIssuer,
             properties = properties,
             transactionTemplate = transactionTemplate,

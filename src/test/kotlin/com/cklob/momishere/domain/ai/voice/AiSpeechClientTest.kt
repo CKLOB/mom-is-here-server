@@ -1,5 +1,6 @@
 package com.cklob.momishere.domain.ai.voice
 
+import com.cklob.momishere.domain.auth.MemberLanguage
 import com.cklob.momishere.global.ai.AiServiceClient
 import com.cklob.momishere.global.ai.AiServiceProperties
 import com.cklob.momishere.global.exception.ExpectedException
@@ -52,6 +53,17 @@ class AiSpeechClientTest {
         assertEquals("/v1/voice/transcriptions", path)
         assertEquals("7", userId)
         assertTrue(requestBody!!.contains("name=\"audio\""))
+        assertTrue(requestBody!!.contains("name=\"language\""))
+        assertTrue(requestBody!!.contains("ko"))
+    }
+
+    @Test
+    fun `음성 전사 시 지정한 언어를 form field로 보낸다`() {
+        respond(200, """{"text":"Hello"}""".toByteArray(), "application/json")
+
+        assertEquals("Hello", client.transcribe(7L, audio, MemberLanguage.EN))
+        assertTrue(requestBody!!.contains("name=\"language\""))
+        assertTrue(requestBody!!.contains("en"))
     }
 
     @Test
@@ -67,16 +79,16 @@ class AiSpeechClientTest {
 
         assertContentEquals(byteArrayOf(9, 8, 7), client.synthesize(7L, "밥은 먹었니?"))
         assertEquals("/v1/voice/speech", path)
-        assertEquals("""{"text":"밥은 먹었니?"}""", requestBody)
+        assertEquals("""{"text":"밥은 먹었니?","language":"ko"}""", requestBody)
     }
 
     @Test
     fun `등록한 음색은 providerVoiceId를 voiceId로 보낸다`() {
         respond(200, byteArrayOf(1), "audio/mpeg")
 
-        client.synthesize(7L, "안녕", "v123")
+        client.synthesize(7L, "안녕", "v123", MemberLanguage.JA)
 
-        assertEquals("""{"text":"안녕","voiceId":"v123"}""", requestBody)
+        assertEquals("""{"text":"안녕","voiceId":"v123","language":"ja"}""", requestBody)
     }
 
     @Test

@@ -7,16 +7,20 @@ import org.mockito.BDDMockito.given
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.verifyNoInteractions
+import java.io.ByteArrayOutputStream
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.nio.ByteBuffer
 import java.security.KeyPairGenerator
 import java.security.spec.ECGenParameterSpec
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
+import java.util.concurrent.Flow
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
@@ -128,5 +132,117 @@ class ApnsVoipPushSenderTest {
         sender().sendVoip("valid-voip-token", mapOf("type" to "CHECK_IN_CALL"), 0)
 
         verifyNoInteractions(deviceTokenCleaner)
+    }
+
+    @Test
+    fun `iOS 일반 alert 푸시 요청 헤더와 본문을 APNs 규격에 맞게 구성한다`() {
+        val alertSender = sender(production = false)
+        val request =
+            alertSender.buildAlertRequest(
+                token = "ios-apns-token",
+                title = "엄빠",
+                body = "설거지 했니?",
+                data = mapOf("deepLink" to "/routines", "notificationId" to "42", "aps" to "ignored"),
+            )
+
+        assertEquals("https://api.sandbox.push.apple.com/3/device/ios-apns-token", request.uri().toString())
+        assertEquals("com.cklob.momishere", request.headers().firstValue("apns-topic").orElse(null))
+        assertEquals("alert", request.headers().firstValue("apns-push-type").orElse(null))
+        assertEquals("10", request.headers().firstValue("apns-priority").orElse(null))
+        assertFalse(request.headers().firstValue("apns-expiration").isPresent)
+
+        val authHeader = request.headers().firstValue("authorization").orElseThrow()
+        assertTrue(authHeader.startsWith("bearer "))
+        val parsed =
+            Jwts
+                .parser()
+                .verifyWith(keyPair.public)
+                .build()
+                .parseSignedClaims(authHeader.removePrefix("bearer "))
+        assertEquals("KEY1234567", parsed.header.keyId)
+        assertEquals("TEAM123456", parsed.payload.issuer)
+
+        val json = objectMapper.readTree(request.bodyAsString())
+        assertEquals("엄빠", json["aps"]["alert"]["title"].asText())
+        assertEquals("설거지 했니?", json["aps"]["alert"]["body"].asText())
+        assertEquals("default", json["aps"]["sound"].asText())
+        assertEquals("/routines", json["deepLink"].asText())
+        assertEquals("42", json["notificationId"].asText())
+    }
+
+    @Test
+    fun `deepLink가 없으면 APNs 본문에도 deepLink 키가 없다`() {
+        val request = sender().buildAlertRequest("tok", "엄빠", "안녕", mapOf("notificationId" to "42"))
+
+        val json = objectMapper.readTree(request.bodyAsString())
+        assertEquals(setOf("aps", "notificationId"), json.fieldNames().asSequence().toSet())
+    }
+
+    @Test
+    fun `iOS 일반 alert 푸시도 운영 모드에서 api push apple com 호스트를 사용한다`() {
+        val request = sender(production = true).buildAlertRequest("tok-prod", "엄빠", "안녕")
+
+        assertEquals("https://api.push.apple.com/3/device/tok-prod", request.uri().toString())
+        assertEquals("com.cklob.momishere", request.headers().firstValue("apns-topic").orElse(null))
+    }
+
+    @Test
+    @Suppress("UNCHECKED_CAST")
+    fun `alert 푸시에서 APNs 410 응답이면 만료된 iOS 토큰을 삭제한다`() {
+        val response = mock(HttpResponse::class.java) as HttpResponse<String>
+        given(response.statusCode()).willReturn(410)
+        given(response.body()).willReturn("""{"reason":"Unregistered"}""")
+        given(httpClient.send(any(HttpRequest::class.java), any<HttpResponse.BodyHandler<String>>())).willReturn(response)
+
+        sender().sendAlert("expired-ios-token", "엄빠", "안녕")
+
+        verify(deviceTokenCleaner).deleteByToken("expired-ios-token")
+    }
+
+    @Test
+    @Suppress("UNCHECKED_CAST")
+    fun `alert 푸시에서 APNs 400 BadDeviceToken 응답이면 무효한 iOS 토큰을 삭제한다`() {
+        val response = mock(HttpResponse::class.java) as HttpResponse<String>
+        given(response.statusCode()).willReturn(400)
+        given(response.body()).willReturn("""{"reason":"BadDeviceToken"}""")
+        given(httpClient.send(any(HttpRequest::class.java), any<HttpResponse.BodyHandler<String>>())).willReturn(response)
+
+        sender().sendAlert("bad-ios-token", "엄빠", "안녕")
+
+        verify(deviceTokenCleaner).deleteByToken("bad-ios-token")
+    }
+
+    @Test
+    @Suppress("UNCHECKED_CAST")
+    fun `alert 푸시에서 APNs 500 오류는 예외를 전파하지 않고 토큰을 유지한다`() {
+        val response = mock(HttpResponse::class.java) as HttpResponse<String>
+        given(response.statusCode()).willReturn(500)
+        given(response.body()).willReturn("""{"reason":"InternalServerError"}""")
+        given(httpClient.send(any(HttpRequest::class.java), any<HttpResponse.BodyHandler<String>>())).willReturn(response)
+
+        sender().sendAlert("valid-ios-token", "엄빠", "안녕")
+
+        verifyNoInteractions(deviceTokenCleaner)
+    }
+
+    private fun HttpRequest.bodyAsString(): String {
+        val publisher = bodyPublisher().orElseThrow()
+        val output = ByteArrayOutputStream()
+        publisher.subscribe(
+            object : Flow.Subscriber<ByteBuffer> {
+                override fun onSubscribe(subscription: Flow.Subscription) = subscription.request(Long.MAX_VALUE)
+
+                override fun onNext(item: ByteBuffer) {
+                    val bytes = ByteArray(item.remaining())
+                    item.get(bytes)
+                    output.write(bytes)
+                }
+
+                override fun onError(throwable: Throwable) = throw throwable
+
+                override fun onComplete() = Unit
+            },
+        )
+        return output.toString(Charsets.UTF_8)
     }
 }

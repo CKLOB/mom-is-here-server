@@ -23,27 +23,34 @@ class VoipPushSenderConfig {
         val keyId = properties.keyId.trim()
         val teamId = properties.teamId.trim()
         val rawBase64 = properties.authKeyBase64.replace(Regex("\\s+"), "")
-        val topic = properties.resolvedVoipTopic()
+        val voipTopic = properties.resolvedVoipTopic()
+        val alertTopic = properties.resolvedAlertTopic()
 
         if (keyId.isEmpty() || teamId.isEmpty() || rawBase64.isEmpty()) {
-            log.info("APNs VoIP credentials are not fully configured; using LoggingVoipPushSender (topic='{}')", topic)
-            return LoggingVoipPushSender(topic)
+            log.info(
+                "APNs credentials are not fully configured; using LoggingVoipPushSender (voipTopic='{}', alertTopic='{}')",
+                voipTopic,
+                alertTopic,
+            )
+            return LoggingVoipPushSender(voipTopic, alertTopic)
         }
 
         val privateKey = decodeApnsPrivateKey(rawBase64)
         log.info(
-            "Initialized ApnsVoipPushSender (topic='{}', production={})",
-            topic,
+            "Initialized ApnsVoipPushSender (voipTopic='{}', alertTopic='{}', production={})",
+            voipTopic,
+            alertTopic,
             properties.production,
         )
         return ApnsVoipPushSender(
             keyId = keyId,
             teamId = teamId,
             privateKey = privateKey,
-            topic = topic,
+            topic = voipTopic,
             production = properties.production,
             deviceTokenCleaner = deviceTokenCleaner,
             objectMapper = objectMapper,
+            alertTopic = alertTopic,
         )
     }
 

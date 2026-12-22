@@ -15,7 +15,7 @@ import java.util.Date
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * APNs HTTP/2 + .p8 토큰 인증(JWT ES256)으로 iOS VoIP(PushKit) 푸시를 발송한다 (docs/setup/apns-voip.md).
+ * APNs HTTP/2 + .p8 토큰 인증(JWT ES256)으로 iOS VoIP(PushKit)·일반 alert 푸시를 발송한다 (docs/setup/apns-voip.md).
  *
  * - APNs 권장에 따라 provider JWT는 최대 45분 동안 재사용한다.
  * - 410(Unregistered) 또는 400(BadDeviceToken·DeviceTokenNotForTopic)이면 만료·무효 토큰으로 보고 삭제한다.
@@ -31,6 +31,7 @@ class ApnsVoipPushSender(
     private val objectMapper: ObjectMapper,
     private val httpClient: HttpClient = defaultHttpClient(),
     private val clock: Clock = Clock.systemUTC(),
+    private val alertTopic: String = topic.removeSuffix(ApnsProperties.VOIP_TOPIC_SUFFIX).ifEmpty { ApnsProperties.DEFAULT_ALERT_TOPIC },
 ) : VoipPushSender {
     private val log = LoggerFactory.getLogger(javaClass)
     private val cachedToken = AtomicReference<CachedProviderToken?>(null)
@@ -40,24 +41,45 @@ class ApnsVoipPushSender(
         payload: Map<String, String>,
         expirationEpochSeconds: Long,
     ) {
+        sendApns(token, "voip") {
+            buildRequest(token, payload, expirationEpochSeconds)
+        }
+    }
+
+    override fun sendAlert(
+        token: String,
+        title: String,
+        body: String,
+        data: Map<String, String>,
+    ) {
+        sendApns(token, "alert") {
+            buildAlertRequest(token, title, body, data)
+        }
+    }
+
+    private fun sendApns(
+        token: String,
+        pushType: String,
+        requestBuilder: () -> HttpRequest,
+    ) {
         try {
-            val request = buildRequest(token, payload, expirationEpochSeconds)
+            val request = requestBuilder()
             val response = httpClient.send(request, HttpResponse.BodyHandlers.ofString())
             val status = response.statusCode()
             if (status == 200) return
 
             val body = response.body().orEmpty()
             if (isInvalidTokenResponse(status, body)) {
-                log.info("Removing invalid APNs VoIP token: status={} body={}", status, body)
+                log.info("Removing invalid APNs {} token: status={} body={}", pushType, status, body)
                 deleteInvalidToken(token)
                 return
             }
-            log.warn("APNs VoIP push failed: status={} body={}", status, body)
+            log.warn("APNs {} push failed: status={} body={}", pushType, status, body)
         } catch (e: InterruptedException) {
             Thread.currentThread().interrupt()
-            log.warn("APNs VoIP push interrupted")
+            log.warn("APNs {} push interrupted", pushType)
         } catch (e: Exception) {
-            log.warn("Unexpected error while sending APNs VoIP push", e)
+            log.warn("Unexpected error while sending APNs {} push", pushType, e)
         }
     }
 
@@ -65,20 +87,64 @@ class ApnsVoipPushSender(
         token: String,
         payload: Map<String, String>,
         expirationEpochSeconds: Long,
+    ): HttpRequest =
+        buildApnsRequest(
+            token = token,
+            apnsTopic = topic,
+            pushType = "voip",
+            bodyPayload = payload,
+            expirationEpochSeconds = expirationEpochSeconds,
+        )
+
+    internal fun buildAlertRequest(
+        token: String,
+        title: String,
+        body: String,
+        data: Map<String, String> = emptyMap(),
+    ): HttpRequest {
+        val payload = linkedMapOf<String, Any>()
+        payload["aps"] =
+            mapOf(
+                "alert" to mapOf("title" to title, "body" to body),
+                "sound" to "default",
+            )
+        data.forEach { (key, value) ->
+            if (key != "aps") {
+                payload[key] = value
+            }
+        }
+        return buildApnsRequest(
+            token = token,
+            apnsTopic = alertTopic,
+            pushType = "alert",
+            bodyPayload = payload,
+        )
+    }
+
+    private fun buildApnsRequest(
+        token: String,
+        apnsTopic: String,
+        pushType: String,
+        bodyPayload: Any,
+        expirationEpochSeconds: Long? = null,
     ): HttpRequest {
         val host = if (production) PROD_HOST else SANDBOX_HOST
         val jwt = providerToken(clock.instant())
-        val jsonBody = objectMapper.writeValueAsString(payload)
-        return HttpRequest
-            .newBuilder()
-            .uri(URI.create("https://$host/3/device/$token"))
-            .timeout(REQUEST_TIMEOUT)
-            .header("authorization", "bearer $jwt")
-            .header("apns-topic", topic)
-            .header("apns-push-type", "voip")
-            .header("apns-priority", "10")
-            .header("apns-expiration", expirationEpochSeconds.coerceAtLeast(0L).toString())
-            .header("content-type", "application/json")
+        val jsonBody = objectMapper.writeValueAsString(bodyPayload)
+        val builder =
+            HttpRequest
+                .newBuilder()
+                .uri(URI.create("https://$host/3/device/$token"))
+                .timeout(REQUEST_TIMEOUT)
+                .header("authorization", "bearer $jwt")
+                .header("apns-topic", apnsTopic)
+                .header("apns-push-type", pushType)
+                .header("apns-priority", "10")
+                .header("content-type", "application/json")
+        if (expirationEpochSeconds != null) {
+            builder.header("apns-expiration", expirationEpochSeconds.coerceAtLeast(0L).toString())
+        }
+        return builder
             .POST(HttpRequest.BodyPublishers.ofString(jsonBody))
             .build()
     }

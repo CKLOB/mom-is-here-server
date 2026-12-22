@@ -1,5 +1,6 @@
 package com.cklob.momishere.domain.connect
 
+import com.cklob.momishere.domain.auth.MemberLanguage
 import org.hamcrest.Matchers.containsString
 import org.mockito.BDDMockito.given
 import org.mockito.Mockito.mock
@@ -83,6 +84,17 @@ class InviteLinkControllerTest {
     }
 
     @Test
+    fun `부모 초대 안내 페이지는 앱 열기 링크에 관계를 넘긴다`() {
+        given(connectService.getInvitePageStatus("PARENT01")).willReturn(InvitePageStatus.VALID)
+        given(connectService.getInviteRelation("PARENT01")).willReturn(RelationType.PARENT)
+
+        mockMvc(InviteLinkProperties())
+            .perform(get("/invite/PARENT01"))
+            .andExpect(status().isOk)
+            .andExpect(content().string(containsString("ummawatda://invite/PARENT01?type=parent")))
+    }
+
+    @Test
     fun `없는 초대 코드는 404 HTML 안내 페이지를 돌려준다`() {
         given(connectService.getInvitePageStatus("MISSING1")).willReturn(InvitePageStatus.NOT_FOUND)
 
@@ -109,5 +121,16 @@ class InviteLinkControllerTest {
             .perform(get("/invite/ACCEPT01"))
             .andExpect(status().isGone)
             .andExpect(content().string(containsString("이미 수락된 초대 링크예요")))
+    }
+
+    @Test
+    fun `초대한 회원의 언어에 따라 html lang 속성을 설정한다`() {
+        given(connectService.getInvitePageStatus("ENINVITE")).willReturn(InvitePageStatus.VALID)
+        given(connectService.getInviteLanguage("ENINVITE")).willReturn(MemberLanguage.EN)
+
+        mockMvc(InviteLinkProperties())
+            .perform(get("/invite/ENINVITE"))
+            .andExpect(status().isOk)
+            .andExpect(content().string(containsString("""<html lang="en">""")))
     }
 }
