@@ -97,3 +97,4 @@
 
 - 시·도 단독 입력은 기존 캐시 키 `weather:kma:forecast:{시도코드}:{yyyyMMddHH(KST)}`를 유지한다.
 - 구·군 단위 입력은 `weather:kma:forecast:{시도코드}:{nx}:{ny}:{yyyyMMddHH(KST)}` 키를 사용해 같은 5km 격자 안에 있는 인접 구·군끼리 Redis 캐시를 공유한다.
+- 기상청 호출이 실패하면(오류 응답·타임아웃) 서버는 1분 동안 그 지역을 다시 조회하지 않고 `weather: null`을 반환한다. 지원하지 않는 `regionCode`는 실패로 기억하지 않는다. Redis에 성공 예보가 있으면 그것을 먼저 쓴다.

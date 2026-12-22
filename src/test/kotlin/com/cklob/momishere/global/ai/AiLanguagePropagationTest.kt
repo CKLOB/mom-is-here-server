@@ -26,6 +26,7 @@ import com.cklob.momishere.domain.knowhow.guide.LifeGuideItemRepository
 import com.cklob.momishere.domain.knowhow.guide.LifeGuideRepository
 import com.cklob.momishere.domain.knowhow.guide.LifeGuideSourceRepository
 import com.cklob.momishere.domain.routine.RoutineService
+import com.cklob.momishere.global.InMemoryTransactionManager
 import com.sun.net.httpserver.HttpServer
 import org.mockito.BDDMockito.given
 import org.mockito.Mockito.any
@@ -99,6 +100,7 @@ class AiLanguagePropagationTest {
                 familyRecipeService = familyRecipeService,
                 memberService = memberService,
                 aiServiceClient = aiServiceClient,
+                transactionTemplate = TransactionTemplate(InMemoryTransactionManager()),
             )
 
         service.recommend(1L, listOf("卵"))
@@ -201,6 +203,7 @@ class AiLanguagePropagationTest {
                 aiStyleService = aiStyleService,
                 memberService = memberService,
                 aiServiceClient = aiServiceClient,
+                transactionTemplate = TransactionTemplate(InMemoryTransactionManager()),
             )
 
         val result = service.getTodayBriefing(1L)

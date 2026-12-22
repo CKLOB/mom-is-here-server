@@ -7,6 +7,7 @@ import com.cklob.momishere.domain.routine.RoutineService
 import com.cklob.momishere.global.exception.ExpectedException
 import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
 import java.time.Clock
 import java.time.Instant
@@ -86,6 +87,8 @@ class CalendarServiceImpl(
         calendarEventRepository.delete(event)
     }
 
+    // 날씨 제공자를 기다리는 동안 DB 커넥션을 잡지 않는다. 조회는 각자 짧은 트랜잭션으로 끝난다.
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     override fun getToday(memberId: Long): TodayResDto {
         val setting = findSettingOrDefault(memberId)
         val integrated = isCalendarIntegrated(setting.enabled, consentService.isAgreed(memberId, ConsentType.CALENDAR_INTEGRATION))

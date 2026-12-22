@@ -8,7 +8,11 @@ import com.cklob.momishere.domain.pattern.CycleSource
 import com.cklob.momishere.domain.routine.RoutineCategory
 import com.cklob.momishere.domain.routine.RoutineResDto
 import com.cklob.momishere.domain.routine.RoutineService
+import com.cklob.momishere.global.InMemoryTransactionManager
+import com.cklob.momishere.global.TxState
+import com.cklob.momishere.global.currentTxState
 import com.cklob.momishere.global.exception.ExpectedException
+import com.cklob.momishere.global.transactionalProxy
 import org.mockito.ArgumentMatchers.any
 import org.mockito.ArgumentMatchers.anyLong
 import org.mockito.ArgumentMatchers.anyString
@@ -367,5 +371,19 @@ class CalendarServiceImplTest {
         assertTrue(regions.contains(WeatherRegionResDto(code = "경기 성남시", sido = "경기", name = "성남시")))
         assertTrue(regions.contains(WeatherRegionResDto(code = "부산 해운대구", sido = "부산", name = "해운대구")))
         assertTrue(regions.contains(WeatherRegionResDto(code = "강원", sido = "강원", name = "전체")))
+    }
+
+    @Test
+    fun `오늘 조회는 트랜잭션 없이 날씨 제공자를 부른다`() {
+        val txStates = mutableListOf<TxState>()
+        given(settingRepository.findByMemberId(1L)).willReturn(CalendarSyncSetting(memberId = 1L, regionCode = "11"))
+        given(weatherProvider.getForecast("11")).willAnswer {
+            txStates += currentTxState()
+            null
+        }
+
+        transactionalProxy<CalendarService>(service, InMemoryTransactionManager()).getToday(1L)
+
+        assertEquals(listOf(TxState.NONE), txStates)
     }
 }

@@ -10,7 +10,9 @@ import com.cklob.momishere.global.exception.ExpectedException
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
 import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
+import org.springframework.transaction.support.TransactionTemplate
 
 // AI 서비스 familyRecipes 최대 개수
 private const val FAMILY_RECIPE_LIMIT = 20
@@ -24,19 +26,25 @@ class FridgeServiceImpl(
     private val familyRecipeService: FamilyRecipeService,
     private val memberService: MemberService,
     private val aiServiceClient: AiServiceClient,
+    private val transactionTemplate: TransactionTemplate,
 ) : FridgeService {
-    @Transactional
+    // AI 호출은 수십 초 걸릴 수 있어 트랜잭션 밖에서 하고, 저장만 트랜잭션으로 묶는다.
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     override fun createScan(
         memberId: Long,
         image: ByteArray,
     ): FridgeScanResDto {
-        val scan = fridgeScanRepository.save(FridgeScan(memberId = memberId))
         val candidates = visionAnalyzer.analyze(memberId, image, memberService.findLanguage(memberId))
-        val ingredients =
-            fridgeScanIngredientRepository.saveAll(
-                candidates.map { FridgeScanIngredient(scanId = requireNotNull(scan.id), name = it) },
-            )
-        return scan.toResDto(ingredients)
+        return requireNotNull(
+            transactionTemplate.execute {
+                val scan = fridgeScanRepository.save(FridgeScan(memberId = memberId))
+                val ingredients =
+                    fridgeScanIngredientRepository.saveAll(
+                        candidates.map { FridgeScanIngredient(scanId = requireNotNull(scan.id), name = it) },
+                    )
+                scan.toResDto(ingredients)
+            },
+        )
     }
 
     override fun getScan(
@@ -59,6 +67,8 @@ class FridgeServiceImpl(
         return scan.toResDto(saved)
     }
 
+    // 저장이 없다. AI 응답을 기다리는 동안 DB 커넥션을 잡지 않는다.
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     override fun recommend(
         memberId: Long,
         ingredients: List<String>,
