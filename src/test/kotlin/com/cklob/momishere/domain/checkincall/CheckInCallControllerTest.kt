@@ -102,4 +102,24 @@ class CheckInCallControllerTest {
 
         verify(checkInCallService).decline(1L, 42L)
     }
+
+    @Test
+    fun `테스트 발신은 요청 값과 상관없이 로그인한 본인에게만 건다`() {
+        val now = Instant.parse("2026-12-21T05:00:00Z")
+        given(checkInCallService.dispatchTestCheckInCall(1L)).willReturn(
+            CheckInCallResDto(id = 43L, status = CheckInCallStatus.REQUESTED, scheduledAt = now, aiCallId = null, respondedAt = null),
+        )
+
+        mockMvc
+            .perform(
+                post("/v1/check-in-calls/test")
+                    .param("memberId", "2")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{"memberId":2}"""),
+            ).andExpect(status().isCreated)
+            .andExpect(jsonPath("$.id").value(43))
+            .andExpect(jsonPath("$.status").value("REQUESTED"))
+
+        verify(checkInCallService).dispatchTestCheckInCall(1L)
+    }
 }
