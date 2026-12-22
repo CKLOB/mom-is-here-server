@@ -37,7 +37,7 @@
 - [ ] `.env.example`을 참고해 같은 위치에 `.env` 작성. 모든 `API_KEY`, `JWT_SECRET`, OAuth 관련 값은 실제 운영 값으로 채운다
 - [ ] `.env`는 git에 올리지 않는다 (`.gitignore`에 이미 포함). 서버에서 직접 작성하거나, 안전한 채널로만 전달한다
 - [ ] 최초 1회는 `docker-compose.prod.yml`을 서버의 `~/mom-is-here-server`에 수동으로 올려 둔다 (이후로는 CD가 매번 갱신한다)
-- [ ] AI 서비스 값도 같은 `.env`에 채운다: `AI_SERVICE_TOKEN`(예: `openssl rand -hex 32`), `CALL_TICKET_SECRET`(32바이트 이상, 서비스 토큰과 다른 값), `ANTHROPIC_API_KEY`, `VOYAGE_API_KEY`, `ELEVENLABS_API_KEY`, `CALL_MOM_VOICE_ID`·`CALL_DAD_VOICE_ID`(비우면 기본 음성). compose가 ai 컨테이너에 그대로 넘긴다
+- [ ] AI 서비스 값도 같은 `.env`에 채운다: `AI_SERVICE_TOKEN`(예: `openssl rand -hex 32`), `CALL_TICKET_SECRET`(32바이트 이상, 서비스 토큰과 다른 값), `ANTHROPIC_API_KEY`, `VOYAGE_API_KEY`, `ELEVENLABS_API_KEY`, `CALL_MOM_VOICE_ID`·`CALL_DAD_VOICE_ID`(비우면 기본 음성), `CALL_MOM_VOICE_ID_FALLBACK`·`CALL_DAD_VOICE_ID_FALLBACK`(기본 음성이 실패하면 통화 중에도 이걸로 바꿔 이어간다. 비우면 대체 없이 오류로 끝난다). compose가 ai 컨테이너에 그대로 넘긴다
 - [ ] `AI_CALL_WS_URL=ws://<외부 주소>:8080/v1/calls`. 외부 포트 8080은 proxy(Caddy)가 받아 `/v1/calls`만 ai로, 나머지는 app으로 보낸다
 - [ ] `AI_DB_PASSWORD`(ai 전용 DB 계정)를 채운다. URL·SQL 특수문자(`@ : / # '`)는 쓰지 않는다 (예: `openssl rand -hex 24`). ai 컨테이너에는 server 비밀이 넘어가지 않고 compose가 고른 값만 간다
 - [ ] FCM 푸시를 쓰려면 `FCM_CREDENTIALS_BASE64`에 운영 Firebase 서비스 계정 키 JSON의 base64 값을 넣는다 (비어 있으면 로그만 남기는 `LoggingPushSender`로 동작한다. 준비 방법은 [docs/setup/fcm-push.md](fcm-push.md))
