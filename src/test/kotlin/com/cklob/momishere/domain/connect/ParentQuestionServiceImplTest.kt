@@ -5,12 +5,23 @@ import com.cklob.momishere.domain.auth.MemberLanguage
 import com.cklob.momishere.domain.auth.MemberService
 import com.cklob.momishere.domain.knowhow.family.FamilyRecipeService
 import com.cklob.momishere.domain.notification.NotificationService
+import com.cklob.momishere.domain.notification.Platform
+import com.cklob.momishere.domain.notification.PushMessage
+import com.cklob.momishere.global.InMemoryTransactionManager
+import com.cklob.momishere.global.TxState
+import com.cklob.momishere.global.currentTxState
+import com.cklob.momishere.global.transactionalProxy
 import org.mockito.BDDMockito.given
 import org.mockito.Mockito.anyLong
 import org.mockito.Mockito.mock
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.TransactionSystemException
+import org.springframework.transaction.support.SimpleTransactionStatus
+import org.springframework.transaction.support.TransactionTemplate
 import java.util.Optional
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 
 class ParentQuestionServiceImplTest {
@@ -31,6 +42,7 @@ class ParentQuestionServiceImplTest {
             familyRecipeService = familyRecipeService,
             notificationService = notificationService,
             memberService = memberService,
+            transactionTemplate = TransactionTemplate(InMemoryTransactionManager()),
         )
 
     @Test
@@ -102,5 +114,85 @@ class ParentQuestionServiceImplTest {
         val question = service.get(1L, 10L)
 
         assertNull(question.displayName)
+    }
+
+    @Test
+    fun `질문과 답변은 알림 이력을 같은 쓰기 트랜잭션에서 저장하고 푸시는 커밋 뒤 트랜잭션 밖에서 보낸다`() {
+        val calls = mutableListOf<Pair<String, TxState>>()
+        val transactionManager = InMemoryTransactionManager()
+        val proxied = askableService(calls, transactionManager, transactionManager)
+
+        proxied.ask(1L, AskParentReqDto(parentMemberId = 2L, question = "간 맞추는 법?"))
+        proxied.answer(2L, 10L, AnswerParentQuestionReqDto(answer = "국간장"))
+
+        val expected = listOf("saveNotice" to TxState.WRITABLE, "sendPush" to TxState.NONE)
+        assertEquals(expected + expected, calls)
+    }
+
+    @Test
+    fun `질문 커밋이 실패하면 푸시를 보내지 않는다`() {
+        val calls = mutableListOf<Pair<String, TxState>>()
+        val broken =
+            mock(PlatformTransactionManager::class.java) {
+                when (it.method.name) {
+                    "getTransaction" -> SimpleTransactionStatus()
+                    "commit" -> throw TransactionSystemException("commit failed")
+                    else -> null
+                }
+            }
+
+        assertFailsWith<TransactionSystemException> {
+            askableService(calls, InMemoryTransactionManager(), broken)
+                .ask(1L, AskParentReqDto(parentMemberId = 2L, question = "간 맞추는 법?"))
+        }
+
+        assertEquals(listOf("saveNotice"), calls.map { it.first })
+    }
+
+    private fun askableService(
+        calls: MutableList<Pair<String, TxState>>,
+        transactionManager: InMemoryTransactionManager,
+        saveTransactionManager: PlatformTransactionManager,
+    ): ParentQuestionService {
+        val question = ParentQuestion(askerMemberId = 1L, parentMemberId = 2L, question = "간 맞추는 법?", id = 10L)
+        val questions =
+            mock(ParentQuestionRepository::class.java) {
+                when (it.method.name) {
+                    "save" -> question
+                    "findById" -> Optional.of(question)
+                    else -> null
+                }
+            }
+        val notifications =
+            mock(NotificationService::class.java) {
+                calls += it.method.name to currentTxState()
+                if (it.method.name == "saveNotice") PushMessage(mapOf("t" to Platform.IOS), "엄빠", "질문", emptyMap()) else null
+            }
+        listOf(1L to 2L, 2L to 1L).forEach { (me, other) ->
+            given(connectService.listConnections(me)).willReturn(
+                listOf(
+                    ConnectionResDto(
+                        id = 1L,
+                        counterpartMemberId = other,
+                        relationType = RelationType.PARENT,
+                        canShareDaily = true,
+                        parentMemberId = 2L,
+                        displayName = "가족",
+                    ),
+                ),
+            )
+        }
+        return transactionalProxy<ParentQuestionService>(
+            ParentQuestionServiceImpl(
+                parentQuestionRepository = questions,
+                connectService = connectService,
+                chatService = chatService,
+                familyRecipeService = familyRecipeService,
+                notificationService = notifications,
+                memberService = memberService,
+                transactionTemplate = TransactionTemplate(saveTransactionManager),
+            ),
+            transactionManager,
+        )
     }
 }
