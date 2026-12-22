@@ -21,14 +21,17 @@ class MemberServiceImpl(
         reqDto: UpdateMemberReqDto,
     ): MemberResDto {
         val member = findMember(memberId)
-        val trimmed = reqDto.displayName.trim()
-        if (trimmed.isEmpty()) {
-            throw ExpectedException("표시 이름은 필수입니다.", HttpStatus.BAD_REQUEST)
+        reqDto.displayName?.let { raw ->
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) {
+                throw ExpectedException("표시 이름은 필수입니다.", HttpStatus.BAD_REQUEST)
+            }
+            if (trimmed.length > MAX_DISPLAY_NAME_LENGTH) {
+                throw ExpectedException("표시 이름은 ${MAX_DISPLAY_NAME_LENGTH}자 이하여야 합니다.", HttpStatus.BAD_REQUEST)
+            }
+            member.nickname = trimmed
         }
-        if (trimmed.length > MAX_DISPLAY_NAME_LENGTH) {
-            throw ExpectedException("표시 이름은 ${MAX_DISPLAY_NAME_LENGTH}자 이하여야 합니다.", HttpStatus.BAD_REQUEST)
-        }
-        member.nickname = trimmed
+        reqDto.language?.let { member.language = it }
         return member.toResDto()
     }
 
@@ -38,6 +41,9 @@ class MemberServiceImpl(
         member.completeOnboarding(Instant.now())
         return member.toResDto()
     }
+
+    override fun findLanguage(memberId: Long): MemberLanguage =
+        memberRepository.findById(memberId).map { it.language }.orElse(MemberLanguage.KO)
 
     override fun findDisplayName(memberId: Long): String? = memberRepository.findById(memberId).map { it.nickname }.orElse(null)
 
