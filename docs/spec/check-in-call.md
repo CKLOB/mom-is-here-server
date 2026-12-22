@@ -19,11 +19,13 @@
   - `EVERY_OTHER_DAY`: 2일 이상
   - `WEEKLY`: 7일 이상
 - **방해 금지·미루기 존중**: 현재 시각이 `snoozeUntil` 이전이거나 `quietHoursStart ~ quietHoursEnd` 안이면 발신하지 않는다.
-- **하루 1회 초과 금지**: DB에 `(member_id, scheduled_date)` 유일 제약을 두어 어떤 경우에도 하루에 한 번을 넘기지 않는다.
+- **하루 1회 초과 금지**: DB에 `(member_id, scheduled_date)` 유일 제약을 두어 정기 발신은 어떤 경우에도 하루에 한 번을 넘기지 않는다. QA용 테스트 발신(4-5)만 오늘 기록을 바꿔 다시 건다.
 - **수신 가능 기기**: `IOS_VOIP` 또는 `ANDROID` 토큰이 하나도 없는 회원은 발신하지 않는다.
 - **미응답(`MISSED`) 및 재시도 정책**:
   - 발신(`REQUESTED`) 후 `CHECK_IN_CALL_RING_TIMEOUT_SECONDS`(기본 `60`초) 동안 수락·거절이 없으면 스케줄러가 `MISSED`로 전환한다.
   - **재시도는 하지 않는다.** 거절(`DECLINED`) 또는 부재중(`MISSED`)이 되어도 당일 다시 걸지 않으며, 다음 발신은 설정된 주기에 따른다.
+  - `MISSED`가 된 뒤에도 `CHECK_IN_CALL_LATE_ACCEPT_SECONDS`(기본 `300`초) 동안은 수락할 수 있다 (4-4, 이슈 #194). 앱이 꺼진 iOS 기기는 잠금 화면에서 받아도 앱을 열어야 통화를 시작할 수 있기 때문이다.
+- **동시 처리**: 수락, 거절, `MISSED` 전환은 기록 행을 잠그고(`SELECT ... FOR UPDATE`) 상태를 확인한다. 먼저 끝난 처리가 남고, 한 안부 전화로 통화가 두 개 열리지 않는다.
 
 ## 3. 디바이스 토큰 및 푸시 발송 채널
 
@@ -121,6 +123,33 @@
 
 - `checkInCallId`가 지정된 경우:
   - 본인 소유가 아니거나 존재하지 않으면 `404 Not Found`.
-  - 상태가 `REQUESTED`가 아니면 `409 Conflict`.
+  - 상태가 `REQUESTED`이거나, `MISSED`가 된 시각(`respondedAt`)부터 `CHECK_IN_CALL_LATE_ACCEPT_SECONDS`(기본 `300`초)까지면 수락한다. 정확히 300초인 시각도 허용한다.
+  - 그 밖의 경우(`ACCEPTED`, `DECLINED`, 허용 시간이 지난 `MISSED`)는 `409 Conflict`.
   - 통화 생성·티켓 발급과 같은 트랜잭션에서 `status`를 `ACCEPTED`로 바꾸고 `aiCallId`를 연결한다. 티켓 발급이 실패하면(`503`) 상태 변경도 롤백된다.
   - 티켓에 선택 클레임 `checkIn: true`를 넣어 AI 서비스에 안부 전화임을 알린다. `checkInCallId`가 없으면 클레임을 넣지 않는다 (이슈 #178).
+
+### 4-5. 테스트 발신 (QA용)
+
+`POST /v1/check-in-calls/test`
+
+로그인한 본인에게 지금 바로 안부 전화를 건다. 요청 본문은 없고, 대상 회원을 받지 않는다 (이슈 #194).
+
+- 서버 환경 변수 `CHECK_IN_CALL_TEST_MEMBER_IDS`(쉼표로 구분한 회원 ID)에 있는 회원만 쓸 수 있다. 기본값은 빈 목록이다. 목록에 없으면 `404 Not Found`.
+- 켜짐 여부, 선호 시간대, 주기, 방해 금지, 미루기를 보지 않는다.
+- `IOS_VOIP` 또는 `ANDROID` 토큰이 없으면 `409 Conflict`이고, `message`로 받을 기기가 없음을 알린다. 오늘 기록은 그대로 둔다.
+- 오늘 기록이 울리는 중(`REQUESTED`이고 `CHECK_IN_CALL_RING_TIMEOUT_SECONDS` 안)이면 `409 Conflict`. 같은 순간에 다른 발신이 먼저 저장돼도 `409`다.
+- 그 밖의 오늘 기록은 지우고 새 `id`로 만든다. 지운 `id`로 수락·거절하면 `404`다. 지난 날짜의 기록과 다른 회원의 기록은 건드리지 않는다.
+- 푸시 채널과 페이로드는 정기 발신과 같다(3절). 테스트 발신도 오늘 기록이므로, 그날 정기 발신은 다시 걸지 않고 주기 계산에도 들어간다.
+- `201 Created`는 발송을 시도했다는 뜻이다. FCM·APNs의 발송 실패는 정기 발신과 같이 서버 로그에만 남는다.
+
+응답 `201 Created`
+
+```json
+{
+  "id": 43,
+  "status": "REQUESTED",
+  "scheduledAt": "2026-12-21T05:20:00Z",
+  "aiCallId": null,
+  "respondedAt": null
+}
+```

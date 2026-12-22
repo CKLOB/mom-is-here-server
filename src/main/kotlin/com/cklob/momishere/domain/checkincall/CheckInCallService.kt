@@ -17,7 +17,7 @@ interface CheckInCallService {
         checkInCallId: Long,
     ): CheckInCallResDto
 
-    /** 본인의 응답 대기(REQUESTED) 안부 전화 요청을 수락하고 생성된 AI 통화 ID를 연결한다. */
+    /** 본인의 응답 대기(REQUESTED) 또는 방금 놓친(MISSED) 안부 전화 요청을 수락하고 생성된 AI 통화 ID를 연결한다. */
     fun accept(
         memberId: Long,
         checkInCallId: Long,
@@ -26,6 +26,12 @@ interface CheckInCallService {
 
     /** 예정 시각이 도래한 활성 회원에게 안부 전화 푸시를 발송하고, 발송 건수를 반환한다. */
     fun dispatchDueCheckInCalls(clock: Clock = Clock.systemDefaultZone()): Int
+
+    /** 허용 목록에 있는 회원 본인에게 설정과 오늘 기록에 상관없이 지금 바로 건다. 오늘 기록은 새 기록으로 바꾼다. */
+    fun dispatchTestCheckInCall(
+        memberId: Long,
+        clock: Clock = Clock.systemDefaultZone(),
+    ): CheckInCallResDto
 
     /** 응답 대기 시간이 지난 요청을 MISSED로 전환하고, 전환 건수를 반환한다. */
     fun markMissedCheckInCalls(now: Instant = Instant.now()): Int
