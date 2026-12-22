@@ -18,6 +18,7 @@ services:
     image: ghcr.io/cklob/mom-is-here-server:latest
     env_file: .env
     environment:
+      TZ: Asia/Seoul
       AI_BASE_URL: http://ai:8000
       REDIS_HOST: redis
       FCM_CREDENTIALS_BASE64: ${FCM_CREDENTIALS_BASE64:-}
