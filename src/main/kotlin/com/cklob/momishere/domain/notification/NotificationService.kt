@@ -25,7 +25,7 @@ interface NotificationService {
         token: String,
     )
 
-    /** 끄기·미루기·조용한 시간·중복·일일 한도를 모두 통과해야 실제로 보낸다. 문구는 AI 서비스가 만들고, 실패하면 템플릿 문구를 쓴다. */
+    /** 끄기·미루기·조용한 시간·중복·일일 한도를 모두 통과해야 실제로 보낸다. 문구는 AI 서비스가 만들고, 실패하면 템플릿 문구를 쓴다. 미루기·조용한 시간이면 기록 없이 건너뛰어 다음 실행이 보낸다. */
     fun sendNagging(
         memberId: Long,
         activityKey: String,
