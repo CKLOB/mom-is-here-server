@@ -5,6 +5,7 @@ import com.sun.net.httpserver.HttpServer
 import org.mockito.BDDMockito.given
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.never
+import org.mockito.Mockito.times
 import org.mockito.Mockito.verify
 import org.springframework.data.redis.core.StringRedisTemplate
 import org.springframework.data.redis.core.ValueOperations
@@ -13,6 +14,7 @@ import java.net.InetSocketAddress
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
+import java.time.ZoneId
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -63,6 +65,7 @@ class KmaWeatherProviderTest {
     private fun provider(
         serviceKey: String = "test+key/with=chars",
         readTimeout: Duration = Duration.ofSeconds(5),
+        clock: Clock = fixedClock,
     ) = KmaWeatherProvider(
         builder = RestClient.builder(),
         properties =
@@ -74,7 +77,7 @@ class KmaWeatherProviderTest {
             ),
         redis = redis,
         objectMapper = objectMapper,
-        clock = fixedClock,
+        clock = clock,
     )
 
     private val successBody =
@@ -214,5 +217,69 @@ class KmaWeatherProviderTest {
         respond(200, successBody, delay = Duration.ofMillis(300))
 
         assertNull(provider(readTimeout = Duration.ofMillis(50)).getForecast("11"))
+    }
+
+    @Test
+    fun `제공자가 실패하면 1분 동안 그 지역은 다시 부르지 않고 1분 뒤에 다시 부른다`() {
+        respond(500, "internal error")
+        val clock = MutableClock(fixedClock.instant())
+        val provider = provider(clock = clock)
+
+        assertNull(provider.getForecast("11"))
+        clock.now += Duration.ofSeconds(59)
+        assertNull(provider.getForecast("서울"))
+        assertEquals(1, requestCount.get())
+
+        assertNull(provider.getForecast("서울 마포구"))
+        assertEquals(2, requestCount.get())
+
+        clock.now += Duration.ofSeconds(1)
+        assertNull(provider.getForecast("11"))
+        assertEquals(3, requestCount.get())
+    }
+
+    @Test
+    fun `지원하지 않는 지역은 실패로 기억하지 않아 다른 지역 조회에 영향이 없다`() {
+        respond(200, successBody)
+        val provider = provider()
+
+        assertNull(provider.getForecast("UNKNOWN"))
+
+        assertEquals(4.5, provider.getForecast("11")?.temperatureCelsius)
+    }
+
+    @Test
+    fun `실패를 기억하는 동안에도 Redis에 성공 예보가 있으면 그것을 돌려준다`() {
+        respond(500, "internal error")
+        val provider = provider()
+        assertNull(provider.getForecast("11"))
+        given(values.get("weather:kma:forecast:11:2026121808"))
+            .willReturn("""{"summary":"맑음","temperatureCelsius":7.0}""")
+
+        assertEquals("맑음", provider.getForecast("11")?.summary)
+    }
+
+    @Test
+    fun `Redis가 죽어도 제공자 실패를 기억하고 실패 때 Redis에 쓰지 않는다`() {
+        respond(500, "internal error")
+        given(redis.opsForValue()).willThrow(RuntimeException("redis down"))
+        val provider = provider()
+
+        assertNull(provider.getForecast("11"))
+        assertNull(provider.getForecast("11"))
+
+        assertEquals(1, requestCount.get())
+        // 요청마다 캐시 조회 한 번뿐이다. 실패를 Redis에 쓰면 장애 때 Redis 타임아웃을 한 번 더 기다린다.
+        verify(redis, times(2)).opsForValue()
+    }
+
+    private class MutableClock(
+        var now: Instant,
+    ) : Clock() {
+        override fun instant(): Instant = now
+
+        override fun getZone(): ZoneId = KMA_ZONE
+
+        override fun withZone(zone: ZoneId): Clock = this
     }
 }
