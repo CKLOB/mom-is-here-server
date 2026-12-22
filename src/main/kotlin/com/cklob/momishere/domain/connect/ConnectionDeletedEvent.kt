@@ -4,4 +4,6 @@ package com.cklob.momishere.domain.connect
 data class ConnectionDeletedEvent(
     val memberLowId: Long,
     val memberHighId: Long,
+    val parentId: Long? = null,
+    val childId: Long? = null,
 )

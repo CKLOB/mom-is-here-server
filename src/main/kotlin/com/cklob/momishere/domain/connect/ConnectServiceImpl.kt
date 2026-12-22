@@ -102,7 +102,16 @@ class ConnectServiceImpl(
     ) {
         val connection = findOwnedConnection(memberId, connectionId)
         connectionRepository.delete(connection)
-        eventPublisher.publishEvent(ConnectionDeletedEvent(connection.memberLowId, connection.memberHighId))
+        val parentId = connection.parentMemberId
+        val childId = parentId?.let { connection.counterpartOf(it) }
+        eventPublisher.publishEvent(
+            ConnectionDeletedEvent(
+                memberLowId = connection.memberLowId,
+                memberHighId = connection.memberHighId,
+                parentId = parentId,
+                childId = childId,
+            ),
+        )
     }
 
     override fun getInvitePageStatus(code: String): InvitePageStatus = resolveInvitePageStatus(connectionInviteRepository.findByCode(code))

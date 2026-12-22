@@ -1,6 +1,8 @@
 package com.cklob.momishere.domain.ai.clone
 
+import com.cklob.momishere.domain.auth.MemberWithdrawnEvent
 import com.cklob.momishere.domain.connect.ConnectService
+import com.cklob.momishere.domain.connect.ConnectionDeletedEvent
 import com.cklob.momishere.domain.connect.RelationType
 import com.cklob.momishere.domain.connect.isCounterpartParent
 import com.cklob.momishere.domain.consent.ConsentService
@@ -9,6 +11,7 @@ import com.cklob.momishere.global.ai.AiServiceClient
 import com.cklob.momishere.global.ai.client.apis.CloneApi
 import com.cklob.momishere.global.ai.client.models.ProfileDraftRequest
 import com.cklob.momishere.global.exception.ExpectedException
+import org.springframework.context.event.EventListener
 import org.springframework.data.repository.findByIdOrNull
 import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
@@ -142,6 +145,36 @@ class CloneServiceImpl(
                     it.counterpartMemberId == clone.parentId && it.relationType == RelationType.PARENT
                 }
         return if (usable) UsableClone(clone.parentId, clone.parentLabel, clone.approvedProfile) else null
+    }
+
+    /** 연결을 끊으면 그 부모-자녀 쌍의 클론과 인터뷰 답변·프로필을 모두 지운다. */
+    @EventListener
+    @Transactional
+    fun onConnectionDeleted(event: ConnectionDeletedEvent) {
+        val clones =
+            if (event.parentId != null && event.childId != null) {
+                parentCloneRepository.findAllByChildIdAndParentId(event.childId, event.parentId)
+            } else {
+                val pair = listOf(event.memberLowId, event.memberHighId)
+                parentCloneRepository.findAllByChildIdInAndParentIdIn(pair, pair)
+            }
+        deleteClones(clones)
+    }
+
+    /** 회원 탈퇴 시 본인이 자녀나 부모로 참여한 클론과 인터뷰 답변을 모두 지운다. */
+    @EventListener
+    @Transactional
+    fun onMemberWithdrawn(event: MemberWithdrawnEvent) {
+        deleteClones(parentCloneRepository.findAllByChildIdOrParentIdOrderByIdDesc(event.memberId, event.memberId))
+    }
+
+    private fun deleteClones(clones: List<ParentClone>) {
+        if (clones.isEmpty()) return
+        val cloneIds = clones.mapNotNull { it.id }
+        if (cloneIds.isNotEmpty()) {
+            cloneInterviewAnswerRepository.deleteAllByCloneIdIn(cloneIds)
+        }
+        parentCloneRepository.deleteAll(clones)
     }
 
     // 참여하지 않은 클론은 있는지도 드러내지 않도록 404로 응답한다.

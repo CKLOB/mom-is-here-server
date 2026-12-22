@@ -5,6 +5,7 @@ import org.mockito.ArgumentMatchers.any
 import org.mockito.ArgumentMatchers.anyString
 import org.mockito.BDDMockito.given
 import org.mockito.Mockito.mock
+import org.mockito.Mockito.verify
 import org.springframework.context.ApplicationEventPublisher
 import java.time.Instant
 import java.util.Optional
@@ -128,5 +129,57 @@ class ConnectServiceImplTest {
 
         assertEquals(false, result.canShareDaily)
         assertEquals("김영희", result.displayName)
+    }
+
+    @Test
+    fun `부모 연결을 끊으면 parentId와 childId를 담은 ConnectionDeletedEvent를 발행한다`() {
+        val connection =
+            Connection(
+                memberLowId = 1L,
+                memberHighId = 2L,
+                relationType = RelationType.PARENT,
+                parentMemberId = 2L,
+                canShareDaily = true,
+                id = 10L,
+            )
+        given(connectionRepository.findById(10L)).willReturn(Optional.of(connection))
+
+        service.disconnect(memberId = 2L, connectionId = 10L)
+
+        verify(connectionRepository).delete(connection)
+        verify(eventPublisher).publishEvent(
+            ConnectionDeletedEvent(
+                memberLowId = 1L,
+                memberHighId = 2L,
+                parentId = 2L,
+                childId = 1L,
+            ),
+        )
+    }
+
+    @Test
+    fun `부모 관계가 아닌 연결을 끊으면 parentId와 childId는 null로 발행한다`() {
+        val connection =
+            Connection(
+                memberLowId = 1L,
+                memberHighId = 3L,
+                relationType = RelationType.SIBLING,
+                parentMemberId = null,
+                canShareDaily = true,
+                id = 11L,
+            )
+        given(connectionRepository.findById(11L)).willReturn(Optional.of(connection))
+
+        service.disconnect(memberId = 1L, connectionId = 11L)
+
+        verify(connectionRepository).delete(connection)
+        verify(eventPublisher).publishEvent(
+            ConnectionDeletedEvent(
+                memberLowId = 1L,
+                memberHighId = 3L,
+                parentId = null,
+                childId = null,
+            ),
+        )
     }
 }
