@@ -30,12 +30,13 @@ class FcmPushSender(
         platform: Platform,
         title: String,
         body: String,
+        data: Map<String, String>,
     ) {
         if (platform != Platform.ANDROID) {
             log.warn("Ignoring {} token in FcmPushSender.send", platform)
             return
         }
-        val message = buildMessage(token, platform, title, body)
+        val message = buildMessage(token, platform, title, body, data)
         sendWithRetry(token, platform, message)
     }
 
@@ -103,6 +104,7 @@ class FcmPushSender(
         platform: Platform,
         title: String,
         body: String,
+        data: Map<String, String>,
     ): Message {
         val builder =
             Message
@@ -114,7 +116,7 @@ class FcmPushSender(
                         .setTitle(title)
                         .setBody(body)
                         .build(),
-                )
+                ).putAllData(data)
         if (platform != Platform.ANDROID) {
             throw IllegalArgumentException("$platform tokens must be sent via APNs")
         }

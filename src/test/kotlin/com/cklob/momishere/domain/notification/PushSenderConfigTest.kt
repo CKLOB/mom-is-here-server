@@ -57,14 +57,15 @@ class PushSenderConfigTest {
         val apnsDelegate = mock(VoipPushSender::class.java)
         val router = PlatformRoutingPushSender(fcmDelegate, apnsDelegate)
 
-        router.send("android-tok", Platform.ANDROID, "엄빠", "안드로이드 알림")
+        val data = mapOf("notificationId" to "42")
+        router.send("android-tok", Platform.ANDROID, "엄빠", "안드로이드 알림", data)
         router.sendData("android-tok", Platform.ANDROID, mapOf("type" to "CHECK_IN_CALL"))
-        router.send("ios-tok", Platform.IOS, "엄빠", "iOS 알림")
+        router.send("ios-tok", Platform.IOS, "엄빠", "iOS 알림", data)
         router.sendData("voip-tok", Platform.IOS_VOIP, mapOf("type" to "CHECK_IN_CALL"))
 
-        verify(fcmDelegate).send("android-tok", Platform.ANDROID, "엄빠", "안드로이드 알림")
+        verify(fcmDelegate).send("android-tok", Platform.ANDROID, "엄빠", "안드로이드 알림", data)
         verify(fcmDelegate).sendData("android-tok", Platform.ANDROID, mapOf("type" to "CHECK_IN_CALL"))
-        verify(apnsDelegate).sendAlert("ios-tok", "엄빠", "iOS 알림")
+        verify(apnsDelegate).sendAlert("ios-tok", "엄빠", "iOS 알림", data)
         verify(apnsDelegate).sendVoip("voip-tok", mapOf("type" to "CHECK_IN_CALL"))
     }
 

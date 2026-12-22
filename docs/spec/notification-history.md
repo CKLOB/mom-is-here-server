@@ -35,11 +35,31 @@
   - 생활 케어 잔소리(`CARE`): `"/routines"`
   - 가족 질문 등록·답변(`FAMILY`): `"/family/questions/{questionId}"`
 
-## 4. API
+## 4. 푸시 data
+
+알림 이력을 저장하고 보내는 모든 푸시(`sendNagging`, `sendNotice`)는 제목·내용과 함께 아래 값을 보낸다 (이슈 #172). 앱은 이 값으로 화면을 열고 해당 알림을 읽음 처리한다.
+
+| 키 | 필수 | 값 |
+| --- | --- | --- |
+| `notificationId` | O | 저장한 알림 이력의 `id`. **문자열**이다 (예: `"42"`). 읽음 처리 API의 `{id}`에 쓴다. |
+| `deepLink` | | 알림 이력의 `deepLink` (예: `"/family/questions/7"`). 이력 값이 `null`이면 키를 생략한다. |
+
+- Android(FCM): `notification` 메시지에 `data`로 함께 보낸다.
+- iOS(APNs alert): payload의 `aps` 바깥 최상위 custom key로 보낸다.
+
+```json
+{
+  "aps": { "alert": { "title": "엄빠", "body": "부모님이 질문에 답했어요." }, "sound": "default" },
+  "notificationId": "42",
+  "deepLink": "/family/questions/7"
+}
+```
+
+## 5. API
 
 모든 엔드포인트는 인증(`Authorization: Bearer <accessToken>`)이 필요하며, 로그인한 회원 본인의 알림만 대상으로 한다. 오류 응답 형식은 `{ "status": 404, "message": "..." }`이다.
 
-### 4-1. 알림 목록 조회
+### 5-1. 알림 목록 조회
 
 `GET /v1/notifications?cursor={id}&size={size}`
 
@@ -71,7 +91,7 @@
 - 최신순(`id DESC`)으로 정렬한다.
 - 마지막 페이지이면 `hasNext`는 `false`, `nextCursor`는 `null`이다.
 
-### 4-2. 안 읽은 알림 수 조회
+### 5-2. 안 읽은 알림 수 조회
 
 `GET /v1/notifications/unread-count`
 
@@ -83,7 +103,7 @@
 }
 ```
 
-### 4-3. 알림 한 건 읽음 처리
+### 5-3. 알림 한 건 읽음 처리
 
 `PATCH /v1/notifications/{id}/read`
 
@@ -104,7 +124,7 @@
 }
 ```
 
-### 4-4. 알림 전체 읽음 처리
+### 5-4. 알림 전체 읽음 처리
 
 `POST /v1/notifications/read-all`
 
@@ -118,11 +138,11 @@
 }
 ```
 
-## 5. 알림 설정 API (종류별 받기)
+## 6. 알림 설정 API (종류별 받기)
 
 이슈 #161에서 알림 종류별 받기 설정(`careEnabled`, `familyEnabled`)이 추가되었다.
 
-### 5-1. 알림 설정 조회
+### 6-1. 알림 설정 조회
 
 `GET /v1/notifications/settings`
 
@@ -142,7 +162,7 @@
 
 - 설정이 아직 없는 회원은 기본값(`enabled = true`, `intensity = MEDIUM`, `careEnabled = true`, `familyEnabled = true`)으로 반환한다.
 
-### 5-2. 알림 설정 변경
+### 6-2. 알림 설정 변경
 
 `PUT /v1/notifications/settings`
 
