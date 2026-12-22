@@ -16,6 +16,7 @@ import org.mockito.Mockito.anyLong
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.never
 import org.mockito.Mockito.verify
+import org.mockito.Mockito.verifyNoInteractions
 import org.springframework.data.domain.PageRequest
 import org.springframework.http.HttpStatus
 import org.springframework.web.client.RestClient
@@ -34,7 +35,23 @@ class NotificationServiceImplTest {
     private val settingRepository = mock(NotificationSettingRepository::class.java)
     private val deviceTokenRepository = mock(DeviceTokenRepository::class.java)
     private val sentRepository = mock(SentNotificationRepository::class.java)
-    private val historyRepository = mock(NotificationHistoryRepository::class.java)
+
+    // DB처럼 저장할 때 id를 붙여 돌려준다.
+    private val historyRepository =
+        mock(NotificationHistoryRepository::class.java).apply {
+            given(save(anyHistory())).willAnswer {
+                val saved = it.getArgument<NotificationHistory>(0)
+                NotificationHistory(
+                    memberId = saved.memberId,
+                    kind = saved.kind,
+                    title = saved.title,
+                    body = saved.body,
+                    deepLink = saved.deepLink,
+                    createdAt = saved.createdAt,
+                    id = 77L,
+                )
+            }
+        }
     private val pushSender = mock(PushSender::class.java)
     private val styleService = mock(AiStyleService::class.java)
     private val memberService =
@@ -68,7 +85,7 @@ class NotificationServiceImplTest {
         service.sendNagging(1L, "빨래", 2)
 
         val expectedBody = buildNaggingMessage("빨래", NotificationIntensity.MEDIUM)
-        verify(pushSender).send("t", Platform.IOS, "엄빠", expectedBody)
+        verify(pushSender).send("t", Platform.IOS, "엄빠", expectedBody, pushData("/routines"))
 
         val captor = ArgumentCaptor.forClass(NotificationHistory::class.java)
         verify(historyRepository).save(captureHistory(captor))
@@ -94,7 +111,7 @@ class NotificationServiceImplTest {
 
         verify(historyRepository).save(anyHistory())
         verify(sentRepository).save(anySent())
-        verify(pushSender, never()).send(anyString(), anyPlatform(), anyString(), anyString())
+        verifyNoInteractions(pushSender)
     }
 
     @Test
@@ -111,7 +128,7 @@ class NotificationServiceImplTest {
         service.sendNagging(1L, "설거지", 0)
 
         verify(historyRepository).save(anyHistory())
-        verify(pushSender, never()).send(anyString(), anyPlatform(), anyString(), anyString())
+        verifyNoInteractions(pushSender)
     }
 
     @Test
@@ -121,7 +138,7 @@ class NotificationServiceImplTest {
         service.sendNagging(1L, "빨래", 1)
 
         verify(historyRepository, never()).save(anyHistory())
-        verify(pushSender, never()).send(anyString(), anyPlatform(), anyString(), anyString())
+        verifyNoInteractions(pushSender)
     }
 
     @Test
@@ -173,7 +190,24 @@ class NotificationServiceImplTest {
         assertEquals(2L, captor.value.memberId)
         assertEquals(NotificationKind.FAMILY, captor.value.kind)
         assertEquals("/family/questions/9", captor.value.deepLink)
-        verify(pushSender).send("tok", Platform.ANDROID, "엄빠", "부모님이 질문에 답했어요.")
+        verify(pushSender).send(
+            "tok",
+            Platform.ANDROID,
+            "엄빠",
+            "부모님이 질문에 답했어요.",
+            pushData("/family/questions/9"),
+        )
+    }
+
+    @Test
+    fun `딥링크가 없는 알림은 푸시 data에 notificationId만 넣는다`() {
+        given(
+            deviceTokenRepository.findAllByMemberIdAndPlatformIn(2L, listOf(Platform.ANDROID, Platform.IOS)),
+        ).willReturn(listOf(DeviceToken(memberId = 2L, token = "tok", platform = Platform.IOS)))
+
+        service.sendNotice(2L, "엄빠", "안녕", NotificationKind.FAMILY, null)
+
+        verify(pushSender).send("tok", Platform.IOS, "엄빠", "안녕", mapOf("notificationId" to "77"))
     }
 
     @Test
@@ -185,7 +219,7 @@ class NotificationServiceImplTest {
         service.sendNotice(2L, "엄빠", "질문이 도착했어요.", NotificationKind.FAMILY, "/family/questions/1")
 
         verify(historyRepository).save(anyHistory())
-        verify(pushSender, never()).send(anyString(), anyPlatform(), anyString(), anyString())
+        verifyNoInteractions(pushSender)
     }
 
     @Test
@@ -386,7 +420,7 @@ class NotificationServiceImplTest {
 
         verify(deviceTokenRepository).findAllByMemberIdAndPlatformIn(3L, listOf(Platform.ANDROID, Platform.IOS))
         verify(deviceTokenRepository, never()).findAllByMemberId(3L)
-        verify(pushSender, never()).send(anyString(), anyPlatform(), anyString(), anyString())
+        verifyNoInteractions(pushSender)
     }
 
     @Test
@@ -402,7 +436,7 @@ class NotificationServiceImplTest {
         verify(historyRepository).save(captureHistory(captor))
         assertEquals(NotificationKind.CARE, captor.value.kind)
         verify(sentRepository).save(anySent())
-        verify(pushSender, never()).send(anyString(), anyPlatform(), anyString(), anyString())
+        verifyNoInteractions(pushSender)
     }
 
     @Test
@@ -416,7 +450,7 @@ class NotificationServiceImplTest {
         val captor = ArgumentCaptor.forClass(NotificationHistory::class.java)
         verify(historyRepository).save(captureHistory(captor))
         assertEquals(NotificationKind.FAMILY, captor.value.kind)
-        verify(pushSender, never()).send(anyString(), anyPlatform(), anyString(), anyString())
+        verifyNoInteractions(pushSender)
     }
 
     @Test
@@ -432,7 +466,7 @@ class NotificationServiceImplTest {
         service.sendNagging(1L, "설거지", 0)
 
         verify(historyRepository).save(anyHistory())
-        verify(pushSender).send("tok", Platform.IOS, "엄빠", buildNaggingMessage("설거지", NotificationIntensity.MEDIUM))
+        verify(pushSender).send("tok", Platform.IOS, "엄빠", buildNaggingMessage("설거지", NotificationIntensity.MEDIUM), pushData("/routines"))
     }
 
     @Test
@@ -447,7 +481,13 @@ class NotificationServiceImplTest {
         service.sendNotice(2L, "엄빠", "자녀가 질문을 보냈어요.", NotificationKind.FAMILY, "/family/questions/5")
 
         verify(historyRepository).save(anyHistory())
-        verify(pushSender).send("tok", Platform.ANDROID, "엄빠", "자녀가 질문을 보냈어요.")
+        verify(pushSender).send(
+            "tok",
+            Platform.ANDROID,
+            "엄빠",
+            "자녀가 질문을 보냈어요.",
+            pushData("/family/questions/5"),
+        )
     }
 
     @Test
@@ -531,7 +571,7 @@ class NotificationServiceImplTest {
         service.sendNagging(1L, "洗濯", 2)
 
         val expectedBody = buildNaggingMessage("洗濯", NotificationIntensity.MEDIUM, MemberLanguage.JA)
-        verify(pushSender).send("tok-ja", Platform.IOS, "ママ来た", expectedBody)
+        verify(pushSender).send("tok-ja", Platform.IOS, "ママ来た", expectedBody, pushData("/routines"))
         val captor = ArgumentCaptor.forClass(NotificationHistory::class.java)
         verify(historyRepository).save(captureHistory(captor))
         assertEquals("ママ来た", captor.value.title)
@@ -580,7 +620,7 @@ class NotificationServiceImplTest {
             svc.sendNagging(1L, "laundry", 1)
 
             assertTrue(capturedBody!!.contains("\"language\":\"en\""))
-            verify(pushSender).send("tok-en", Platform.ANDROID, "Mom Is Here", "Time to do laundry!")
+            verify(pushSender).send("tok-en", Platform.ANDROID, "Mom Is Here", "Time to do laundry!", pushData("/routines"))
         } finally {
             server.stop(0)
         }
@@ -594,11 +634,6 @@ class NotificationServiceImplTest {
     private fun anyDeviceToken(): DeviceToken {
         any(DeviceToken::class.java)
         return DeviceToken(memberId = 0L, token = "", platform = Platform.IOS)
-    }
-
-    private fun anyPlatform(): Platform {
-        any(Platform::class.java)
-        return Platform.IOS
     }
 
     private fun anyInstant(): Instant {
@@ -625,4 +660,6 @@ class NotificationServiceImplTest {
         captor.capture()
         return Instant.EPOCH
     }
+
+    private fun pushData(deepLink: String) = mapOf("notificationId" to "77", "deepLink" to deepLink)
 }

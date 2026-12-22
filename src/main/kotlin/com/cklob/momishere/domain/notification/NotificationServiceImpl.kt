@@ -116,19 +116,20 @@ class NotificationServiceImpl(
         val language = memberService.findLanguage(memberId)
         val title = defaultNotificationTitle(language)
         val message = nagMessage(memberId, activityKey, overdueDays, setting.intensity, language)
-        notificationHistoryRepository.save(
-            NotificationHistory(
-                memberId = memberId,
-                kind = NotificationKind.CARE,
-                title = title,
-                body = message,
-                deepLink = NAGGING_DEEP_LINK,
-                createdAt = now,
-            ),
-        )
+        val history =
+            notificationHistoryRepository.save(
+                NotificationHistory(
+                    memberId = memberId,
+                    kind = NotificationKind.CARE,
+                    title = title,
+                    body = message,
+                    deepLink = NAGGING_DEEP_LINK,
+                    createdAt = now,
+                ),
+            )
         sentNotificationRepository.save(SentNotification(memberId = memberId, dedupKey = dedupKey, sentAt = now))
 
-        sendPushIfAllowed(memberId, setting, NotificationKind.CARE, title, message, now)
+        sendPushIfAllowed(setting, history, now)
     }
 
     @Transactional
@@ -142,17 +143,18 @@ class NotificationServiceImpl(
         val setting = notificationSettingRepository.findByMemberId(memberId)
         if (setting?.enabled == false) return
         val now = Instant.now()
-        notificationHistoryRepository.save(
-            NotificationHistory(
-                memberId = memberId,
-                kind = kind,
-                title = title,
-                body = body,
-                deepLink = deepLink,
-                createdAt = now,
-            ),
-        )
-        sendPushIfAllowed(memberId, setting, kind, title, body, now)
+        val history =
+            notificationHistoryRepository.save(
+                NotificationHistory(
+                    memberId = memberId,
+                    kind = kind,
+                    title = title,
+                    body = body,
+                    deepLink = deepLink,
+                    createdAt = now,
+                ),
+            )
+        sendPushIfAllowed(setting, history, now)
     }
 
     override fun listNotifications(
@@ -214,16 +216,18 @@ class NotificationServiceImpl(
     }
 
     private fun sendPushIfAllowed(
-        memberId: Long,
         setting: NotificationSetting?,
-        kind: NotificationKind,
-        title: String,
-        body: String,
+        history: NotificationHistory,
         now: Instant,
     ) {
-        if (isPushSuppressed(setting, kind, now)) return
-        deviceTokenRepository.findAllByMemberIdAndPlatformIn(memberId, STANDARD_PUSH_PLATFORMS).forEach {
-            pushSender.send(it.token, it.platform, title, body)
+        if (isPushSuppressed(setting, history.kind, now)) return
+        val data =
+            buildMap {
+                put("notificationId", history.id!!.toString())
+                history.deepLink?.let { put("deepLink", it) }
+            }
+        deviceTokenRepository.findAllByMemberIdAndPlatformIn(history.memberId, STANDARD_PUSH_PLATFORMS).forEach {
+            pushSender.send(it.token, it.platform, history.title, history.body, data)
         }
     }
 

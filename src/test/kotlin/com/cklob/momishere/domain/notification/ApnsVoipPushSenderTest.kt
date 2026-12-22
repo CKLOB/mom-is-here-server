@@ -142,7 +142,7 @@ class ApnsVoipPushSenderTest {
                 token = "ios-apns-token",
                 title = "엄빠",
                 body = "설거지 했니?",
-                data = mapOf("deepLink" to "/routines", "aps" to "ignored"),
+                data = mapOf("deepLink" to "/routines", "notificationId" to "42", "aps" to "ignored"),
             )
 
         assertEquals("https://api.sandbox.push.apple.com/3/device/ios-apns-token", request.uri().toString())
@@ -167,6 +167,15 @@ class ApnsVoipPushSenderTest {
         assertEquals("설거지 했니?", json["aps"]["alert"]["body"].asText())
         assertEquals("default", json["aps"]["sound"].asText())
         assertEquals("/routines", json["deepLink"].asText())
+        assertEquals("42", json["notificationId"].asText())
+    }
+
+    @Test
+    fun `deepLink가 없으면 APNs 본문에도 deepLink 키가 없다`() {
+        val request = sender().buildAlertRequest("tok", "엄빠", "안녕", mapOf("notificationId" to "42"))
+
+        val json = objectMapper.readTree(request.bodyAsString())
+        assertEquals(setOf("aps", "notificationId"), json.fieldNames().asSequence().toSet())
     }
 
     @Test

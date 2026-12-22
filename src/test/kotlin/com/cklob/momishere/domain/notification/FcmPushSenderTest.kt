@@ -13,6 +13,7 @@ import org.mockito.Mockito.verify
 import org.mockito.Mockito.verifyNoInteractions
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 
 class FcmPushSenderTest {
     private val firebaseMessaging = mock(FirebaseMessaging::class.java)
@@ -44,6 +45,16 @@ class FcmPushSenderTest {
 
         verify(firebaseMessaging, times(1)).send(any(Message::class.java))
         verifyNoInteractions(deviceTokenCleaner)
+    }
+
+    @Test
+    fun `Android 푸시에 알림과 함께 data를 넣는다`() {
+        val data = mapOf("notificationId" to "42", "deepLink" to "/routines")
+
+        val message = sender().buildMessage("android-token", Platform.ANDROID, "엄빠", "안녕", data)
+
+        assertEquals(data, message.field("data"))
+        assertNotNull(message.field("notification"))
     }
 
     @Test
@@ -147,4 +158,11 @@ class FcmPushSenderTest {
         verifyNoInteractions(firebaseMessaging)
         verifyNoInteractions(deviceTokenCleaner)
     }
+
+    // Message는 내용을 읽는 공개 메서드가 없다.
+    private fun Message.field(name: String): Any? =
+        Message::class.java
+            .getDeclaredField(name)
+            .apply { isAccessible = true }
+            .get(this)
 }
