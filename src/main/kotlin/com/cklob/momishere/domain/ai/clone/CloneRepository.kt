@@ -8,6 +8,16 @@ interface ParentCloneRepository : JpaRepository<ParentClone, Long> {
         parentId: Long,
     ): List<ParentClone>
 
+    fun findAllByChildIdAndParentId(
+        childId: Long,
+        parentId: Long,
+    ): List<ParentClone>
+
+    fun findAllByChildIdInAndParentIdIn(
+        childIds: Collection<Long>,
+        parentIds: Collection<Long>,
+    ): List<ParentClone>
+
     fun existsByChildIdAndParentIdAndStatusNot(
         childId: Long,
         parentId: Long,
@@ -24,4 +34,6 @@ interface CloneInterviewAnswerRepository : JpaRepository<CloneInterviewAnswer, L
     ): CloneInterviewAnswer?
 
     fun deleteAllByCloneId(cloneId: Long)
+
+    fun deleteAllByCloneIdIn(cloneIds: Collection<Long>)
 }
