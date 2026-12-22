@@ -382,6 +382,136 @@ class NotificationServiceImplTest {
         verify(pushSender, never()).send(anyString(), anyPlatform(), anyString(), anyString())
     }
 
+    @Test
+    fun `잔소리 알림을 끄면 푸시는 보내지 않지만 이력은 저장한다`() {
+        given(settingRepository.findByMemberId(1L)).willReturn(
+            NotificationSetting(memberId = 1L, careEnabled = false, familyEnabled = true),
+        )
+        given(styleService.get(GetAiStyleReqDto(1L))).willReturn(AiStyleResDto(AiStyle.GENTLE, "부드러운 안내"))
+
+        service.sendNagging(1L, "빨래", 1)
+
+        val captor = ArgumentCaptor.forClass(NotificationHistory::class.java)
+        verify(historyRepository).save(captureHistory(captor))
+        assertEquals(NotificationKind.CARE, captor.value.kind)
+        verify(sentRepository).save(anySent())
+        verify(pushSender, never()).send(anyString(), anyPlatform(), anyString(), anyString())
+    }
+
+    @Test
+    fun `가족 알림을 끄면 푸시는 보내지 않지만 이력은 저장한다`() {
+        given(settingRepository.findByMemberId(2L)).willReturn(
+            NotificationSetting(memberId = 2L, careEnabled = true, familyEnabled = false),
+        )
+
+        service.sendNotice(2L, "엄빠", "부모님이 질문에 답했어요.", NotificationKind.FAMILY, "/family/questions/3")
+
+        val captor = ArgumentCaptor.forClass(NotificationHistory::class.java)
+        verify(historyRepository).save(captureHistory(captor))
+        assertEquals(NotificationKind.FAMILY, captor.value.kind)
+        verify(pushSender, never()).send(anyString(), anyPlatform(), anyString(), anyString())
+    }
+
+    @Test
+    fun `가족 알림이 꺼져 있어도 잔소리 알림이 켜져 있으면 잔소리 푸시를 보낸다`() {
+        given(settingRepository.findByMemberId(1L)).willReturn(
+            NotificationSetting(memberId = 1L, careEnabled = true, familyEnabled = false),
+        )
+        given(styleService.get(GetAiStyleReqDto(1L))).willReturn(AiStyleResDto(AiStyle.GENTLE, "부드러운 안내"))
+        given(
+            deviceTokenRepository.findAllByMemberIdAndPlatformIn(1L, listOf(Platform.ANDROID, Platform.IOS)),
+        ).willReturn(listOf(DeviceToken(memberId = 1L, token = "tok", platform = Platform.IOS)))
+
+        service.sendNagging(1L, "설거지", 0)
+
+        verify(historyRepository).save(anyHistory())
+        verify(pushSender).send("tok", Platform.IOS, "엄빠", buildNaggingMessage("설거지", NotificationIntensity.MEDIUM))
+    }
+
+    @Test
+    fun `잔소리 알림이 꺼져 있어도 가족 알림이 켜져 있으면 가족 푸시를 보낸다`() {
+        given(settingRepository.findByMemberId(2L)).willReturn(
+            NotificationSetting(memberId = 2L, careEnabled = false, familyEnabled = true),
+        )
+        given(
+            deviceTokenRepository.findAllByMemberIdAndPlatformIn(2L, listOf(Platform.ANDROID, Platform.IOS)),
+        ).willReturn(listOf(DeviceToken(memberId = 2L, token = "tok", platform = Platform.ANDROID)))
+
+        service.sendNotice(2L, "엄빠", "자녀가 질문을 보냈어요.", NotificationKind.FAMILY, "/family/questions/5")
+
+        verify(historyRepository).save(anyHistory())
+        verify(pushSender).send("tok", Platform.ANDROID, "엄빠", "자녀가 질문을 보냈어요.")
+    }
+
+    @Test
+    fun `설정 변경 시 careEnabled와 familyEnabled를 생략하면 기존 값을 유지한다`() {
+        val existing =
+            NotificationSetting(
+                memberId = 1L,
+                enabled = true,
+                careEnabled = false,
+                familyEnabled = false,
+                intensity = NotificationIntensity.MEDIUM,
+                id = 10L,
+            )
+        given(settingRepository.findByMemberId(1L)).willReturn(existing)
+        given(settingRepository.save(existing)).willReturn(existing)
+
+        val res =
+            service.updateSetting(
+                1L,
+                UpdateNotificationSettingReqDto(
+                    enabled = true,
+                    intensity = NotificationIntensity.HIGH,
+                    quietHoursStart = LocalTime.of(22, 0),
+                    quietHoursEnd = LocalTime.of(7, 0),
+                ),
+            )
+
+        assertFalse(res.careEnabled)
+        assertFalse(res.familyEnabled)
+        assertEquals(NotificationIntensity.HIGH, res.intensity)
+    }
+
+    @Test
+    fun `설정 변경 시 전달한 종류별 값만 갱신하고 생략한 필드는 유지한다`() {
+        val existing =
+            NotificationSetting(
+                memberId = 1L,
+                enabled = true,
+                careEnabled = true,
+                familyEnabled = true,
+                id = 10L,
+            )
+        given(settingRepository.findByMemberId(1L)).willReturn(existing)
+        given(settingRepository.save(existing)).willReturn(existing)
+
+        val res =
+            service.updateSetting(
+                1L,
+                UpdateNotificationSettingReqDto(
+                    enabled = true,
+                    intensity = NotificationIntensity.LOW,
+                    careEnabled = false,
+                    familyEnabled = null,
+                ),
+            )
+
+        assertFalse(res.careEnabled)
+        assertTrue(res.familyEnabled)
+    }
+
+    @Test
+    fun `설정이 없는 회원의 조회 응답은 종류별 받기가 모두 true다`() {
+        given(settingRepository.findByMemberId(9L)).willReturn(null)
+
+        val res = service.getSetting(9L)
+
+        assertTrue(res.enabled)
+        assertTrue(res.careEnabled)
+        assertTrue(res.familyEnabled)
+    }
+
     private fun anyString(): String {
         any(String::class.java)
         return ""

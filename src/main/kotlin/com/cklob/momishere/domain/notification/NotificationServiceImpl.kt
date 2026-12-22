@@ -46,6 +46,8 @@ class NotificationServiceImpl(
         setting.intensity = reqDto.intensity
         setting.quietHoursStart = reqDto.quietHoursStart
         setting.quietHoursEnd = reqDto.quietHoursEnd
+        reqDto.careEnabled?.let { setting.careEnabled = it }
+        reqDto.familyEnabled?.let { setting.familyEnabled = it }
         setting.updatedAt = Instant.now()
         return notificationSettingRepository.save(setting).toResDto()
     }
@@ -119,11 +121,7 @@ class NotificationServiceImpl(
         )
         sentNotificationRepository.save(SentNotification(memberId = memberId, dedupKey = dedupKey, sentAt = now))
 
-        if (!isPushSuppressed(setting, now)) {
-            deviceTokenRepository.findAllByMemberIdAndPlatformIn(memberId, STANDARD_PUSH_PLATFORMS).forEach {
-                pushSender.send(it.token, it.platform, DEFAULT_TITLE, message)
-            }
-        }
+        sendPushIfAllowed(memberId, setting, NotificationKind.CARE, DEFAULT_TITLE, message, now)
     }
 
     @Transactional
@@ -147,11 +145,7 @@ class NotificationServiceImpl(
                 createdAt = now,
             ),
         )
-        if (!isPushSuppressed(setting, now)) {
-            deviceTokenRepository.findAllByMemberIdAndPlatformIn(memberId, STANDARD_PUSH_PLATFORMS).forEach {
-                pushSender.send(it.token, it.platform, title, body)
-            }
-        }
+        sendPushIfAllowed(memberId, setting, kind, title, body, now)
     }
 
     override fun listNotifications(
@@ -212,14 +206,40 @@ class NotificationServiceImpl(
         return deleted
     }
 
+    private fun sendPushIfAllowed(
+        memberId: Long,
+        setting: NotificationSetting?,
+        kind: NotificationKind,
+        title: String,
+        body: String,
+        now: Instant,
+    ) {
+        if (isPushSuppressed(setting, kind, now)) return
+        deviceTokenRepository.findAllByMemberIdAndPlatformIn(memberId, STANDARD_PUSH_PLATFORMS).forEach {
+            pushSender.send(it.token, it.platform, title, body)
+        }
+    }
+
     private fun isPushSuppressed(
         setting: NotificationSetting?,
+        kind: NotificationKind,
         now: Instant,
     ): Boolean {
         if (setting == null) return false
+        if (!isKindEnabled(setting, kind)) return true
         if (setting.snoozeUntil?.isAfter(now) == true) return true
         return isWithinQuietHours(LocalTime.now(ZoneId.systemDefault()), setting.quietHoursStart, setting.quietHoursEnd)
     }
+
+    private fun isKindEnabled(
+        setting: NotificationSetting,
+        kind: NotificationKind,
+    ): Boolean =
+        when (kind) {
+            NotificationKind.CARE -> setting.careEnabled
+            NotificationKind.FAMILY -> setting.familyEnabled
+            NotificationKind.AI, NotificationKind.ROUTINE -> true
+        }
 
     // 조용한 시간·일일 한도는 위에서 이미 판단했다. AI 서비스가 실패해도 템플릿 문구로 보낸다 (ADR 0015 §3).
     // ponytail: 트랜잭션 안에서 부른다. AI 응답 지연이 잦으면 문구를 먼저 만들고 저장만 트랜잭션에 넣는다.
