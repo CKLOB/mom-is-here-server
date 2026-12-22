@@ -11,6 +11,8 @@ import com.cklob.momishere.domain.ai.clone.ProfileCategory
 import com.cklob.momishere.domain.ai.persona.AiPersonaIdReqDto
 import com.cklob.momishere.domain.ai.persona.AiPersonaPromptData
 import com.cklob.momishere.domain.ai.persona.AiPersonaService
+import com.cklob.momishere.domain.auth.MemberLanguage
+import com.cklob.momishere.domain.auth.MemberService
 import com.cklob.momishere.domain.connect.ConnectService
 import com.cklob.momishere.global.ai.AiServiceClient
 import com.cklob.momishere.global.ai.AiServiceProperties
@@ -43,6 +45,10 @@ class ChatServiceImplTest {
     private val cloneService = mock(CloneService::class.java)
     private val aiPersonaService = mock(AiPersonaService::class.java)
     private val connectService = mock(ConnectService::class.java)
+    private val memberService =
+        mock(MemberService::class.java).apply {
+            given(findLanguage(anyLong())).willReturn(MemberLanguage.KO)
+        }
     private val transactionTemplate = mock(TransactionTemplate::class.java)
     private val chatProperties = ChatProperties(retentionDays = 90)
 
@@ -54,6 +60,7 @@ class ChatServiceImplTest {
             cloneService = cloneService,
             aiPersonaService = aiPersonaService,
             connectService = connectService,
+            memberService = memberService,
             aiServiceClient = AiServiceClient(RestClient.builder(), AiServiceProperties()),
             transactionTemplate = transactionTemplate,
             chatProperties = chatProperties,
@@ -327,8 +334,37 @@ class ChatServiceImplTest {
                 com.cklob.momishere.global.ai.client.infrastructure.Serializer.jacksonObjectMapper
                     .readTree(capturedBody.toString())
             assertEquals("practical", json.path("style").asText())
+            assertEquals("ko", json.path("language").asText())
             assertEquals("할머니", json.path("customPersona").path("name").asText())
             assertEquals("할머니", json.path("customPersona").path("relationLabel").asText())
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun `채팅 AI 요청 본문에 회원 language를 소문자로 포함한다`() {
+        val sseBody = "event: delta\ndata: {\"text\":\"Hi\"}\n\nevent: done\ndata: {\"sources\":[],\"taskCandidates\":[]}\n\n"
+        val (server, baseUrl, capturedBody) = startFakeAiChatServer(sseBody)
+        try {
+            given(memberService.findLanguage(1L)).willReturn(MemberLanguage.EN)
+            given(styleService.get(GetAiStyleReqDto(1L))).willReturn(AiStyleResDto(style = AiStyle.GENTLE, label = "다정형"))
+            given(connectService.listConnections(1L)).willReturn(emptyList())
+            given(conversationRepository.save(anyConversation())).willReturn(
+                AiConversation(memberId = 1L, title = "Hello", lastMessagePreview = "Hi", id = 12L),
+            )
+            given(messageRepository.save(any(AiMessage::class.java))).willAnswer { invocation ->
+                val msg = invocation.getArgument<AiMessage>(0)
+                AiMessage(conversationId = msg.conversationId, role = msg.role, content = msg.content, id = 102L)
+            }
+            val chatServiceWithFakeAi = chatServiceWithFakeAi(baseUrl)
+
+            chatServiceWithFakeAi.send(SendChatQuestionReqDto(memberId = 1L, conversationId = null, question = "Hello"))
+
+            val json =
+                com.cklob.momishere.global.ai.client.infrastructure.Serializer.jacksonObjectMapper
+                    .readTree(capturedBody.toString())
+            assertEquals("en", json.path("language").asText())
         } finally {
             server.stop(0)
         }
@@ -363,6 +399,7 @@ class ChatServiceImplTest {
             cloneService = cloneService,
             aiPersonaService = aiPersonaService,
             connectService = connectService,
+            memberService = memberService,
             aiServiceClient =
                 AiServiceClient(
                     RestClient.builder(),

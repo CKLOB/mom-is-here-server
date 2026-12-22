@@ -2,6 +2,8 @@ package com.cklob.momishere.domain.auth
 
 import jakarta.persistence.Column
 import jakarta.persistence.Entity
+import jakarta.persistence.EnumType
+import jakarta.persistence.Enumerated
 import jakarta.persistence.GeneratedValue
 import jakarta.persistence.GenerationType
 import jakarta.persistence.Id
@@ -17,6 +19,9 @@ class Member(
     val email: String?,
     @Column(nullable = false, length = 50)
     var nickname: String,
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 10)
+    var language: MemberLanguage = MemberLanguage.KO,
     @Column(nullable = false)
     val createdAt: Instant = Instant.now(),
     @Column

@@ -1,9 +1,12 @@
 package com.cklob.momishere.domain.connect
 
 import com.cklob.momishere.domain.ai.chat.ChatService
+import com.cklob.momishere.domain.auth.MemberLanguage
+import com.cklob.momishere.domain.auth.MemberService
 import com.cklob.momishere.domain.knowhow.family.FamilyRecipeService
 import com.cklob.momishere.domain.notification.NotificationService
 import org.mockito.BDDMockito.given
+import org.mockito.Mockito.anyLong
 import org.mockito.Mockito.mock
 import java.util.Optional
 import kotlin.test.Test
@@ -16,6 +19,10 @@ class ParentQuestionServiceImplTest {
     private val chatService = mock(ChatService::class.java)
     private val familyRecipeService = mock(FamilyRecipeService::class.java)
     private val notificationService = mock(NotificationService::class.java)
+    private val memberService =
+        mock(MemberService::class.java).apply {
+            given(findLanguage(anyLong())).willReturn(MemberLanguage.KO)
+        }
     private val service =
         ParentQuestionServiceImpl(
             parentQuestionRepository = parentQuestionRepository,
@@ -23,6 +30,7 @@ class ParentQuestionServiceImplTest {
             chatService = chatService,
             familyRecipeService = familyRecipeService,
             notificationService = notificationService,
+            memberService = memberService,
         )
 
     @Test

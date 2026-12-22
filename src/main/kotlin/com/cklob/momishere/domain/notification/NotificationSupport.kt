@@ -1,6 +1,7 @@
 package com.cklob.momishere.domain.notification
 
 import com.cklob.momishere.domain.ai.AiStyle
+import com.cklob.momishere.domain.auth.MemberLanguage
 import com.cklob.momishere.global.ai.client.models.NagRequest
 import java.time.LocalTime
 
@@ -25,14 +26,37 @@ fun dailyLimitFor(intensity: NotificationIntensity): Int =
         NotificationIntensity.HIGH -> 4
     }
 
+fun defaultNotificationTitle(language: MemberLanguage = MemberLanguage.KO): String =
+    when (language) {
+        MemberLanguage.KO -> "엄빠"
+        MemberLanguage.EN -> "Mom Is Here"
+        MemberLanguage.JA -> "ママ来た"
+    }
+
 fun buildNaggingMessage(
     activityKey: String,
     intensity: NotificationIntensity,
+    language: MemberLanguage = MemberLanguage.KO,
 ): String =
-    when (intensity) {
-        NotificationIntensity.LOW -> "$activityKey, 시간 되면 살펴봐 주세요."
-        NotificationIntensity.MEDIUM -> "$activityKey 할 때가 됐어요."
-        NotificationIntensity.HIGH -> "$activityKey, 아직 안 하셨어요! 지금 확인해 주세요."
+    when (language) {
+        MemberLanguage.KO ->
+            when (intensity) {
+                NotificationIntensity.LOW -> "$activityKey, 시간 되면 살펴봐 주세요."
+                NotificationIntensity.MEDIUM -> "$activityKey 할 때가 됐어요."
+                NotificationIntensity.HIGH -> "$activityKey, 아직 안 하셨어요! 지금 확인해 주세요."
+            }
+        MemberLanguage.EN ->
+            when (intensity) {
+                NotificationIntensity.LOW -> "Check on $activityKey when you have time."
+                NotificationIntensity.MEDIUM -> "It's time for $activityKey."
+                NotificationIntensity.HIGH -> "You haven't done $activityKey yet! Check it now."
+            }
+        MemberLanguage.JA ->
+            when (intensity) {
+                NotificationIntensity.LOW -> "$activityKey、時間があるときに確認してみてね。"
+                NotificationIntensity.MEDIUM -> "${activityKey}の時間だよ。"
+                NotificationIntensity.HIGH -> "$activityKey、まだ終わっていないよ！今確認してみて。"
+            }
     }
 
 fun NotificationIntensity.toNagIntensity() =

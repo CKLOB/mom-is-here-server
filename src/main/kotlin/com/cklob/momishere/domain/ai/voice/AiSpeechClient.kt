@@ -1,8 +1,10 @@
 package com.cklob.momishere.domain.ai.voice
 
+import com.cklob.momishere.domain.auth.MemberLanguage
 import com.cklob.momishere.global.ai.AiServiceClient
 import com.cklob.momishere.global.ai.client.models.SpeechRequest
 import com.cklob.momishere.global.ai.client.models.TranscriptionResponse
+import com.cklob.momishere.global.ai.withLanguage
 import com.cklob.momishere.global.exception.ExpectedException
 import org.springframework.core.io.ByteArrayResource
 import org.springframework.http.HttpEntity
@@ -20,6 +22,7 @@ class AiSpeechClient(
     fun transcribe(
         memberId: Long,
         audio: AudioFile,
+        language: MemberLanguage = MemberLanguage.KO,
     ): String {
         val filePart =
             HttpEntity(
@@ -28,7 +31,11 @@ class AiSpeechClient(
                 },
                 HttpHeaders().apply { contentType = MediaType.parseMediaType(audio.contentType) },
             )
-        val body = LinkedMultiValueMap<String, Any>().apply { add("audio", filePart) }
+        val body =
+            LinkedMultiValueMap<String, Any>().apply {
+                add("audio", filePart)
+                add("language", language.code)
+            }
         val response =
             aiServiceClient.call(memberId) {
                 it
@@ -48,6 +55,7 @@ class AiSpeechClient(
         memberId: Long,
         text: String,
         voiceId: String? = null,
+        language: MemberLanguage = MemberLanguage.KO,
     ): ByteArray =
         aiServiceClient
             .call(memberId) {
@@ -55,7 +63,7 @@ class AiSpeechClient(
                     .post()
                     .uri("/v1/voice/speech")
                     .contentType(MediaType.APPLICATION_JSON)
-                    .body(SpeechRequest(text = text, voiceId = voiceId))
+                    .body(withLanguage(SpeechRequest(text = text, voiceId = voiceId), language))
                     .retrieve()
                     .body(ByteArray::class.java)
             }?.takeIf { it.isNotEmpty() }

@@ -30,6 +30,7 @@ class MemberServiceImplTest {
         assertEquals("user@example.com", res.email)
         assertEquals("민지", res.nickname)
         assertEquals("민지", res.displayName)
+        assertEquals(MemberLanguage.KO, res.language)
         assertEquals(createdAt, res.createdAt)
         assertNull(res.onboardingCompletedAt)
     }
@@ -152,5 +153,41 @@ class MemberServiceImplTest {
         given(memberRepository.findById(99L)).willReturn(Optional.empty())
 
         assertNull(service.findDisplayName(99L))
+    }
+
+    @Test
+    fun `언어만 수정하면 기존 표시 이름을 유지하고 새 언어를 저장한다`() {
+        val member = Member(email = "user@example.com", nickname = "민지", language = MemberLanguage.KO, id = 1L)
+        given(memberRepository.findById(1L)).willReturn(Optional.of(member))
+
+        val res = service.updateProfile(1L, UpdateMemberReqDto(language = MemberLanguage.EN))
+
+        assertEquals("민지", res.displayName)
+        assertEquals(MemberLanguage.EN, res.language)
+        assertEquals(MemberLanguage.EN, member.language)
+    }
+
+    @Test
+    fun `표시 이름과 언어를 함께 수정할 수 있다`() {
+        val member = Member(email = "user@example.com", nickname = "민지", language = MemberLanguage.KO, id = 1L)
+        given(memberRepository.findById(1L)).willReturn(Optional.of(member))
+
+        val res = service.updateProfile(1L, UpdateMemberReqDto(displayName = "Minji", language = MemberLanguage.JA))
+
+        assertEquals("Minji", res.displayName)
+        assertEquals(MemberLanguage.JA, res.language)
+        assertEquals("Minji", member.nickname)
+        assertEquals(MemberLanguage.JA, member.language)
+    }
+
+    @Test
+    fun `회원 언어 조회는 저장된 언어를 반환하고 회원이 없으면 KO를 반환한다`() {
+        given(memberRepository.findById(1L)).willReturn(
+            Optional.of(Member(email = null, nickname = "민지", language = MemberLanguage.JA, id = 1L)),
+        )
+        given(memberRepository.findById(99L)).willReturn(Optional.empty())
+
+        assertEquals(MemberLanguage.JA, service.findLanguage(1L))
+        assertEquals(MemberLanguage.KO, service.findLanguage(99L))
     }
 }

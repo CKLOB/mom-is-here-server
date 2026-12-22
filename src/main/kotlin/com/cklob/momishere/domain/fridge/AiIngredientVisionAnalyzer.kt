@@ -1,15 +1,20 @@
 package com.cklob.momishere.domain.fridge
 
+import com.cklob.momishere.domain.auth.MemberLanguage
 import com.cklob.momishere.global.ai.AiServiceClient
-import com.cklob.momishere.global.ai.client.apis.FridgeApi
+import com.cklob.momishere.global.ai.client.models.FridgeResponse
 import com.cklob.momishere.global.exception.ExpectedException
 import org.slf4j.LoggerFactory
+import org.springframework.core.io.ByteArrayResource
+import org.springframework.http.HttpEntity
+import org.springframework.http.HttpHeaders
+import org.springframework.http.MediaType
 import org.springframework.stereotype.Component
-import java.nio.file.Files
+import org.springframework.util.LinkedMultiValueMap
 
 /**
  * 사진을 AI 서비스 `/v1/fridge`로 보내 재료 후보를 받는다 (docs/adr/0015).
- * 생성 클라이언트가 파일만 받아서 임시 파일을 쓰고 호출 직후 지운다. 사진은 남기지 않는다 (docs/adr/0005).
+ * 사진은 메모리 바이트로만 전송하고 디스크에 남기지 않는다 (docs/adr/0005).
  * AI 서비스가 실패하면 빈 목록을 돌려준다. 사용자가 재료를 직접 입력할 수 있다.
  */
 @Component
@@ -21,19 +26,48 @@ class AiIngredientVisionAnalyzer(
     override fun analyze(
         memberId: Long,
         image: ByteArray,
+        language: MemberLanguage,
     ): List<String> {
-        val file = Files.createTempFile("fridge-", imageExtension(image)).toFile()
+        val ext = imageExtension(image)
+        val filePart =
+            HttpEntity(
+                object : ByteArrayResource(image) {
+                    override fun getFilename() = "fridge$ext"
+                },
+                HttpHeaders().apply { contentType = imageMediaType(ext) },
+            )
+        val body =
+            LinkedMultiValueMap<String, Any>().apply {
+                add("image", filePart)
+                add("language", language.code)
+            }
         return try {
-            file.writeBytes(image)
-            aiServiceClient.call(memberId) { FridgeApi(it).recognizeV1FridgePost(file) }.ingredients.map { it.name }
+            aiServiceClient
+                .call(memberId) {
+                    it
+                        .post()
+                        .uri("/v1/fridge")
+                        .contentType(MediaType.MULTIPART_FORM_DATA)
+                        .body(body)
+                        .retrieve()
+                        .body(FridgeResponse::class.java)
+                }?.ingredients
+                ?.map { it.name }
+                ?: emptyList()
         } catch (e: ExpectedException) {
             log.warn("Fridge recognition skipped: {}", e.message)
             emptyList()
-        } finally {
-            file.delete()
         }
     }
 }
+
+private fun imageMediaType(ext: String): MediaType =
+    when (ext) {
+        ".png" -> MediaType.IMAGE_PNG
+        ".gif" -> MediaType.IMAGE_GIF
+        ".webp" -> MediaType.parseMediaType("image/webp")
+        else -> MediaType.IMAGE_JPEG
+    }
 
 /** AI 서비스는 JPEG·PNG·GIF·WebP만 받는다. 매직 바이트로 확장자를 고르고 모르면 jpg로 둔다. */
 internal fun imageExtension(image: ByteArray): String {

@@ -1,5 +1,6 @@
 package com.cklob.momishere.domain.connect
 
+import com.cklob.momishere.domain.auth.MemberLanguage
 import org.hamcrest.Matchers.containsString
 import org.mockito.BDDMockito.given
 import org.mockito.Mockito.mock
@@ -120,5 +121,16 @@ class InviteLinkControllerTest {
             .perform(get("/invite/ACCEPT01"))
             .andExpect(status().isGone)
             .andExpect(content().string(containsString("이미 수락된 초대 링크예요")))
+    }
+
+    @Test
+    fun `초대한 회원의 언어에 따라 html lang 속성을 설정한다`() {
+        given(connectService.getInvitePageStatus("ENINVITE")).willReturn(InvitePageStatus.VALID)
+        given(connectService.getInviteLanguage("ENINVITE")).willReturn(MemberLanguage.EN)
+
+        mockMvc(InviteLinkProperties())
+            .perform(get("/invite/ENINVITE"))
+            .andExpect(status().isOk)
+            .andExpect(content().string(containsString("""<html lang="en">""")))
     }
 }

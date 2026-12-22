@@ -1,5 +1,7 @@
 package com.cklob.momishere.domain.calendar
 
+import com.cklob.momishere.domain.auth.MemberLanguage
+import com.cklob.momishere.domain.auth.MemberService
 import com.cklob.momishere.domain.consent.ConsentService
 import com.cklob.momishere.domain.consent.ConsentType
 import com.cklob.momishere.domain.pattern.CycleSource
@@ -32,6 +34,10 @@ class CalendarServiceImplTest {
     private val consentService = mock(ConsentService::class.java)
     private val weatherProvider = mock(WeatherProvider::class.java)
     private val routineService = mock(RoutineService::class.java)
+    private val memberService =
+        mock(MemberService::class.java).apply {
+            given(findLanguage(anyLong())).willReturn(MemberLanguage.KO)
+        }
 
     private val zone = ZoneId.of("Asia/Seoul")
     private val fixedClock =
@@ -51,6 +57,7 @@ class CalendarServiceImplTest {
             consentService = consentService,
             weatherProvider = weatherProvider,
             routineService = routineService,
+            memberService = memberService,
             clock = fixedClock,
         )
 

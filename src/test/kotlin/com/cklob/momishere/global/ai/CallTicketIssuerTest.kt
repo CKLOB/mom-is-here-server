@@ -1,5 +1,6 @@
 package com.cklob.momishere.global.ai
 
+import com.cklob.momishere.domain.auth.MemberLanguage
 import com.cklob.momishere.global.ai.client.models.CallContext
 import com.cklob.momishere.global.ai.client.models.CallTicket
 import com.cklob.momishere.global.exception.ExpectedException
@@ -58,6 +59,7 @@ class CallTicketIssuerTest {
         assertEquals("call-1", claims["sid"])
         assertEquals("voice123", claims["voiceId"])
         assertEquals("mom", claims["persona"])
+        assertEquals("ko", claims["language"])
         assertEquals(now.plusSeconds(60).epochSecond, (claims["exp"] as Number).toLong())
         assertEquals(now.plusSeconds(60), issued.expiresAt)
         val hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(issued.context.toByteArray()))
@@ -101,5 +103,21 @@ class CallTicketIssuerTest {
     @Test
     fun `서명 키가 32바이트보다 짧으면 시작하지 않는다`() {
         assertFailsWith<IllegalStateException> { CallTicketIssuer(AiServiceProperties(callTicketSecret = "short")) }
+    }
+
+    @Test
+    fun `회원 언어를 소문자 language 클레임으로 넣는다`() {
+        val issued =
+            issuer.issue(
+                userId = 7L,
+                callSessionId = "call-ja",
+                context = context,
+                persona = CallTicket.Persona.DAD,
+                voiceId = null,
+                language = MemberLanguage.JA,
+            )
+
+        val (_, claims) = decode(issued.ticket)
+        assertEquals("ja", claims["language"])
     }
 }

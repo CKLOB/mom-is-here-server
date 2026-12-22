@@ -1,5 +1,6 @@
 package com.cklob.momishere.domain.connect
 
+import com.cklob.momishere.domain.auth.MemberLanguage
 import org.springframework.web.util.HtmlUtils
 import org.springframework.web.util.UriUtils
 import java.nio.charset.StandardCharsets
@@ -88,6 +89,7 @@ fun renderInviteLandingHtml(
     status: InvitePageStatus,
     properties: InviteLinkProperties,
     relation: RelationType? = null,
+    language: MemberLanguage = MemberLanguage.KO,
 ): String {
     val scheme = sanitizeAppScheme(properties.appScheme)
     val escapedCode = HtmlUtils.htmlEscape(code)
@@ -148,7 +150,7 @@ fun renderInviteLandingHtml(
 
     return """
         <!DOCTYPE html>
-        <html lang="ko">
+        <html lang="${language.code}">
         <head>
           <meta charset="UTF-8">
           <meta name="viewport" content="width=device-width, initial-scale=1.0">
