@@ -19,7 +19,9 @@ import org.slf4j.LoggerFactory
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
 import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
+import org.springframework.transaction.support.TransactionTemplate
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
@@ -34,15 +36,16 @@ class BriefingServiceImpl(
     private val aiStyleService: AiStyleService,
     private val memberService: MemberService,
     private val aiServiceClient: AiServiceClient,
+    private val transactionTemplate: TransactionTemplate,
 ) : BriefingService {
     private val log = LoggerFactory.getLogger(javaClass)
 
-    // 하루에 한 번만 만들 수도 있는 쓰기라 클래스 기본값(readOnly)을 덮어 읽기+쓰기 트랜잭션으로 연다.
-    @Transactional
+    // 날씨·AI 호출을 기다리는 동안 DB 커넥션을 잡지 않도록 트랜잭션 밖에서 만들고, 저장만 트랜잭션으로 묶는다.
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     override fun getTodayBriefing(memberId: Long): List<BriefingItemResDto> {
         val today = LocalDate.now(ZoneId.systemDefault())
         val existing = briefingItemRepository.findAllByMemberIdAndBriefingDate(memberId, today)
-        val items = existing.ifEmpty { generateBriefing(memberId, today) }
+        val items = existing.ifEmpty { saveIfAbsent(memberId, today, generateBriefing(memberId, today)) }
         return items.sortedBy { it.priority }.map { it.toResDto() }
     }
 
@@ -69,6 +72,21 @@ class BriefingServiceImpl(
             it.note = note
         }
 
+    /** 만드는 동안 다른 요청이 먼저 저장했으면 그것을 돌려준다. 회원 단위로 줄을 세워 하루치가 두 번 저장되지 않는다. */
+    private fun saveIfAbsent(
+        memberId: Long,
+        today: LocalDate,
+        items: List<BriefingItem>,
+    ): List<BriefingItem> =
+        requireNotNull(
+            transactionTemplate.execute {
+                briefingItemRepository.lockByMemberId(memberId)
+                briefingItemRepository
+                    .findAllByMemberIdAndBriefingDate(memberId, today)
+                    .ifEmpty { briefingItemRepository.saveAll(items) }
+            },
+        )
+
     private fun generateBriefing(
         memberId: Long,
         today: LocalDate,
@@ -85,11 +103,8 @@ class BriefingServiceImpl(
         val language = memberService.findLanguage(memberId)
 
         // AI 서비스가 실패하거나 항목이 없으면 규칙 결과를 쓴다. 정해진 시각의 브리핑이 빠지면 안 된다 (ADR 0015 §3).
-        // ponytail: 트랜잭션 안에서 부른다. AI 응답 지연이 잦으면 호출을 트랜잭션 밖으로 뺀다.
-        val items =
-            generateWithAi(memberId, today, dueRoutines, todaySnapshot, language)
-                ?: generateByRule(memberId, today, now, dueRoutines, todaySnapshot, language)
-        return briefingItemRepository.saveAll(items)
+        return generateWithAi(memberId, today, dueRoutines, todaySnapshot, language)
+            ?: generateByRule(memberId, today, now, dueRoutines, todaySnapshot, language)
     }
 
     private fun generateWithAi(
