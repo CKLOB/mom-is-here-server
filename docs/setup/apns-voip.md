@@ -28,12 +28,23 @@
 | `APNS_TEAM_ID` | Apple Developer Team ID (10자리) | 없음 (`LoggingVoipPushSender` 사용) | |
 | `APNS_AUTH_KEY_BASE64` | `.p8` 키 파일 전체의 base64 문자열 | 없음 (`LoggingVoipPushSender` 사용) | **비밀** |
 | `APNS_VOIP_TOPIC` | iOS PushKit VoIP 토픽(`<bundleId>.voip`). 일반 alert 푸시 토픽은 `.voip` 접미사를 뗀 `<bundleId>`를 사용 | `com.cklob.momishere.voip` | |
-| `APNS_PRODUCTION` | `true`: `api.push.apple.com`, `false`: `api.sandbox.push.apple.com` (VoIP·일반 alert 공용) | `false` | |
+| `APNS_PRODUCTION` | 먼저 보낼 APNs 환경. `true`: `api.push.apple.com`, `false`: `api.sandbox.push.apple.com` (VoIP·일반 alert 공용) | `false` | |
 
-> 개발 빌드(Xcode 디버그/개발 프로비저닝) 앱은 `APNS_PRODUCTION=false`(sandbox), Ad Hoc·TestFlight·App Store 빌드 앱은 `APNS_PRODUCTION=true`(production)로 맞춰야 한다.
+### APNs 환경
+
+개발 빌드(Xcode 디버그/개발 프로비저닝)의 토큰은 sandbox에서만, Ad Hoc·TestFlight·App Store 빌드의 토큰은 production에서만 유효하다. 두 빌드가 한 서버를 함께 쓸 수 있도록 서버는 다음과 같이 보낸다 (VoIP·일반 alert 공용, 이슈 #187).
+
+- 먼저 `APNS_PRODUCTION`이 가리키는 환경으로 보낸다. 사용자가 더 많은 빌드의 환경으로 설정하면 두 번 보내는 일이 줄어든다. 운영 서버는 `true`를 권장한다.
+- `400 BadDeviceToken`으로 거절될 때만 다른 환경으로 한 번 더 보낸다. 다른 오류와 타임아웃에는 다시 보내지 않는다 (중복 전화 방지).
+- 두 환경이 모두 `400 BadDeviceToken`이거나, 응답이 `410` 또는 `400 DeviceTokenNotForTopic`이면 토큰을 삭제한다. 두 번째 시도가 `5xx`·`429`·인증 오류·예외로 끝나면 토큰을 남긴다.
+- 로그의 `environment=sandbox|production`으로 어느 환경에서 성공·거절됐는지 확인한다.
+
+**`.p8` 키는 두 환경에서 모두 쓸 수 있어야 한다.** Apple은 한 환경 전용 키도 발급한다([Apple 문서](https://developer.apple.com/documentation/usernotifications/establishing-a-token-based-connection-to-apns)). 전용 키로 다른 환경에 보내면 `403 BadEnvironmentKeyIdInToken`으로 거절된다. 이때 토큰은 남지만 푸시는 가지 않는다.
+
+- [ ] Apple Developer → Keys에서 서버가 쓰는 키의 환경 설정이 sandbox와 production을 모두 포함하는지 확인한다.
 
 ## 4. 앱 연동 및 동작 확인
 
 - [ ] iOS 앱이 APNs 기기 토큰을 `POST /v1/notifications/device-tokens`에 `platform: "IOS"`로, PushKit VoIP 토큰을 `platform: "IOS_VOIP"`로 등록한다 (`Background Modes (Voice over IP)` + PushKit·CallKit 설정).
 - [ ] 서버 기동 로그에서 `Initialized ApnsVoipPushSender (voipTopic='...', alertTopic='...', production=...)`를 확인한다 (값이 비어 있으면 `using LoggingVoipPushSender` 로그가 출력된다).
-- [ ] 일반 알림 발송 시 iOS 기기에서 알림 배너가 뜨고, 안부 전화 발송 시 CallKit 수신 화면이 뜨며, 만료·무효 토큰(APNs `410` / `400 BadDeviceToken`)은 `device_token` 테이블에서 자동 삭제되는지 확인한다.
+- [ ] 일반 알림 발송 시 iOS 기기에서 알림 배너가 뜨고, 안부 전화 발송 시 CallKit 수신 화면이 뜨며, 만료·무효 토큰(APNs `410` / 두 환경 모두 `400 BadDeviceToken`)은 `device_token` 테이블에서 자동 삭제되는지 확인한다.
