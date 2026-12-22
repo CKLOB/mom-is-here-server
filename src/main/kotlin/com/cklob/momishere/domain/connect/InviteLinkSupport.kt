@@ -67,10 +67,27 @@ fun buildAndroidAssetLinks(properties: InviteLinkProperties): List<Map<String, A
     )
 }
 
+/** 앱 초대 화면이 읽는 관계 값. 앱 링크의 ?type= 값과 맞춘다. */
+fun inviteAppType(relation: RelationType): String =
+    when (relation) {
+        RelationType.PARENT -> "parent"
+        RelationType.SIBLING -> "sibling"
+        RelationType.FRIEND, RelationType.OTHER -> "friend"
+    }
+
+private fun inviteHeading(relation: RelationType?): String =
+    when (relation) {
+        RelationType.PARENT -> "부모님으로 초대받으셨어요"
+        RelationType.SIBLING -> "형제자매로 초대받으셨어요"
+        RelationType.FRIEND -> "친구로 초대받으셨어요"
+        RelationType.OTHER, null -> "가족 초대를 받으셨어요"
+    }
+
 fun renderInviteLandingHtml(
     code: String,
     status: InvitePageStatus,
     properties: InviteLinkProperties,
+    relation: RelationType? = null,
 ): String {
     val scheme = sanitizeAppScheme(properties.appScheme)
     val escapedCode = HtmlUtils.htmlEscape(code)
@@ -81,10 +98,11 @@ fun renderInviteLandingHtml(
     val (heading, description, bodyHtml) =
         when (status) {
             InvitePageStatus.VALID -> {
-                val appLinkHref = HtmlUtils.htmlEscape("$scheme://invite/$encodedCode")
+                val typeQuery = relation?.let { "?type=${inviteAppType(it)}" } ?: ""
+                val appLinkHref = HtmlUtils.htmlEscape("$scheme://invite/$encodedCode$typeQuery")
                 val storeButtons = buildStoreButtonsHtml(iosStoreUrl, androidStoreUrl)
                 Triple(
-                    "가족 초대를 받으셨어요",
+                    inviteHeading(relation),
                     "엄마왔다 앱에서 초대를 수락하면 바로 연결할 수 있어요.",
                     """
                     <div class="code-box">

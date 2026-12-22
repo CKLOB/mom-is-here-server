@@ -107,6 +107,8 @@ class ConnectServiceImpl(
 
     override fun getInvitePageStatus(code: String): InvitePageStatus = resolveInvitePageStatus(connectionInviteRepository.findByCode(code))
 
+    override fun getInviteRelation(code: String): RelationType? = connectionInviteRepository.findByCode(code)?.relationType
+
     private fun findUsableInvite(code: String): ConnectionInvite {
         val invite =
             connectionInviteRepository.findByCode(code)
