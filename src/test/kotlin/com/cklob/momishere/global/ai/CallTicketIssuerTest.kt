@@ -93,6 +93,15 @@ class CallTicketIssuerTest {
     }
 
     @Test
+    fun `안부 전화만 checkIn 클레임을 넣는다`() {
+        val checkIn = decode(issuer.issue(7L, "call-1", context, null, null, checkIn = true).ticket).second
+        val normal = decode(issuer.issue(7L, "call-1", context, null, null).ticket).second
+
+        assertEquals(true, checkIn["checkIn"])
+        assertEquals(false, normal.containsKey("checkIn"))
+    }
+
+    @Test
     fun `서명 키가 비어 있으면 503이다`() {
         val unconfigured = CallTicketIssuer(AiServiceProperties())
 

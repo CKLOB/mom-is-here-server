@@ -12,6 +12,7 @@ import com.cklob.momishere.domain.connect.ConnectService
 import com.cklob.momishere.global.ai.AiServiceClient
 import com.cklob.momishere.global.ai.client.infrastructure.Serializer
 import com.cklob.momishere.global.ai.client.models.ChatRequest
+import com.cklob.momishere.global.ai.client.models.ChatTurn
 import com.cklob.momishere.global.ai.client.models.Problem
 import com.cklob.momishere.global.ai.withLanguage
 import com.cklob.momishere.global.exception.ExpectedException
@@ -39,6 +40,9 @@ interface ChatService {
 
     /** 본인 대화의 AI 답변 내용을 돌려준다. 다른 도메인이 AI 답변을 함께 보여줄 때 쓴다. */
     fun findAiAnswer(reqDto: FindAiAnswerReqDto): String
+
+    /** 통화가 이어받을 최근 사용자 발화를 오래된 것부터 돌려준다. 보관 기간 안에 같은 상대와 나눈 본인 대화가 없으면 빈 목록이다. */
+    fun findCallHistory(reqDto: FindCallHistoryReqDto): List<ChatTurn>
 }
 
 @Service
@@ -156,8 +160,7 @@ class ChatServiceImpl(
     @Transactional(readOnly = true)
     override fun listConversations(reqDto: ListConversationsReqDto): AiConversationListResDto {
         val cursor = decodeConversationCursor(reqDto.cursor)
-        val retentionDays = chatProperties.retentionDays.coerceAtLeast(1)
-        val cutoff = Instant.now().minus(retentionDays, ChronoUnit.DAYS)
+        val cutoff = retentionCutoff()
         val pageable = PageRequest.of(0, reqDto.size + 1)
         val fetched =
             if (cursor == null) {
@@ -227,6 +230,15 @@ class ChatServiceImpl(
         }
         return message.content
     }
+
+    @Transactional(readOnly = true)
+    override fun findCallHistory(reqDto: FindCallHistoryReqDto): List<ChatTurn> {
+        val conversation =
+            aiConversationRepository.findLatestWithClone(reqDto.memberId, reqDto.cloneId, retentionCutoff()) ?: return emptyList()
+        return toCallHistory(aiMessageRepository.findTop20ByConversationIdOrderByIdDesc(requireNotNull(conversation.id)), reqDto.cloneId)
+    }
+
+    private fun retentionCutoff(): Instant = Instant.now().minus(chatProperties.retentionDays.coerceAtLeast(1), ChronoUnit.DAYS)
 
     // 다른 사용자의 대화는 있는지도 드러내지 않도록 404로 응답한다.
     private fun checkOwner(

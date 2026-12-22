@@ -5,9 +5,11 @@ import com.cklob.momishere.domain.ai.chat.ChatMessageResDto
 import com.cklob.momishere.domain.ai.chat.ChatService
 import com.cklob.momishere.domain.ai.chat.DeleteConversationReqDto
 import com.cklob.momishere.domain.ai.chat.FindAiAnswerReqDto
+import com.cklob.momishere.domain.ai.chat.FindCallHistoryReqDto
 import com.cklob.momishere.domain.ai.chat.ListConversationsReqDto
 import com.cklob.momishere.domain.ai.chat.QueryChatMessagesReqDto
 import com.cklob.momishere.domain.ai.chat.SendChatQuestionReqDto
+import com.cklob.momishere.global.ai.client.models.ChatTurn
 import com.cklob.momishere.global.exception.ExpectedException
 import org.springframework.http.HttpStatus
 import java.time.LocalDate
@@ -166,5 +168,7 @@ class VoiceCloneSupportTest {
             override fun deleteConversation(reqDto: DeleteConversationReqDto): Unit = throw UnsupportedOperationException()
 
             override fun queryMessages(reqDto: QueryChatMessagesReqDto): List<ChatMessageResDto> = throw UnsupportedOperationException()
+
+            override fun findCallHistory(reqDto: FindCallHistoryReqDto): List<ChatTurn> = throw UnsupportedOperationException()
         }
 }
