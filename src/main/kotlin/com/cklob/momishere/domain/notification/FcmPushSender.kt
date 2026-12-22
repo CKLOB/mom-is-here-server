@@ -2,8 +2,6 @@ package com.cklob.momishere.domain.notification
 
 import com.google.firebase.messaging.AndroidConfig
 import com.google.firebase.messaging.AndroidNotification
-import com.google.firebase.messaging.ApnsConfig
-import com.google.firebase.messaging.Aps
 import com.google.firebase.messaging.FirebaseMessaging
 import com.google.firebase.messaging.FirebaseMessagingException
 import com.google.firebase.messaging.Message
@@ -12,8 +10,9 @@ import com.google.firebase.messaging.Notification
 import org.slf4j.LoggerFactory
 
 /**
- * Firebase Cloud Messaging으로 Android·iOS 푸시를 발송한다 (docs/adr/0003-push-notification-provider.md).
+ * Firebase Cloud Messaging으로 Android 푸시를 발송한다 (docs/adr/0003-push-notification-provider.md).
  *
+ * - iOS(Platform.IOS, Platform.IOS_VOIP) 토큰은 APNs 기기 토큰이므로 ApnsVoipPushSender로 보낸다.
  * - UNREGISTERED / INVALID_ARGUMENT 응답은 만료·무효 토큰으로 보고 DB에서 삭제한다.
  * - UNAVAILABLE / INTERNAL 일시 오류는 지수 백오프로 maxRetries회까지 재시도한다.
  * - 최종 실패해도 예외를 전파하지 않아 나머지 기기·회원 발송이 중단되지 않게 한다.
@@ -32,8 +31,8 @@ class FcmPushSender(
         title: String,
         body: String,
     ) {
-        if (platform == Platform.IOS_VOIP) {
-            log.warn("Ignoring IOS_VOIP token in FcmPushSender.send")
+        if (platform != Platform.ANDROID) {
+            log.warn("Ignoring {} token in FcmPushSender.send", platform)
             return
         }
         val message = buildMessage(token, platform, title, body)
@@ -45,8 +44,8 @@ class FcmPushSender(
         platform: Platform,
         data: Map<String, String>,
     ) {
-        if (platform == Platform.IOS_VOIP) {
-            log.warn("Ignoring IOS_VOIP token in FcmPushSender.sendData")
+        if (platform != Platform.ANDROID) {
+            log.warn("Ignoring {} token in FcmPushSender.sendData", platform)
             return
         }
         val message = buildDataMessage(token, platform, data)
@@ -116,29 +115,20 @@ class FcmPushSender(
                         .setBody(body)
                         .build(),
                 )
-        when (platform) {
-            Platform.IOS ->
-                builder.setApnsConfig(
-                    ApnsConfig
-                        .builder()
-                        .setAps(Aps.builder().setSound("default").build())
-                        .build(),
-                )
-            Platform.ANDROID ->
-                builder.setAndroidConfig(
-                    AndroidConfig
-                        .builder()
-                        .setPriority(AndroidConfig.Priority.HIGH)
-                        .setNotification(
-                            AndroidNotification
-                                .builder()
-                                .setSound("default")
-                                .build(),
-                        ).build(),
-                )
-            Platform.IOS_VOIP ->
-                throw IllegalArgumentException("IOS_VOIP tokens must be sent via VoipPushSender")
+        if (platform != Platform.ANDROID) {
+            throw IllegalArgumentException("$platform tokens must be sent via APNs")
         }
+        builder.setAndroidConfig(
+            AndroidConfig
+                .builder()
+                .setPriority(AndroidConfig.Priority.HIGH)
+                .setNotification(
+                    AndroidNotification
+                        .builder()
+                        .setSound("default")
+                        .build(),
+                ).build(),
+        )
         return builder.build()
     }
 

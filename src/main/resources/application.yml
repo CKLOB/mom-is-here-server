@@ -122,12 +122,12 @@ app-link:
     sha256-cert-fingerprints: ${APP_LINK_ANDROID_SHA256_FINGERPRINTS:}
     store-url: ${APP_LINK_ANDROID_STORE_URL:}
 
-# FCM 푸시 발송 (ADR 0003, docs/setup/fcm-push.md). 비어 있으면 LoggingPushSender로 대체한다.
+# FCM 푸시 발송 (Android, ADR 0003, docs/setup/fcm-push.md). 비어 있으면 LoggingPushSender로 대체한다.
 fcm:
   credentials-base64: ${FCM_CREDENTIALS_BASE64:}
   max-retries: ${FCM_MAX_RETRIES:2}
 
-# APNs VoIP 푸시 발송 (docs/setup/apns-voip.md). 키·팀 ID·인증 키 중 하나라도 비어 있으면 LoggingVoipPushSender로 대체한다.
+# APNs 푸시 발송 (iOS VoIP·일반 alert 공용, docs/setup/apns-voip.md). 키·팀 ID·인증 키 중 하나라도 비어 있으면 LoggingVoipPushSender로 대체한다.
 apns:
   key-id: ${APNS_KEY_ID:}
   team-id: ${APNS_TEAM_ID:}

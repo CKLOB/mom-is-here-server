@@ -37,14 +37,12 @@ class FcmPushSenderTest {
     }
 
     @Test
-    fun `Android와 iOS 푸시를 정상 발송한다`() {
+    fun `Android 푸시를 정상 발송한다`() {
         given(firebaseMessaging.send(any(Message::class.java))).willReturn("projects/p/messages/1")
 
-        val pushSender = sender()
-        pushSender.send("android-token", Platform.ANDROID, "엄빠", "빨래 할 시간이야")
-        pushSender.send("ios-token", Platform.IOS, "엄빠", "설거지 했니?")
+        sender().send("android-token", Platform.ANDROID, "엄빠", "빨래 할 시간이야")
 
-        verify(firebaseMessaging, times(2)).send(any(Message::class.java))
+        verify(firebaseMessaging, times(1)).send(any(Message::class.java))
         verifyNoInteractions(deviceTokenCleaner)
     }
 
@@ -53,7 +51,7 @@ class FcmPushSenderTest {
         val ex = fcmException(MessagingErrorCode.UNREGISTERED)
         given(firebaseMessaging.send(any(Message::class.java))).willThrow(ex)
 
-        sender().send("expired-token", Platform.IOS, "엄빠", "안녕")
+        sender().send("expired-token", Platform.ANDROID, "엄빠", "안녕")
 
         verify(firebaseMessaging, times(1)).send(any(Message::class.java))
         verify(deviceTokenCleaner, times(1)).deleteByToken("expired-token")
@@ -93,7 +91,7 @@ class FcmPushSenderTest {
         val unavailable = fcmException(MessagingErrorCode.UNAVAILABLE)
         given(firebaseMessaging.send(any(Message::class.java))).willThrow(unavailable)
 
-        sender(maxRetries = 2, backoffMillis = 50L).send("t", Platform.IOS, "엄빠", "안녕")
+        sender(maxRetries = 2, backoffMillis = 50L).send("t", Platform.ANDROID, "엄빠", "안녕")
 
         verify(firebaseMessaging, times(3)).send(any(Message::class.java))
         verifyNoInteractions(deviceTokenCleaner)
@@ -118,7 +116,7 @@ class FcmPushSenderTest {
         given(firebaseMessaging.send(any(Message::class.java))).willThrow(ex)
         willThrow(RuntimeException("db down")).given(deviceTokenCleaner).deleteByToken("expired-token")
 
-        sender().send("expired-token", Platform.IOS, "엄빠", "안녕")
+        sender().send("expired-token", Platform.ANDROID, "엄빠", "안녕")
 
         verify(deviceTokenCleaner, times(1)).deleteByToken("expired-token")
     }
@@ -138,9 +136,11 @@ class FcmPushSenderTest {
     }
 
     @Test
-    fun `IOS_VOIP 토큰은 FcmPushSender에서 발송하지 않고 무시한다`() {
+    fun `IOS와 IOS_VOIP 토큰은 FcmPushSender에서 발송하지 않고 무시한다`() {
         val pushSender = sender()
 
+        pushSender.send("ios-token", Platform.IOS, "엄빠", "안녕")
+        pushSender.sendData("ios-token", Platform.IOS, mapOf("type" to "CHECK_IN_CALL"))
         pushSender.send("voip-token", Platform.IOS_VOIP, "엄빠", "안녕")
         pushSender.sendData("voip-token", Platform.IOS_VOIP, mapOf("type" to "CHECK_IN_CALL"))
 

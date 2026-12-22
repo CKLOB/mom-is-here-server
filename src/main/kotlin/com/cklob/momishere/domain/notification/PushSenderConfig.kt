@@ -21,10 +21,19 @@ class PushSenderConfig {
     fun pushSender(
         properties: FcmProperties,
         deviceTokenCleaner: DeviceTokenCleaner,
+        voipPushSender: VoipPushSender,
+    ): PushSender {
+        val fcmDelegate = createFcmDelegate(properties, deviceTokenCleaner)
+        return PlatformRoutingPushSender(fcmDelegate, voipPushSender)
+    }
+
+    private fun createFcmDelegate(
+        properties: FcmProperties,
+        deviceTokenCleaner: DeviceTokenCleaner,
     ): PushSender {
         val rawBase64 = properties.credentialsBase64.replace(Regex("\\s+"), "")
         if (rawBase64.isEmpty()) {
-            log.info("FCM_CREDENTIALS_BASE64 is not set; using LoggingPushSender")
+            log.info("FCM_CREDENTIALS_BASE64 is not set; using LoggingPushSender for Android")
             return LoggingPushSender()
         }
 
@@ -60,5 +69,43 @@ class PushSenderConfig {
 
     private companion object {
         const val FIREBASE_APP_NAME = "mom-is-here-fcm"
+    }
+}
+
+/**
+ * 플랫폼별로 푸시 발송기를 분기한다.
+ * - ANDROID -> FCM (미설정 시 LoggingPushSender)
+ * - IOS -> APNs alert (미설정 시 LoggingVoipPushSender)
+ * - IOS_VOIP -> APNs voip (미설정 시 LoggingVoipPushSender)
+ */
+class PlatformRoutingPushSender(
+    internal val fcmPushSender: PushSender,
+    internal val apnsPushSender: VoipPushSender,
+) : PushSender {
+    private val log = LoggerFactory.getLogger(javaClass)
+
+    override fun send(
+        token: String,
+        platform: Platform,
+        title: String,
+        body: String,
+    ) {
+        when (platform) {
+            Platform.ANDROID -> fcmPushSender.send(token, platform, title, body)
+            Platform.IOS -> apnsPushSender.sendAlert(token, title, body)
+            Platform.IOS_VOIP -> log.warn("Ignoring IOS_VOIP token in PushSender.send")
+        }
+    }
+
+    override fun sendData(
+        token: String,
+        platform: Platform,
+        data: Map<String, String>,
+    ) {
+        when (platform) {
+            Platform.ANDROID -> fcmPushSender.sendData(token, platform, data)
+            Platform.IOS -> log.warn("Ignoring IOS token in PushSender.sendData")
+            Platform.IOS_VOIP -> apnsPushSender.sendVoip(token, data)
+        }
     }
 }

@@ -6,6 +6,7 @@ import java.security.KeyPairGenerator
 import java.security.spec.ECGenParameterSpec
 import java.util.Base64
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 
@@ -56,6 +57,13 @@ class VoipPushSenderConfigTest {
             )
 
         assertIs<ApnsVoipPushSender>(sender)
+    }
+
+    @Test
+    fun `일반 alert 토픽은 VoIP 토픽에서 voip 접미사를 떼어 유도한다`() {
+        assertEquals("com.cklob.momishere", ApnsProperties().resolvedAlertTopic())
+        assertEquals("com.example.app", ApnsProperties(voipTopic = "com.example.app.voip").resolvedAlertTopic())
+        assertEquals("com.cklob.momishere", ApnsProperties(voipTopic = "   ").resolvedAlertTopic())
     }
 
     private fun generateTestEcPem(): String {
