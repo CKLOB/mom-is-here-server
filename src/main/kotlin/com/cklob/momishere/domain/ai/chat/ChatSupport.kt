@@ -125,6 +125,24 @@ fun toChatTurns(newestFirst: List<AiMessage>): List<ChatTurn> =
         }
 
 /**
+ * 통화가 이어받을 이력. 이번 통화와 같은 상대([cloneId])가 답한 질문만 오래된 순으로 남긴다.
+ *
+ * AI 답변은 넣지 않는다. 메시지에는 클론 ID만 있어 사용자 지정 페르소나나 삭제된 클론이 한 답변을 구분할 수 없고,
+ * 다른 상대가 한 말을 이번 상대가 한 말처럼 이어받을 수 있다.
+ */
+fun toCallHistory(
+    newestFirst: List<AiMessage>,
+    cloneId: Long?,
+): List<ChatTurn> =
+    toChatTurns(
+        newestFirst
+            .zipWithNext()
+            .filter { (answer, question) ->
+                answer.role == ChatRole.ASSISTANT && answer.cloneId == cloneId && question.role == ChatRole.USER
+            }.map { (_, question) -> question },
+    )
+
+/**
  * SSE를 `done`까지 읽는다. `delta`를 이어 붙여 답변으로 삼고, `error` 이벤트는 [toException]으로 바꿔 던진다.
  * `done` 없이 끝났거나 답변이 비어 있으면 502다.
  */

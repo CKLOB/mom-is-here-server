@@ -2,6 +2,8 @@ package com.cklob.momishere.domain.ai.call
 
 import com.cklob.momishere.domain.ai.AiStyleService
 import com.cklob.momishere.domain.ai.GetAiStyleReqDto
+import com.cklob.momishere.domain.ai.chat.ChatService
+import com.cklob.momishere.domain.ai.chat.FindCallHistoryReqDto
 import com.cklob.momishere.domain.ai.clone.CloneService
 import com.cklob.momishere.domain.ai.clone.FindUsableProfileReqDto
 import com.cklob.momishere.domain.ai.clone.ListClonesReqDto
@@ -17,6 +19,7 @@ import com.cklob.momishere.domain.routine.RoutineService
 import com.cklob.momishere.global.ai.AiServiceProperties
 import com.cklob.momishere.global.ai.CallTicketIssuer
 import com.cklob.momishere.global.ai.client.models.CallContext
+import com.cklob.momishere.global.ai.client.models.ChatTurn
 import com.cklob.momishere.global.exception.ExpectedException
 import org.slf4j.LoggerFactory
 import org.springframework.http.HttpStatus
@@ -39,6 +42,7 @@ class AiCallServiceImpl(
     private val voiceCloneService: VoiceCloneService,
     private val checkInCallService: CheckInCallService,
     private val memberService: MemberService,
+    private val chatService: ChatService,
     private val callTicketIssuer: CallTicketIssuer,
     private val properties: AiServiceProperties,
     private val transactionTemplate: TransactionTemplate,
@@ -57,12 +61,14 @@ class AiCallServiceImpl(
         val style = customPersona?.tonePreset ?: aiStyleService.get(GetAiStyleReqDto(reqDto.memberId)).style
         val profile =
             reqDto.cloneId?.let { cloneService.findUsableProfile(FindUsableProfileReqDto(reqDto.memberId, it)) } ?: emptyList()
+        val usableCloneId = reqDto.cloneId.takeIf { profile.isNotEmpty() }
         val context =
             CallContext(
                 style = style.toCallStyle(),
                 parentProfile = toParentProfile(reqDto.persona, profile),
-                familyId = findFamilyParentId(reqDto.memberId, reqDto.cloneId.takeIf { profile.isNotEmpty() })?.toString(),
+                familyId = findFamilyParentId(reqDto.memberId, usableCloneId)?.toString(),
                 customPersona = customPersona?.toCustomPersona(),
+                history = findHistory(reqDto.memberId, usableCloneId),
             )
         val voiceId = reqDto.voiceOwnerId?.let { voiceCloneService.findCallVoiceId(reqDto.memberId, it) }
         val language = memberService.findLanguage(reqDto.memberId)
@@ -90,6 +96,7 @@ class AiCallServiceImpl(
                             persona = reqDto.persona.toTicketPersona(),
                             voiceId = voiceId,
                             language = language,
+                            checkIn = reqDto.checkInCallId != null,
                         )
                 },
             )
@@ -109,6 +116,18 @@ class AiCallServiceImpl(
             context = issued.context,
         )
     }
+
+    // 이력은 있으면 좋은 정보라 조회가 실패해도 이력 없이 통화를 시작한다. 대화 내용이 로그에 남지 않게 예외 종류만 적는다.
+    private fun findHistory(
+        memberId: Long,
+        usableCloneId: Long?,
+    ): List<ChatTurn>? =
+        try {
+            chatService.findCallHistory(FindCallHistoryReqDto(memberId, usableCloneId)).ifEmpty { null }
+        } catch (e: Exception) {
+            log.warn("AI call history lookup failed error={}", e.javaClass.simpleName)
+            null
+        }
 
     // familyId: 클론을 쓰면 그 클론의 부모, 아니면 가장 먼저 연결된 부모다. 부모 연결이 없으면 null이라 공통 지식만 쓴다.
     private fun findFamilyParentId(

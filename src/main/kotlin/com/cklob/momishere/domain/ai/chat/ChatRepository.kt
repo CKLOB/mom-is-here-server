@@ -47,6 +47,23 @@ interface AiConversationRepository : JpaRepository<AiConversation, Long> {
         cursorId: Long,
         pageable: Pageable,
     ): List<AiConversation>
+
+    // 부모 클론 없이 나눈 대화는 cloneId가 null이라 IS NOT DISTINCT FROM으로 비교한다.
+    @Query(
+        """
+        SELECT c FROM AiConversation c
+        WHERE c.memberId = :memberId
+          AND c.cloneId IS NOT DISTINCT FROM :cloneId
+          AND c.lastMessageAt >= :cutoff
+        ORDER BY c.lastMessageAt DESC, c.id DESC
+        LIMIT 1
+        """,
+    )
+    fun findLatestWithClone(
+        memberId: Long,
+        cloneId: Long?,
+        cutoff: Instant,
+    ): AiConversation?
 }
 
 interface AiMessageRepository : JpaRepository<AiMessage, Long> {
