@@ -24,6 +24,9 @@ interface CalendarService {
     /** 연동·동의가 모두 있으면 오늘 일정을, 아니면 빈 목록을 돌려준다. 날씨는 지역 설정만 있으면 항상 돌려준다. */
     fun getToday(memberId: Long): TodayResDto
 
+    /** 날씨 제공자를 부르지 않고 오늘 일정만 돌려준다. 연동이나 동의가 없으면 빈 목록이다. */
+    fun getTodayEvents(memberId: Long): List<CalendarEventResDto>
+
     /** 해당 월의 연동 일정과 루틴 기반 집안일 예정일을 날짜별로 돌려준다. 조회 범위는 현재 월 기준 전후 12개월이다. */
     fun getMonth(
         memberId: Long,
