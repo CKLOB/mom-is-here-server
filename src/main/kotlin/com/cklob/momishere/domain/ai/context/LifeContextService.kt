@@ -2,10 +2,7 @@ package com.cklob.momishere.domain.ai.context
 
 import com.cklob.momishere.domain.ai.call.CallMemoService
 import com.cklob.momishere.domain.calendar.CalendarService
-import com.cklob.momishere.domain.knowhow.family.ApprovalStatus
-import com.cklob.momishere.domain.knowhow.family.FamilyRecipeKind
 import com.cklob.momishere.domain.knowhow.family.FamilyRecipeService
-import com.cklob.momishere.domain.knowhow.family.QueryFamilyRecipeReqDto
 import com.cklob.momishere.domain.routine.RoutineService
 import com.cklob.momishere.domain.shopping.ShoppingService
 import com.cklob.momishere.global.ai.client.models.LifeContext
@@ -34,7 +31,11 @@ class LifeContextService(
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
 
-    fun build(memberId: Long): LifeContext {
+    /** [usableCloneId]는 이번 대화에 실제로 쓰는 부모 클론이다. 쓰지 않으면 null이다. */
+    fun build(
+        memberId: Long,
+        usableCloneId: Long?,
+    ): LifeContext {
         val now = clock.instant()
         val weather = CompletableFuture.supplyAsync { part("weather") { calendarService.getWeather(memberId) } }
         val calendar = part("calendar") { calendarService.getUpcomingEvents(memberId, UPCOMING_DAYS) }
@@ -44,12 +45,8 @@ class LifeContextService(
             tasks = part("tasks") { toLifeTasks(routineService.listRoutines(memberId), now) },
             shopping = part("shopping") { toShoppingNames(shoppingService.listItems(memberId)) },
             pantry = part("pantry") { toLifePantry(shoppingService.listOwnedItems(memberId)) },
-            recipes =
-                part("recipes") {
-                    val query = QueryFamilyRecipeReqDto(kind = FamilyRecipeKind.RECIPE, status = ApprovalStatus.APPROVED)
-                    toRecipeTitles(familyRecipeService.query(memberId, query))
-                },
-            recentCalls = part("calls") { callMemoService.findRecent(memberId).map { it.toLifeCall() }.ifEmpty { null } },
+            recipes = part("recipes") { toRecipeTitles(familyRecipeService.findTitlesForAi(memberId)) },
+            recentCalls = part("calls") { callMemoService.findRecent(memberId, usableCloneId).map { it.toLifeCall() }.ifEmpty { null } },
             weather = weather.completeOnTimeout(null, WEATHER_WAIT_SECONDS, TimeUnit.SECONDS).join()?.toLifeWeather(),
         )
     }

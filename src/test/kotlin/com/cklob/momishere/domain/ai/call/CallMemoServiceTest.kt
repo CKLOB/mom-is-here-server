@@ -1,9 +1,5 @@
 package com.cklob.momishere.domain.ai.call
 
-import com.cklob.momishere.domain.ai.clone.CloneProfileItem
-import com.cklob.momishere.domain.ai.clone.CloneService
-import com.cklob.momishere.domain.ai.clone.FindUsableProfileReqDto
-import com.cklob.momishere.domain.ai.clone.ProfileCategory
 import com.cklob.momishere.global.ai.AiServiceClient
 import com.cklob.momishere.global.ai.AiServiceProperties
 import com.cklob.momishere.global.exception.ExpectedException
@@ -29,7 +25,6 @@ import kotlin.test.assertTrue
 
 class CallMemoServiceTest {
     private val repository = mock(AiCallMemoRepository::class.java)
-    private val cloneService = mock(CloneService::class.java)
     private val now = Instant.parse("2026-12-23T00:00:00Z")
     private val cutoff = now - Duration.ofDays(90)
 
@@ -53,7 +48,6 @@ class CallMemoServiceTest {
         val aiProperties = AiServiceProperties(baseUrl = "http://127.0.0.1:${server.address.port}", serviceToken = "token")
         return CallMemoService(
             repository = repository,
-            cloneService = cloneService,
             aiServiceClient = AiServiceClient(RestClient.builder(), aiProperties),
             properties = CallMemoProperties(enabled),
             aiProperties = aiProperties,
@@ -69,7 +63,7 @@ class CallMemoServiceTest {
         val service = service(enabled = false)
 
         assertFalse(service.open(1L, 1L, null))
-        assertEquals(emptyList(), service.findRecent(1L))
+        assertEquals(emptyList(), service.findRecent(1L, null))
         verifyNoInteractions(repository)
 
         // 켰을 때 저장한 것은 계속 보관 기간에 맞춰 지운다.
@@ -104,15 +98,12 @@ class CallMemoServiceTest {
     }
 
     @Test
-    fun `쓸 수 없게 된 클론과의 통화는 이어 쓰지 않지만 목록에는 남긴다`() {
+    fun `클론과의 통화는 지금 쓰는 같은 클론에만 이어 쓰고 목록에는 모두 남긴다`() {
         val saved = listOf(memo(1L, "a", cloneId = 7L), memo(2L, "b", cloneId = 8L), memo(3L, "c"), memo(4L, "d"), memo(5L, "e"))
         given(repository.findTop50ByMemberIdAndSummaryIsNotNullAndCreatedAtAfterOrderByCreatedAtDesc(9L, cutoff)).willReturn(saved)
-        given(cloneService.findUsableProfile(FindUsableProfileReqDto(9L, 7L))).willReturn(emptyList())
-        given(cloneService.findUsableProfile(FindUsableProfileReqDto(9L, 8L))).willReturn(
-            listOf(CloneProfileItem(id = 1, category = ProfileCategory.ADVICE, summary = "요약", quote = "인용", questionNo = 1)),
-        )
 
-        assertEquals(listOf("b", "c", "d"), service().findRecent(9L).map { it.summary })
+        assertEquals(listOf("c", "d", "e"), service().findRecent(9L, null).map { it.summary })
+        assertEquals(listOf("b", "c", "d"), service().findRecent(9L, 8L).map { it.summary })
         assertEquals(5, service().list(9L).size)
     }
 

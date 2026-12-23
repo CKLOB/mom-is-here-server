@@ -3,7 +3,6 @@ package com.cklob.momishere.domain.ai.context
 import com.cklob.momishere.domain.ai.call.CallMemoResDto
 import com.cklob.momishere.domain.calendar.CalendarEventResDto
 import com.cklob.momishere.domain.calendar.WeatherForecast
-import com.cklob.momishere.domain.knowhow.family.FamilyRecipeResDto
 import com.cklob.momishere.domain.routine.RoutineResDto
 import com.cklob.momishere.domain.shopping.OwnedItemResDto
 import com.cklob.momishere.domain.shopping.ShoppingItemResDto
@@ -84,8 +83,7 @@ fun toLifePantry(items: List<OwnedItemResDto>): List<LifePantryItem> =
         .mapNotNull { item -> toLifeText(item.name)?.let { LifePantryItem(name = it, expiresOn = item.expiresOn) } }
         .take(MAX_PANTRY)
 
-fun toRecipeTitles(recipes: List<FamilyRecipeResDto>): List<String> =
-    recipes.mapNotNull { toLifeText(it.title) }.distinct().take(MAX_RECIPES)
+fun toRecipeTitles(titles: List<String>): List<String> = titles.mapNotNull(::toLifeText).distinct().take(MAX_RECIPES)
 
 fun WeatherForecast.toLifeWeather() = LifeWeather(summary = summary, temperature = BigDecimal.valueOf(temperatureCelsius))
 

@@ -130,16 +130,23 @@ fun toChatTurns(newestFirst: List<AiMessage>): List<ChatTurn> =
             )
         }
 
-/** 답변한 상대를 [AiMessage.counterpart]에 담을 값. 클론이 삭제돼도 기본 AI의 답변과 섞이지 않는다. */
+/**
+ * 답변한 상대를 [AiMessage.counterpart]에 담을 값. 클론이 삭제되면 메시지의 cloneId는 null이 되므로,
+ * 페르소나와 클론을 함께 썼으면 둘 다 남겨 클론 없이 한 답변과 섞이지 않게 한다.
+ */
 fun toCounterpart(
     cloneId: Long?,
     personaId: Long?,
 ): String =
-    when {
-        personaId != null -> "PERSONA:$personaId"
-        cloneId != null -> "CLONE:$cloneId"
-        else -> "DEFAULT"
-    }
+    listOfNotNull(personaId?.let { "PERSONA:$it" }, cloneId?.let { "CLONE:$it" })
+        .joinToString("/")
+        .ifEmpty { "DEFAULT" }
+
+/** 이어받은 [history]에 다른 상대나 누구인지 모르는 답변이 있으면 그 말이 섞일 수 있다. 이런 답변은 통화가 이어받지 않는다. */
+fun isSoleCounterpart(
+    history: List<AiMessage>,
+    counterpart: String,
+): Boolean = history.none { it.role == ChatRole.ASSISTANT && it.counterpart != counterpart }
 
 /**
  * 통화가 이어받을 이력. 이번 통화와 같은 상대([cloneId])가 답한 질문만 오래된 순으로 남긴다.

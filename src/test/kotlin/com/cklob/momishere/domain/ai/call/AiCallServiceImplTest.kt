@@ -179,7 +179,7 @@ class AiCallServiceImplTest {
     @Test
     fun `채팅과 같은 생활 정보를 맥락에 넣고 요약을 남길 통화면 티켓과 안내에 담는다`() {
         givenBasicCall()
-        given(lifeContextService.build(1L)).willReturn(LifeContext(shopping = listOf("우유"), tasks = emptyList()))
+        given(lifeContextService.build(1L, null)).willReturn(LifeContext(shopping = listOf("우유"), tasks = emptyList()))
         given(callMemoService.open(42L, 1L, null)).willReturn(true)
         given(callMemoService.isEnabled()).willReturn(true)
 

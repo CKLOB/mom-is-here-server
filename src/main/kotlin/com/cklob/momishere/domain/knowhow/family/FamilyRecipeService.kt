@@ -52,6 +52,9 @@ interface FamilyRecipeService {
         version: Int? = null,
     ): FamilyRecipeResDto
 
+    /** 채팅과 통화의 AI에 알려 줄 레시피 제목을 최신순으로 돌려준다. 쓴 사람이나 승인한 사람이 가족 연결 동의를 철회한 레시피는 뺀다. */
+    fun findTitlesForAi(memberId: Long): List<String>
+
     /** 추천용. 본인과 연결된 가족의 승인된 레시피 중 보유 재료가 많이 들어간 것부터 돌려준다. */
     fun findApprovedFor(reqDto: FindApprovedFamilyRecipesReqDto): List<FamilyRecipeResDto>
 }

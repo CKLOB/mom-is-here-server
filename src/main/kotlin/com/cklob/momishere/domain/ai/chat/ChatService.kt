@@ -80,6 +80,8 @@ class ChatServiceImpl(
                 ?.let { ChatParent(it.parentId, it.profile, it.parentLabel) }
         val parent = pickChatParent(clone, connectService.listConnections(reqDto.memberId))
         val language = memberService.findLanguage(reqDto.memberId)
+        val usedCloneId = reqDto.cloneId.takeIf { clone?.profile?.isNotEmpty() == true }
+        val counterpart = toCounterpart(usedCloneId, reqDto.personaId)
         val request =
             buildChatRequest(
                 reqDto.question,
@@ -87,7 +89,7 @@ class ChatServiceImpl(
                 style,
                 parent,
                 persona?.toCustomPersona(),
-                lifeContextService.build(reqDto.memberId),
+                lifeContextService.build(reqDto.memberId, usedCloneId),
             )
         val result = aiServiceClient.call(reqDto.memberId) { readChat(it, request, language) }
         val family = parent?.profile.orEmpty()
@@ -95,7 +97,6 @@ class ChatServiceImpl(
         return requireNotNull(
             transactionTemplate.execute {
                 val now = Instant.now()
-                val usedCloneId = reqDto.cloneId.takeIf { request.parentProfile != null }
                 val title = buildConversationTitle(reqDto.question)
                 val preview = buildMessagePreview(result.answer)
                 val conversation =
@@ -135,7 +136,7 @@ class ChatServiceImpl(
                             cloneId = usedCloneId,
                             suggestedTasks = result.done.taskCandidates.map { SuggestedTask(it.title, it.dueHint) },
                             askParent = result.done.askParent?.let { AskParentSuggestion(it.question, it.reason) },
-                            counterpart = toCounterpart(usedCloneId, reqDto.personaId),
+                            counterpart = counterpart.takeIf { isSoleCounterpart(history, it) },
                             // 앞 답변에 있던 개인 정보를 다시 말할 수 있어 이어받은 대화도 함께 본다.
                             personal = request.lifeContext?.isPersonal() == true || history.any { it.personal },
                             createdAt = now,

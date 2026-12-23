@@ -1,7 +1,5 @@
 package com.cklob.momishere.domain.ai.call
 
-import com.cklob.momishere.domain.ai.clone.CloneService
-import com.cklob.momishere.domain.ai.clone.FindUsableProfileReqDto
 import com.cklob.momishere.global.ai.AiServiceClient
 import com.cklob.momishere.global.ai.AiServiceProperties
 import com.cklob.momishere.global.ai.client.models.CallMemo
@@ -41,7 +39,6 @@ private const val MAX_DECISION_LENGTH = 60
 @Service
 class CallMemoService(
     private val repository: AiCallMemoRepository,
-    private val cloneService: CloneService,
     private val aiServiceClient: AiServiceClient,
     private val properties: CallMemoProperties,
     private val aiProperties: AiServiceProperties,
@@ -62,17 +59,20 @@ class CallMemoService(
 
     fun isEnabled(): Boolean = properties.enabled
 
-    /** 다음 대화에 이어 쓸 최근 통화. 부모 클론과 한 통화는 그 클론을 지금 쓸 수 있을 때만 넣는다. */
-    fun findRecent(memberId: Long): List<CallMemoResDto> {
+    /**
+     * 다음 대화에 이어 쓸 최근 통화. 부모 클론과 한 통화는 같은 클론([usableCloneId], 지금 쓸 수 있는 것만)과의 대화에만 넣는다.
+     * 다른 상대의 답변에 섞이면 클론을 해제하거나 동의를 철회해도 그 말이 남는다.
+     */
+    fun findRecent(
+        memberId: Long,
+        usableCloneId: Long?,
+    ): List<CallMemoResDto> {
         if (!properties.enabled) return emptyList()
         collect(repository.findTop3ByMemberIdAndSummaryIsNullOrderByCreatedAtDesc(memberId))
         return findSaved(memberId)
-            .asSequence()
-            .filter { memo ->
-                memo.cloneId?.let { cloneService.findUsableProfile(FindUsableProfileReqDto(memberId, it)).isNotEmpty() } ?: true
-            }.take(RECENT_CALLS)
+            .filter { it.cloneId == null || it.cloneId == usableCloneId }
+            .take(RECENT_CALLS)
             .map { it.toResDto() }
-            .toList()
     }
 
     fun list(memberId: Long): List<CallMemoResDto> {

@@ -5,6 +5,8 @@ import com.cklob.momishere.domain.auth.MemberService
 import com.cklob.momishere.domain.connect.ConnectService
 import com.cklob.momishere.domain.connect.ConnectionResDto
 import com.cklob.momishere.domain.connect.RelationType
+import com.cklob.momishere.domain.consent.ConsentService
+import com.cklob.momishere.domain.consent.ConsentType
 import com.cklob.momishere.domain.notification.NotificationKind
 import com.cklob.momishere.domain.notification.NotificationService
 import com.cklob.momishere.global.InMemoryTransactionManager
@@ -35,6 +37,7 @@ class FamilyRecipeServiceImplTest {
     private val notificationService = mock(NotificationService::class.java)
     private val memberService =
         mock(MemberService::class.java).apply { given(findLanguage(anyLong())).willReturn(MemberLanguage.KO) }
+    private val consentService = mock(ConsentService::class.java)
     private val service =
         FamilyRecipeServiceImpl(
             familyRecipeRepository = recipes,
@@ -44,6 +47,7 @@ class FamilyRecipeServiceImplTest {
             indexService = indexService,
             notificationService = notificationService,
             memberService = memberService,
+            consentService = consentService,
             transactionTemplate = TransactionTemplate(InMemoryTransactionManager()),
         )
 
@@ -64,6 +68,44 @@ class FamilyRecipeServiceImplTest {
 
     private fun recipe(kind: FamilyRecipeKind = FamilyRecipeKind.RECIPE) =
         FamilyRecipe(authorMemberId = 1L, kind = kind, title = "된장찌개", body = "", id = 7L)
+
+    @Test
+    fun `쓴 사람이나 승인한 사람이 가족 연결 동의를 철회하면 AI에 레시피 제목을 주지 않는다`() {
+        connect(1L, 2L to RelationType.PARENT, 3L to RelationType.FRIEND)
+
+        fun approved(
+            title: String,
+            author: Long,
+            reviewer: Long,
+            kind: FamilyRecipeKind = FamilyRecipeKind.RECIPE,
+        ) = FamilyRecipe(authorMemberId = author, kind = kind, title = title, body = "").apply {
+            status = ApprovalStatus.APPROVED
+            reviewedByMemberId = reviewer
+        }
+        // 부모가 쓴 것, 내가 쓰고 부모가 승인한 것, 내가 쓰고 연결을 끊은 4번이 승인한 것
+        given(recipes.findAllByAuthorMemberIdInAndStatusOrderByIdDesc(listOf(2L, 1L), ApprovalStatus.APPROVED)).willReturn(
+            listOf(
+                approved("된장찌개", 2L, 1L),
+                approved("김밥", 1L, 2L),
+                approved("잡채", 1L, 4L),
+                approved("팁", 2L, 1L, FamilyRecipeKind.TIP),
+            ),
+        )
+        val agreed = mutableSetOf(1L, 2L, 4L)
+        given(consentService.isAgreed(anyLong(), eqType(ConsentType.FAMILY_CONNECT))).willAnswer { it.getArgument<Long>(0) in agreed }
+
+        assertEquals(listOf("된장찌개", "김밥", "잡채"), service.findTitlesForAi(1L))
+        agreed -= 2L
+        assertEquals(listOf("잡채"), service.findTitlesForAi(1L))
+        agreed += 2L
+        agreed -= 4L
+        assertEquals(listOf("된장찌개", "김밥"), service.findTitlesForAi(1L))
+    }
+
+    private fun eqType(type: ConsentType): ConsentType {
+        org.mockito.Mockito.eq(type)
+        return type
+    }
 
     @Test
     fun `친구는 가족 레시피를 보거나 승인할 수 없다`() {

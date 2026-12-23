@@ -249,13 +249,43 @@ class ChatServiceImplTest {
     }
 
     @Test
+    fun `페르소나가 클론과 함께 한 답변은 클론이 삭제돼 cloneId가 null이 돼도 이어받지 않는다`() {
+        // 클론을 삭제하면 ON DELETE SET NULL로 메시지와 대화의 cloneId만 null이 된다.
+        given(conversationRepository.findLatestWithClone(eqLong(1L), eqNullableLong(null), anyInstant()))
+            .willReturn(AiConversation(memberId = 1L, id = 30L))
+        given(messageRepository.findTop20ByConversationIdOrderByIdDesc(30L)).willReturn(
+            listOf(
+                message(ChatRole.ASSISTANT, "페르소나만 쓴 답변", counterpart = toCounterpart(null, 5L)),
+                message(ChatRole.USER, "질문 2"),
+                message(ChatRole.ASSISTANT, "클론 부모의 말이 든 답변", counterpart = toCounterpart(7L, 5L)),
+                message(ChatRole.USER, "질문 1"),
+            ),
+        )
+
+        val history = service.findCallHistory(FindCallHistoryReqDto(memberId = 1L, cloneId = null, personaId = 5L))
+
+        assertEquals(listOf("질문 1", "질문 2", "페르소나만 쓴 답변"), history.map { it.content })
+    }
+
+    @Test
+    fun `상대 값은 가장 긴 ID도 열에 들어가고 다른 상대의 말이 섞인 답변은 상대를 남기지 않는다`() {
+        assertEquals("PERSONA:5/CLONE:7", toCounterpart(7L, 5L))
+        assertTrue(toCounterpart(Long.MAX_VALUE, Long.MAX_VALUE).length <= 60)
+
+        val default = message(ChatRole.ASSISTANT, "a", counterpart = "DEFAULT")
+        assertTrue(isSoleCounterpart(listOf(default, message(ChatRole.USER, "q")), "DEFAULT"))
+        assertFalse(isSoleCounterpart(listOf(default, message(ChatRole.ASSISTANT, "b", counterpart = "CLONE:7")), "DEFAULT"))
+        assertFalse(isSoleCounterpart(listOf(message(ChatRole.ASSISTANT, "옛 답변")), "DEFAULT"))
+    }
+
+    @Test
     fun `생활 정보를 AI에 보내고 그걸 보고 만든 답변은 가족에게 보내지 않는다`() {
         val sseBody = "event: delta\ndata: {\"text\":\"우유 사야지\"}\n\nevent: done\ndata: {\"sources\":[],\"taskCandidates\":[]}\n\n"
         val (server, baseUrl, capturedBody) = startFakeAiChatServer(sseBody)
         try {
             given(styleService.get(GetAiStyleReqDto(1L))).willReturn(AiStyleResDto(style = AiStyle.GENTLE, label = "다정형"))
             given(connectService.listConnections(1L)).willReturn(emptyList())
-            given(lifeContextService.build(1L)).willReturn(LifeContext(calendarConnected = false, shopping = listOf("우유 2개")))
+            given(lifeContextService.build(1L, null)).willReturn(LifeContext(calendarConnected = false, shopping = listOf("우유 2개")))
             given(conversationRepository.save(anyConversation())).willReturn(AiConversation(memberId = 1L, id = 12L))
             val saved = mutableListOf<AiMessage>()
             given(messageRepository.save(any(AiMessage::class.java))).willAnswer { invocation ->

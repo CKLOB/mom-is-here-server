@@ -66,9 +66,10 @@ class LifeContextServiceTest {
                 OwnedItem(memberId = 1L, name = "계란", expiresOn = LocalDate.of(2026, 12, 25), id = 2L).toResDto(),
             ),
         )
-        given(callMemoService.findRecent(1L)).willReturn(listOf(CallMemoResDto(5L, now, "저녁을 정했다.", listOf("장보기"))))
+        given(familyRecipeService.findTitlesForAi(1L)).willReturn(listOf("김밥", "김밥", " "))
+        given(callMemoService.findRecent(1L, 7L)).willReturn(listOf(CallMemoResDto(5L, now, "저녁을 정했다.", listOf("장보기"))))
 
-        val life = service.build(1L)
+        val life = service.build(1L, 7L)
 
         assertEquals(true, life.calendarConnected)
         assertEquals("치과 예약" to "2026-12-23T01:00+09:00", life.events?.single()?.let { it.title to it.start.toString() })
@@ -77,6 +78,7 @@ class LifeContextServiceTest {
         assertEquals(listOf(false, true, false), life.tasks?.map { it.doneToday })
         assertEquals(listOf("우유 2개"), life.shopping)
         assertEquals(listOf("계란", "김치"), life.pantry?.map { it.name })
+        assertEquals(listOf("김밥"), life.recipes)
         assertEquals("흐림", life.weather?.summary)
         assertEquals(LocalDate.of(2026, 12, 23), life.recentCalls?.single()?.calledOn)
         assertTrue(life.isPersonal())
@@ -89,7 +91,7 @@ class LifeContextServiceTest {
         given(routineService.listRoutines(1L)).willThrow(IllegalStateException("down"))
         given(shoppingService.listItems(1L)).willReturn(emptyList())
 
-        val life = service.build(1L)
+        val life = service.build(1L, 7L)
 
         assertEquals(false, life.calendarConnected)
         assertNull(life.events)

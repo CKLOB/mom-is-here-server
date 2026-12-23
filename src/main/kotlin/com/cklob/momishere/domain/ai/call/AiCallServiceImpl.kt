@@ -88,7 +88,7 @@ class AiCallServiceImpl(
                 familyId = findFamilyParentId(reqDto.memberId, usableCloneId)?.toString(),
                 customPersona = customPersona?.toCustomPersona(),
                 history = findHistory(reqDto.memberId, usableCloneId, reqDto.personaId),
-                lifeContext = lifeContextService.build(reqDto.memberId),
+                lifeContext = lifeContextService.build(reqDto.memberId, usableCloneId),
             )
         val voiceId = reqDto.voiceOwnerId?.let { voiceCloneService.findCallVoiceId(reqDto.memberId, it) }
         val language = memberService.findLanguage(reqDto.memberId)
