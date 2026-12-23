@@ -1,5 +1,6 @@
 package com.cklob.momishere.domain.share
 
+import com.cklob.momishere.domain.auth.MemberLanguage
 import com.cklob.momishere.domain.connect.ConnectionResDto
 
 const val MAX_IMAGE_BYTES = 5 * 1024 * 1024
@@ -49,3 +50,13 @@ fun toAllowedImageType(contentType: String): String? =
         .trim()
         .lowercase()
         .takeIf { it in ALLOWED_IMAGE_TYPES }
+
+fun newPostMessage(
+    language: MemberLanguage,
+    authorName: String?,
+): String =
+    when (language) {
+        MemberLanguage.KO -> "${authorName?.let { "${it}님" } ?: "연결된 분"}이 새 소식을 올렸어요."
+        MemberLanguage.EN -> "${authorName ?: "Someone you're connected with"} shared an update."
+        MemberLanguage.JA -> "${authorName?.let { "${it}さん" } ?: "つながっている方"}が新しい近況を投稿しました。"
+    }

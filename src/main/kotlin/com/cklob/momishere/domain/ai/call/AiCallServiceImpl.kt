@@ -7,6 +7,7 @@ import com.cklob.momishere.domain.ai.chat.FindCallHistoryReqDto
 import com.cklob.momishere.domain.ai.clone.CloneService
 import com.cklob.momishere.domain.ai.clone.FindUsableProfileReqDto
 import com.cklob.momishere.domain.ai.clone.ListClonesReqDto
+import com.cklob.momishere.domain.ai.clone.ParentLabel
 import com.cklob.momishere.domain.ai.persona.AiPersonaIdReqDto
 import com.cklob.momishere.domain.ai.persona.AiPersonaService
 import com.cklob.momishere.domain.ai.voiceclone.VoiceCloneService
@@ -50,7 +51,21 @@ class AiCallServiceImpl(
     private val log = LoggerFactory.getLogger(javaClass)
 
     // 통화 기록 저장과 티켓 발급을 한 트랜잭션으로 묶어, 티켓을 못 만들면(503) 열린 통화가 남지 않게 한다.
-    override fun start(reqDto: StartAiCallReqDto): AiCallStartResDto {
+    override fun start(reqDto: StartAiCallReqDto): AiCallStartResDto = startCall(withCheckInCaller(reqDto))
+
+    /** 앱은 안부 전화를 받으면 늘 기본 AI 엄마로 시작한다. 상대를 고르지 않았으면 전화가 울릴 때 보인 사람이 말하게 한다. */
+    private fun withCheckInCaller(reqDto: StartAiCallReqDto): StartAiCallReqDto {
+        val picked = reqDto.persona != CallPersona.MOM || reqDto.cloneId != null || reqDto.personaId != null
+        if (reqDto.checkInCallId == null || picked) return reqDto
+        val caller = checkInCallService.findCaller(reqDto.memberId)
+        return reqDto.copy(
+            persona = if (caller.parentLabel == ParentLabel.DAD) CallPersona.DAD else CallPersona.MOM,
+            cloneId = caller.clone?.id,
+            voiceOwnerId = reqDto.voiceOwnerId ?: caller.clone?.parentMemberId,
+        )
+    }
+
+    private fun startCall(reqDto: StartAiCallReqDto): AiCallStartResDto {
         val startedNanos = System.nanoTime()
         val connectUrl =
             properties.callWsUrl.takeIf { it.isNotBlank() } ?: run {
@@ -59,13 +74,14 @@ class AiCallServiceImpl(
             }
         val customPersona = reqDto.personaId?.let { aiPersonaService.findOwnedForPrompt(AiPersonaIdReqDto(reqDto.memberId, it)) }
         val style = customPersona?.tonePreset ?: aiStyleService.get(GetAiStyleReqDto(reqDto.memberId)).style
+        val persona = customPersona?.let { callPersonaFor(it.relationLabel, reqDto.persona) } ?: reqDto.persona
         val profile =
             reqDto.cloneId?.let { cloneService.findUsableProfile(FindUsableProfileReqDto(reqDto.memberId, it)) } ?: emptyList()
         val usableCloneId = reqDto.cloneId.takeIf { profile.isNotEmpty() }
         val context =
             CallContext(
                 style = style.toCallStyle(),
-                parentProfile = toParentProfile(reqDto.persona, profile),
+                parentProfile = toParentProfile(persona, profile),
                 familyId = findFamilyParentId(reqDto.memberId, usableCloneId)?.toString(),
                 customPersona = customPersona?.toCustomPersona(),
                 history = findHistory(reqDto.memberId, usableCloneId),
@@ -79,7 +95,7 @@ class AiCallServiceImpl(
                         aiCallRepository.save(
                             AiCall(
                                 memberId = reqDto.memberId,
-                                persona = reqDto.persona,
+                                persona = persona,
                                 model = AI_CALL_MODEL,
                                 setupLatencyMs = ((System.nanoTime() - startedNanos) / 1_000_000).toInt(),
                             ),
@@ -93,7 +109,7 @@ class AiCallServiceImpl(
                             userId = reqDto.memberId,
                             callSessionId = savedId.toString(),
                             context = context,
-                            persona = reqDto.persona.toTicketPersona(),
+                            persona = persona.toTicketPersona(),
                             voiceId = voiceId,
                             language = language,
                             checkIn = reqDto.checkInCallId != null,

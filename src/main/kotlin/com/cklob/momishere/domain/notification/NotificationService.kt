@@ -1,5 +1,7 @@
 package com.cklob.momishere.domain.notification
 
+import java.time.Instant
+
 interface NotificationService {
     fun getSetting(memberId: Long): NotificationSettingResDto
 
@@ -46,6 +48,12 @@ interface NotificationService {
 
     /** 푸시를 기기마다 보낸다. 실패해도 던지지 않는다. 외부 호출이므로 트랜잭션 안에서 부르지 않는다. */
     fun sendPush(push: PushMessage)
+
+    /** 지금이 조용한 시간이거나 미루기('오늘 그만') 중인지. 안부 전화처럼 알림 밖에서 거는 것도 이 시간에는 쉰다. */
+    fun isPaused(
+        memberId: Long,
+        now: Instant,
+    ): Boolean
 
     fun listNotifications(
         memberId: Long,

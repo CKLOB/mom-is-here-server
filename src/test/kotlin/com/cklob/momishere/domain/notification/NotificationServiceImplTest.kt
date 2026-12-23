@@ -14,6 +14,7 @@ import com.cklob.momishere.global.currentTxState
 import com.cklob.momishere.global.exception.ExpectedException
 import com.cklob.momishere.global.transactionalProxy
 import org.mockito.ArgumentCaptor
+import org.mockito.ArgumentMatchers.anyLong
 import org.mockito.BDDMockito.given
 import org.mockito.Mockito.any
 import org.mockito.Mockito.anyLong
@@ -26,7 +27,9 @@ import org.springframework.http.HttpStatus
 import org.springframework.transaction.support.TransactionTemplate
 import org.springframework.web.client.RestClient
 import java.time.Instant
+import java.time.LocalDateTime
 import java.time.LocalTime
+import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -37,7 +40,8 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class NotificationServiceImplTest {
-    private val settingRepository = mock(NotificationSettingRepository::class.java)
+    private val settingRepository =
+        mock(NotificationSettingRepository::class.java).apply { given(findByMemberId(anyLong())).willReturn(awakeSetting(1L)) }
     private val deviceTokenRepository = mock(DeviceTokenRepository::class.java)
     private val sentRepository = mock(SentNotificationRepository::class.java)
 
@@ -82,7 +86,7 @@ class NotificationServiceImplTest {
 
     @Test
     fun `AI 서비스가 실패해도 템플릿 문구로 잔소리를 보내고 이력을 저장한다`() {
-        given(settingRepository.findByMemberId(1L)).willReturn(NotificationSetting(memberId = 1L))
+        given(settingRepository.findByMemberId(1L)).willReturn(awakeSetting(memberId = 1L))
         given(styleService.get(GetAiStyleReqDto(1L))).willReturn(AiStyleResDto(AiStyle.GENTLE, "부드러운 안내"))
         given(
             deviceTokenRepository.findAllByMemberIdAndPlatformIn(1L, listOf(Platform.ANDROID, Platform.IOS)),
@@ -105,7 +109,7 @@ class NotificationServiceImplTest {
 
     @Test
     fun `스누즈로 건너뛴 잔소리는 AI 호출과 기록 없이 넘어가고 다음 실행에서 발송한다`() {
-        val setting = NotificationSetting(memberId = 1L, snoozeUntil = Instant.now().plusSeconds(3600))
+        val setting = awakeSetting(memberId = 1L, snoozeUntil = Instant.now().plusSeconds(3600))
         givenNaggingTarget(setting)
 
         service.sendNagging(1L, "빨래", 1)
@@ -136,7 +140,7 @@ class NotificationServiceImplTest {
     @Test
     fun `잔소리 종류를 끈 회원은 스누즈 중에도 푸시 없이 이력을 저장한다`() {
         givenNaggingTarget(
-            NotificationSetting(memberId = 1L, careEnabled = false, snoozeUntil = Instant.now().plusSeconds(3600)),
+            awakeSetting(memberId = 1L, careEnabled = false, snoozeUntil = Instant.now().plusSeconds(3600)),
         )
 
         service.sendNagging(1L, "빨래", 1)
@@ -148,7 +152,7 @@ class NotificationServiceImplTest {
 
     @Test
     fun `같은 할 일은 하루 한 번만 보낸다`() {
-        givenNaggingTarget(NotificationSetting(memberId = 1L))
+        givenNaggingTarget(awakeSetting(memberId = 1L))
         given(sentRepository.existsByMemberIdAndDedupKey(anyLong(), anyString())).willReturn(true)
 
         service.sendNagging(1L, "빨래", 1)
@@ -158,7 +162,7 @@ class NotificationServiceImplTest {
 
     @Test
     fun `하루 한도에 닿으면 잔소리를 보내지 않는다`() {
-        givenNaggingTarget(NotificationSetting(memberId = 1L))
+        givenNaggingTarget(awakeSetting(memberId = 1L))
         given(sentRepository.countByMemberIdAndSentAtAfter(anyLong(), anyInstant())).willReturn(2L)
 
         service.sendNagging(1L, "빨래", 1)
@@ -168,7 +172,7 @@ class NotificationServiceImplTest {
 
     @Test
     fun `알림을 끈 회원에게는 잔소리 이력도 저장하지 않는다`() {
-        given(settingRepository.findByMemberId(1L)).willReturn(NotificationSetting(memberId = 1L, enabled = false))
+        given(settingRepository.findByMemberId(1L)).willReturn(awakeSetting(memberId = 1L, enabled = false))
 
         service.sendNagging(1L, "빨래", 1)
 
@@ -207,7 +211,7 @@ class NotificationServiceImplTest {
 
     @Test
     fun `일반 알림 발송 시 종류와 딥링크를 포함해 이력을 저장하고 푸시를 보낸다`() {
-        given(settingRepository.findByMemberId(2L)).willReturn(NotificationSetting(memberId = 2L))
+        given(settingRepository.findByMemberId(2L)).willReturn(awakeSetting(memberId = 2L))
         given(
             deviceTokenRepository.findAllByMemberIdAndPlatformIn(2L, listOf(Platform.ANDROID, Platform.IOS)),
         ).willReturn(listOf(DeviceToken(memberId = 2L, token = "tok", platform = Platform.ANDROID)))
@@ -248,7 +252,7 @@ class NotificationServiceImplTest {
     @Test
     fun `일반 알림도 스누즈 중에는 푸시를 생략하고 이력은 남긴다`() {
         given(settingRepository.findByMemberId(2L)).willReturn(
-            NotificationSetting(memberId = 2L, snoozeUntil = Instant.now().plusSeconds(600)),
+            awakeSetting(memberId = 2L, snoozeUntil = Instant.now().plusSeconds(600)),
         )
 
         sendNotice(2L, "엄빠", "질문이 도착했어요.", NotificationKind.FAMILY, "/family/questions/1")
@@ -446,7 +450,7 @@ class NotificationServiceImplTest {
 
     @Test
     fun `일반 알림 발송 대상 조회에서 IOS_VOIP 플랫폼 토큰은 제외된다`() {
-        given(settingRepository.findByMemberId(3L)).willReturn(NotificationSetting(memberId = 3L))
+        given(settingRepository.findByMemberId(3L)).willReturn(awakeSetting(memberId = 3L))
         given(
             deviceTokenRepository.findAllByMemberIdAndPlatformIn(3L, listOf(Platform.ANDROID, Platform.IOS)),
         ).willReturn(emptyList())
@@ -461,7 +465,7 @@ class NotificationServiceImplTest {
     @Test
     fun `잔소리 알림을 끄면 푸시는 보내지 않지만 이력은 저장한다`() {
         given(settingRepository.findByMemberId(1L)).willReturn(
-            NotificationSetting(memberId = 1L, careEnabled = false, familyEnabled = true),
+            awakeSetting(memberId = 1L, careEnabled = false, familyEnabled = true),
         )
         given(styleService.get(GetAiStyleReqDto(1L))).willReturn(AiStyleResDto(AiStyle.GENTLE, "부드러운 안내"))
 
@@ -477,7 +481,7 @@ class NotificationServiceImplTest {
     @Test
     fun `가족 알림을 끄면 푸시는 보내지 않지만 이력은 저장한다`() {
         given(settingRepository.findByMemberId(2L)).willReturn(
-            NotificationSetting(memberId = 2L, careEnabled = true, familyEnabled = false),
+            awakeSetting(memberId = 2L, careEnabled = true, familyEnabled = false),
         )
 
         sendNotice(2L, "엄빠", "부모님이 질문에 답했어요.", NotificationKind.FAMILY, "/family/questions/3")
@@ -491,7 +495,7 @@ class NotificationServiceImplTest {
     @Test
     fun `가족 알림이 꺼져 있어도 잔소리 알림이 켜져 있으면 잔소리 푸시를 보낸다`() {
         given(settingRepository.findByMemberId(1L)).willReturn(
-            NotificationSetting(memberId = 1L, careEnabled = true, familyEnabled = false),
+            awakeSetting(memberId = 1L, careEnabled = true, familyEnabled = false),
         )
         given(styleService.get(GetAiStyleReqDto(1L))).willReturn(AiStyleResDto(AiStyle.GENTLE, "부드러운 안내"))
         given(
@@ -507,7 +511,7 @@ class NotificationServiceImplTest {
     @Test
     fun `잔소리 알림이 꺼져 있어도 가족 알림이 켜져 있으면 가족 푸시를 보낸다`() {
         given(settingRepository.findByMemberId(2L)).willReturn(
-            NotificationSetting(memberId = 2L, careEnabled = false, familyEnabled = true),
+            awakeSetting(memberId = 2L, careEnabled = false, familyEnabled = true),
         )
         given(
             deviceTokenRepository.findAllByMemberIdAndPlatformIn(2L, listOf(Platform.ANDROID, Platform.IOS)),
@@ -584,6 +588,23 @@ class NotificationServiceImplTest {
     }
 
     @Test
+    fun `조용한 시간을 정한 적이 없으면 밤 11시부터 아침 8시까지 쉰다`() {
+        fun at(time: String) = LocalDateTime.parse("2026-12-23T$time").atZone(ZoneId.systemDefault()).toInstant()
+
+        given(settingRepository.findByMemberId(8L)).willReturn(NotificationSetting(memberId = 8L))
+        given(settingRepository.findByMemberId(9L)).willReturn(null)
+
+        listOf(8L, 9L).forEach { memberId ->
+            assertEquals(
+                listOf(false, true, true, false),
+                listOf("22:59", "23:00", "07:59", "08:00").map { service.isPaused(memberId, at(it)) },
+            )
+            assertEquals(LocalTime.of(23, 0), service.getSetting(memberId).quietHoursStart)
+            assertEquals(LocalTime.of(8, 0), service.getSetting(memberId).quietHoursEnd)
+        }
+    }
+
+    @Test
     fun `설정이 없는 회원의 조회 응답은 종류별 받기가 모두 true다`() {
         given(settingRepository.findByMemberId(9L)).willReturn(null)
 
@@ -597,7 +618,7 @@ class NotificationServiceImplTest {
     @Test
     fun `스케줄 잔소리 푸시는 수신자의 저장된 언어로 제목과 대체 문구를 보낸다`() {
         given(memberService.findLanguage(1L)).willReturn(MemberLanguage.JA)
-        given(settingRepository.findByMemberId(1L)).willReturn(NotificationSetting(memberId = 1L))
+        given(settingRepository.findByMemberId(1L)).willReturn(awakeSetting(memberId = 1L))
         given(styleService.get(GetAiStyleReqDto(1L))).willReturn(AiStyleResDto(AiStyle.GENTLE, "부드러운 안내"))
         given(
             deviceTokenRepository.findAllByMemberIdAndPlatformIn(1L, listOf(Platform.ANDROID, Platform.IOS)),
@@ -647,7 +668,7 @@ class NotificationServiceImplTest {
                     TransactionTemplate(InMemoryTransactionManager()),
                 )
             given(memberService.findLanguage(1L)).willReturn(MemberLanguage.EN)
-            given(settingRepository.findByMemberId(1L)).willReturn(NotificationSetting(memberId = 1L))
+            given(settingRepository.findByMemberId(1L)).willReturn(awakeSetting(memberId = 1L))
             given(styleService.get(GetAiStyleReqDto(1L))).willReturn(AiStyleResDto(AiStyle.GENTLE, "부드러운 안내"))
             given(
                 deviceTokenRepository.findAllByMemberIdAndPlatformIn(1L, listOf(Platform.ANDROID, Platform.IOS)),
@@ -664,7 +685,7 @@ class NotificationServiceImplTest {
 
     @Test
     fun `AI 문구와 푸시는 트랜잭션 밖에서 부르고 이력과 중복 기록은 푸시 전에 쓰기 트랜잭션에서 저장한다`() {
-        givenNaggingTarget(NotificationSetting(memberId = 1L))
+        givenNaggingTarget(awakeSetting(memberId = 1L))
         val calls = mutableListOf<Pair<String, TxState>>()
 
         proxiedService(calls).sendNagging(1L, "빨래", 1)
@@ -685,7 +706,7 @@ class NotificationServiceImplTest {
             )
 
         changes.forEach { change ->
-            val setting = NotificationSetting(memberId = 1L)
+            val setting = awakeSetting(memberId = 1L)
             givenNaggingTarget(setting)
             val calls = mutableListOf<Pair<String, TxState>>()
 
@@ -742,6 +763,23 @@ class NotificationServiceImplTest {
             transactionManager,
         )
     }
+
+    /** 테스트를 밤에 돌려도 기본 조용한 시간(23~8시)에 걸리지 않는 설정이다. */
+    private fun awakeSetting(
+        memberId: Long,
+        enabled: Boolean = true,
+        careEnabled: Boolean = true,
+        familyEnabled: Boolean = true,
+        snoozeUntil: Instant? = null,
+    ) = NotificationSetting(
+        memberId = memberId,
+        enabled = enabled,
+        careEnabled = careEnabled,
+        familyEnabled = familyEnabled,
+        snoozeUntil = snoozeUntil,
+        quietHoursStart = LocalTime.MIN,
+        quietHoursEnd = LocalTime.MIN,
+    )
 
     /** 부른 쪽이 하듯 이력을 저장하고 푸시를 보낸다. */
     private fun sendNotice(

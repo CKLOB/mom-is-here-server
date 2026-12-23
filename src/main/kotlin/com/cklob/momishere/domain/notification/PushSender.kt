@@ -11,10 +11,11 @@ interface PushSender {
         data: Map<String, String> = emptyMap(),
     )
 
-    /** 알림 배너 없이 앱이 직접 처리하는 데이터 전용 메시지(예: Android 안부 전화 수신 화면)를 보낸다. */
+    /** 알림 배너 없이 앱이 직접 처리하는 데이터 전용 메시지(예: Android 안부 전화 수신 화면)를 보낸다. ttlSeconds 안에 닿지 못하면 버린다. */
     fun sendData(
         token: String,
         platform: Platform,
         data: Map<String, String>,
+        ttlSeconds: Long? = null,
     )
 }

@@ -184,6 +184,11 @@ class NotificationServiceImpl(
         }
     }
 
+    override fun isPaused(
+        memberId: Long,
+        now: Instant,
+    ): Boolean = isPaused(notificationSettingRepository.findByMemberId(memberId) ?: NotificationSetting(memberId = memberId), now)
+
     override fun listNotifications(
         memberId: Long,
         reqDto: QueryNotificationHistoryReqDto,
@@ -248,7 +253,7 @@ class NotificationServiceImpl(
         unsaved: NotificationHistory,
     ): PushMessage? {
         val history = notificationHistoryRepository.save(unsaved)
-        if (isPushSuppressed(setting, history.kind, history.createdAt)) return null
+        if (isPushSuppressed(history.memberId, setting, history.kind, history.createdAt)) return null
         val data =
             buildMap {
                 put("notificationId", history.id!!.toString())
@@ -262,12 +267,13 @@ class NotificationServiceImpl(
     }
 
     private fun isPushSuppressed(
+        memberId: Long,
         setting: NotificationSetting?,
         kind: NotificationKind,
         now: Instant,
     ): Boolean {
-        if (setting == null) return false
-        return !isKindEnabled(setting, kind) || isPaused(setting, now)
+        val effective = setting ?: NotificationSetting(memberId = memberId)
+        return !isKindEnabled(effective, kind) || isPaused(effective, now)
     }
 
     // 시각은 now로만 판단한다. 문구를 만드는 사이 조용한 시간이 시작돼도 중복 키만 남고 푸시가 빠지는 일이 없다.
@@ -276,7 +282,11 @@ class NotificationServiceImpl(
         now: Instant,
     ): Boolean =
         setting.snoozeUntil?.isAfter(now) == true ||
-            isWithinQuietHours(LocalTime.ofInstant(now, ZoneId.systemDefault()), setting.quietHoursStart, setting.quietHoursEnd)
+            isWithinQuietHours(
+                LocalTime.ofInstant(now, ZoneId.systemDefault()),
+                setting.effectiveQuietHoursStart,
+                setting.effectiveQuietHoursEnd,
+            )
 
     private fun isKindEnabled(
         setting: NotificationSetting,

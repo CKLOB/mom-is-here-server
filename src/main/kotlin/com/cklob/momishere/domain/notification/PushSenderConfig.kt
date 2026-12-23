@@ -113,9 +113,10 @@ class PlatformRoutingPushSender(
         token: String,
         platform: Platform,
         data: Map<String, String>,
+        ttlSeconds: Long?,
     ) {
         when (platform) {
-            Platform.ANDROID -> fcmPushSender.sendData(token, platform, data)
+            Platform.ANDROID -> fcmPushSender.sendData(token, platform, data, ttlSeconds)
             Platform.IOS -> log.warn("Ignoring IOS token in PushSender.sendData")
             Platform.IOS_VOIP -> apnsPushSender.sendVoip(token, data)
         }

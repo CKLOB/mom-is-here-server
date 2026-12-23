@@ -1,24 +1,49 @@
 package com.cklob.momishere.domain.connect
 
+import com.cklob.momishere.domain.auth.MemberLanguage
 import com.cklob.momishere.domain.auth.MemberService
+import com.cklob.momishere.domain.notification.NotificationKind
+import com.cklob.momishere.domain.notification.NotificationService
+import com.cklob.momishere.domain.notification.Platform
+import com.cklob.momishere.domain.notification.PushMessage
+import com.cklob.momishere.global.InMemoryTransactionManager
+import com.cklob.momishere.global.TxState
+import com.cklob.momishere.global.currentTxState
+import com.cklob.momishere.global.exception.ExpectedException
+import com.cklob.momishere.global.transactionalProxy
 import org.mockito.ArgumentMatchers.any
+import org.mockito.ArgumentMatchers.anyLong
 import org.mockito.ArgumentMatchers.anyString
 import org.mockito.BDDMockito.given
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.verify
 import org.springframework.context.ApplicationEventPublisher
+import org.springframework.http.HttpStatus
+import org.springframework.transaction.support.TransactionTemplate
 import java.time.Instant
 import java.util.Optional
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 
 class ConnectServiceImplTest {
     private val connectionInviteRepository = mock(ConnectionInviteRepository::class.java)
     private val connectionRepository = mock(ConnectionRepository::class.java)
-    private val memberService = mock(MemberService::class.java)
+    private val memberService =
+        mock(MemberService::class.java).apply { given(findLanguage(anyLong())).willReturn(MemberLanguage.KO) }
+    private val notificationService = mock(NotificationService::class.java)
+    private val transactionTemplate = TransactionTemplate(InMemoryTransactionManager())
     private val eventPublisher = mock(ApplicationEventPublisher::class.java)
-    private val service = ConnectServiceImpl(connectionInviteRepository, connectionRepository, memberService, eventPublisher)
+    private val service =
+        ConnectServiceImpl(
+            connectionInviteRepository,
+            connectionRepository,
+            memberService,
+            eventPublisher,
+            notificationService,
+            transactionTemplate,
+        )
 
     private fun serviceWithLink(baseUrl: String) =
         ConnectServiceImpl(
@@ -26,6 +51,8 @@ class ConnectServiceImplTest {
             connectionRepository,
             memberService,
             eventPublisher,
+            notificationService,
+            transactionTemplate,
             InviteLinkProperties(baseUrl = baseUrl),
         )
 
@@ -182,4 +209,77 @@ class ConnectServiceImplTest {
             ),
         )
     }
+
+    @Test
+    fun `이미 다른 관계로 연결된 사람의 초대는 거절되고 초대는 쓰이지 않는다`() {
+        val invite = pendingInvite(RelationType.PARENT)
+        given(connectionInviteRepository.findByCode("ABCD1234")).willReturn(invite)
+        given(connectionRepository.findByMemberLowIdAndMemberHighId(1L, 2L))
+            .willReturn(Connection(memberLowId = 1L, memberHighId = 2L, relationType = RelationType.FRIEND, id = 10L))
+
+        val e = assertFailsWith<ExpectedException> { service.acceptInvite(2L, "ABCD1234") }
+
+        assertEquals(HttpStatus.CONFLICT, e.status)
+        assertEquals(InviteStatus.PENDING, invite.status)
+    }
+
+    @Test
+    fun `수락·거절·연결 끊기는 상대에게 알리고 푸시는 커밋 뒤에 보낸다`() {
+        val calls = mutableListOf<Triple<String, Any?, TxState>>()
+        val bodies = mutableListOf<Any?>()
+        val notifications =
+            mock(NotificationService::class.java) {
+                val saving = it.method.name == "saveNotice"
+                calls += Triple(it.method.name, if (saving) it.arguments[0] else null, currentTxState())
+                if (saving) {
+                    assertEquals(NotificationKind.FAMILY, it.arguments[3])
+                    assertEquals("/family", it.arguments[4])
+                    bodies += it.arguments[2]
+                }
+                if (saving) PushMessage(mapOf("t" to Platform.IOS), "엄빠", "알림", emptyMap()) else null
+            }
+        val transactionManager = InMemoryTransactionManager()
+        val proxied =
+            transactionalProxy<ConnectService>(
+                ConnectServiceImpl(
+                    connectionInviteRepository,
+                    connectionRepository,
+                    memberService,
+                    eventPublisher,
+                    notifications,
+                    TransactionTemplate(transactionManager),
+                ),
+                transactionManager,
+            )
+        val connection = Connection(memberLowId = 1L, memberHighId = 2L, relationType = RelationType.FRIEND, id = 10L)
+        given(connectionInviteRepository.findByCode("ABCD1234"))
+            .willReturn(pendingInvite(RelationType.FRIEND), pendingInvite(RelationType.FRIEND))
+        given(connectionRepository.findByMemberLowIdAndMemberHighId(1L, 2L)).willReturn(connection)
+        given(connectionRepository.findById(10L)).willReturn(Optional.of(connection))
+        given(memberService.findDisplayName(2L)).willReturn("민지")
+
+        proxied.acceptInvite(2L, "ABCD1234")
+        proxied.rejectInvite(2L, "ABCD1234")
+        proxied.disconnect(2L, 10L)
+
+        val each = listOf(Triple("saveNotice", 1L as Any?, TxState.WRITABLE), Triple("sendPush", null, TxState.NONE))
+        assertEquals(each + each + each, calls.toList())
+        assertEquals(
+            listOf<Any?>(
+                "민지님이 초대를 수락했어요. 이제 연결됐어요.",
+                "민지님이 초대를 거절했어요. 필요하면 새 초대 링크를 보내 주세요.",
+                "민지님과 연결이 끊겼어요.",
+            ),
+            bodies,
+        )
+    }
+
+    private fun pendingInvite(relationType: RelationType) =
+        ConnectionInvite(
+            inviterId = 1L,
+            code = "ABCD1234",
+            relationType = relationType,
+            expiresAt = Instant.now().plusSeconds(3600),
+            id = 5L,
+        )
 }

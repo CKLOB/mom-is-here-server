@@ -46,6 +46,18 @@ fun CallPersona.toTicketPersona(): CallTicket.Persona =
         CallPersona.DAD -> CallTicket.Persona.DAD
     }
 
+private val MALE_RELATION =
+    Regex("아빠|아버|오빠|삼촌|이모부|고모부|형님?$|\\b(grand)?(dad|father|pa)(dy)?\\b|\\b(grandpa|brother|uncle)\\b|父|兄|おじ", RegexOption.IGNORE_CASE)
+
+/**
+ * 사용자 지정 페르소나의 기본 음성을 관계 호칭으로 고른다. 앱은 페르소나 통화에 늘 MOM을 보내서 아빠나 할아버지도 엄마 음성으로 말했다.
+ * ponytail: 음성이 엄마·아빠 둘뿐이라 호칭의 성별만 본다. 음성을 고르는 기능이 생기면 페르소나에 저장한 음성을 쓴다.
+ */
+fun callPersonaFor(
+    relationLabel: String,
+    requested: CallPersona,
+): CallPersona = if (MALE_RELATION.containsMatchIn(relationLabel.trim())) CallPersona.DAD else requested
+
 fun AiStyle.toCallStyle(): CallContext.Style =
     when (this) {
         AiStyle.GENTLE -> CallContext.Style.GENTLE
