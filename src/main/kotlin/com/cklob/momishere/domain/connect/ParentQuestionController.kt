@@ -5,6 +5,7 @@ import io.swagger.v3.oas.annotations.tags.Tag
 import jakarta.validation.Valid
 import org.springframework.http.HttpStatus
 import org.springframework.security.core.annotation.AuthenticationPrincipal
+import org.springframework.web.bind.annotation.DeleteMapping
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
@@ -42,6 +43,14 @@ class ParentQuestionController(
         @PathVariable questionId: Long,
         @Valid @RequestBody reqDto: AnswerParentQuestionReqDto,
     ): ParentQuestionResDto = parentQuestionService.answer(memberId, questionId, reqDto)
+
+    @Operation(summary = "질문 삭제", description = "질문한 사람만 답변이 달리기 전에 지울 수 있습니다. 답변이 달렸으면 409입니다.")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @DeleteMapping("/{questionId}")
+    fun delete(
+        @AuthenticationPrincipal memberId: Long,
+        @PathVariable questionId: Long,
+    ) = parentQuestionService.delete(memberId, questionId)
 
     @Operation(summary = "질문 조회", description = "질문한 사람이나 질문받은 부모만 볼 수 있습니다.")
     @GetMapping("/{questionId}")

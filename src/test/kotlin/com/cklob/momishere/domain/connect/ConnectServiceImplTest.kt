@@ -21,7 +21,6 @@ import org.springframework.context.ApplicationEventPublisher
 import org.springframework.http.HttpStatus
 import org.springframework.transaction.support.TransactionTemplate
 import java.time.Instant
-import java.util.Optional
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -86,14 +85,12 @@ class ConnectServiceImplTest {
                         memberHighId = 2L,
                         relationType = RelationType.PARENT,
                         parentMemberId = 2L,
-                        canShareDaily = true,
                         id = 10L,
                     ),
                     Connection(
                         memberLowId = 1L,
                         memberHighId = 3L,
                         relationType = RelationType.SIBLING,
-                        canShareDaily = false,
                         id = 11L,
                     ),
                 ),
@@ -126,7 +123,6 @@ class ConnectServiceImplTest {
                 memberHighId = c.memberHighId,
                 relationType = c.relationType,
                 parentMemberId = c.parentMemberId,
-                canShareDaily = c.canShareDaily,
                 id = 10L,
             )
         }
@@ -146,16 +142,68 @@ class ConnectServiceImplTest {
                 memberHighId = 2L,
                 relationType = RelationType.PARENT,
                 parentMemberId = 2L,
-                canShareDaily = true,
                 id = 10L,
             )
-        given(connectionRepository.findById(10L)).willReturn(Optional.of(connection))
+        given(connectionRepository.findLockedById(10L)).willReturn(connection)
         given(memberService.findDisplayName(2L)).willReturn("김영희")
 
         val result = service.updateSharePermission(1L, 10L, UpdateSharePermissionReqDto(canShareDaily = false))
 
         assertEquals(false, result.canShareDaily)
         assertEquals("김영희", result.displayName)
+    }
+
+    @Test
+    fun `공유 허용은 바꾼 사람의 값만 바뀌고 상대 값은 그대로다`() {
+        val connection = Connection(memberLowId = 1L, memberHighId = 2L, relationType = RelationType.SIBLING, id = 10L)
+        given(connectionRepository.findLockedById(10L)).willReturn(connection)
+        given(connectionRepository.findAllByMemberLowIdOrMemberHighId(anyLong(), anyLong())).willReturn(listOf(connection))
+
+        // (내가 상대에게 공유하는지, 상대가 나에게 공유하는지)
+        fun values(memberId: Long) = service.listConnections(memberId).single().let { it.canShareDaily to it.counterpartSharesDaily }
+
+        fun update(
+            memberId: Long,
+            share: Boolean,
+        ) = service.updateSharePermission(memberId, 10L, UpdateSharePermissionReqDto(canShareDaily = share)).canShareDaily
+
+        assertEquals(false, update(1L, share = false))
+        assertEquals(false to true, values(1L))
+        assertEquals(true to false, values(2L))
+
+        assertEquals(true, update(2L, share = true))
+        assertEquals(false to true, values(1L))
+
+        assertEquals(false, update(2L, share = false))
+        assertEquals(true, update(1L, share = true))
+        assertEquals(true to false, values(1L))
+        assertEquals(false to true, values(2L))
+    }
+
+    @Test
+    fun `나누기 전 칼럼에는 두 사람이 모두 켰을 때만 켜진 값을 남긴다`() {
+        val connection = Connection(memberLowId = 1L, memberHighId = 2L, relationType = RelationType.SIBLING, id = 10L)
+
+        connection.changeSharesDaily(2L, false)
+        assertEquals(false, connection.canShareDaily)
+        connection.changeSharesDaily(1L, true)
+        assertEquals(false, connection.canShareDaily)
+        connection.changeSharesDaily(2L, true)
+        assertEquals(true, connection.canShareDaily)
+    }
+
+    @Test
+    fun `남의 연결은 공유 허용을 바꿀 수 없다`() {
+        val connection = Connection(memberLowId = 1L, memberHighId = 2L, relationType = RelationType.SIBLING, id = 10L)
+        given(connectionRepository.findLockedById(10L)).willReturn(connection)
+
+        val e =
+            assertFailsWith<ExpectedException> {
+                service.updateSharePermission(3L, 10L, UpdateSharePermissionReqDto(canShareDaily = false))
+            }
+
+        assertEquals(HttpStatus.FORBIDDEN, e.status)
+        assertEquals(true to true, connection.sharesDaily(1L) to connection.sharesDaily(2L))
     }
 
     @Test
@@ -166,10 +214,9 @@ class ConnectServiceImplTest {
                 memberHighId = 2L,
                 relationType = RelationType.PARENT,
                 parentMemberId = 2L,
-                canShareDaily = true,
                 id = 10L,
             )
-        given(connectionRepository.findById(10L)).willReturn(Optional.of(connection))
+        given(connectionRepository.findLockedById(10L)).willReturn(connection)
 
         service.disconnect(memberId = 2L, connectionId = 10L)
 
@@ -192,10 +239,9 @@ class ConnectServiceImplTest {
                 memberHighId = 3L,
                 relationType = RelationType.SIBLING,
                 parentMemberId = null,
-                canShareDaily = true,
                 id = 11L,
             )
-        given(connectionRepository.findById(11L)).willReturn(Optional.of(connection))
+        given(connectionRepository.findLockedById(11L)).willReturn(connection)
 
         service.disconnect(memberId = 1L, connectionId = 11L)
 
@@ -255,7 +301,7 @@ class ConnectServiceImplTest {
         given(connectionInviteRepository.findByCode("ABCD1234"))
             .willReturn(pendingInvite(RelationType.FRIEND), pendingInvite(RelationType.FRIEND))
         given(connectionRepository.findByMemberLowIdAndMemberHighId(1L, 2L)).willReturn(connection)
-        given(connectionRepository.findById(10L)).willReturn(Optional.of(connection))
+        given(connectionRepository.findLockedById(10L)).willReturn(connection)
         given(memberService.findDisplayName(2L)).willReturn("민지")
 
         proxied.acceptInvite(2L, "ABCD1234")

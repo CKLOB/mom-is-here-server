@@ -4,12 +4,16 @@ import com.cklob.momishere.domain.auth.MemberService
 import com.cklob.momishere.domain.connect.ConnectService
 import com.cklob.momishere.domain.connect.ConnectionDeletedEvent
 import com.cklob.momishere.domain.connect.ConnectionResDto
+import com.cklob.momishere.domain.knowhow.tip.TipProperties
 import com.cklob.momishere.domain.notification.NotificationService
 import com.cklob.momishere.domain.notification.PushMessage
+import com.cklob.momishere.domain.notification.alertOperators
 import com.cklob.momishere.domain.notification.saveFamilyNotice
 import com.cklob.momishere.domain.notification.saveThenPush
 import com.cklob.momishere.global.exception.ExpectedException
+import org.slf4j.LoggerFactory
 import org.springframework.context.event.EventListener
+import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Propagation
@@ -25,7 +29,11 @@ class ShareServiceImpl(
     private val memberService: MemberService,
     private val notificationService: NotificationService,
     private val transactionTemplate: TransactionTemplate,
+    private val sharedPostReportRepository: SharedPostReportRepository,
+    private val tipProperties: TipProperties,
 ) : ShareService {
+    private val log = LoggerFactory.getLogger(javaClass)
+
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     override fun createPost(
         memberId: Long,
@@ -65,6 +73,50 @@ class ShareServiceImpl(
         post.imageData = imageBytes
         post.imageContentType = imageType
         return sharedPostRepository.save(post).toResDto(targetIdsOf(postId), memberService.findDisplayName(memberId))
+    }
+
+    @Transactional
+    override fun updatePost(
+        memberId: Long,
+        postId: Long,
+        reqDto: UpdatePostReqDto,
+    ): SharedPostResDto {
+        val post = findSummary(postId)
+        requireAuthor(memberId, post.authorMemberId)
+        if (sharedPostRepository.updateCaption(postId, reqDto.caption) == 0) throw postNotFound()
+        return post.copy(caption = reqDto.caption).toResDto(targetIdsOf(postId), memberService.findDisplayName(memberId))
+    }
+
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    override fun report(
+        memberId: Long,
+        postId: Long,
+        reqDto: ReportPostReqDto,
+    ): SharedPostReportResDto {
+        val report =
+            try {
+                requireNotNull(transactionTemplate.execute { saveReport(memberId, postId, reqDto) })
+            } catch (e: DataIntegrityViolationException) {
+                // (post_id, member_id) 유일 제약이 두 번 누른 신고를 막는다.
+                throw ExpectedException("이미 신고한 소식입니다.", HttpStatus.CONFLICT)
+            }
+        log.warn("Shared post reported reportId={} postId={}", report.id, postId)
+        // 운영자 목록은 팁 신고와 같은 TIP_OPERATOR_MEMBER_IDS를 쓴다. 가족끼리 나눈 글이라 알림에 내용을 넣지 않는다.
+        notificationService.alertOperators(tipProperties.operatorMemberIds, "신고된 소식을 확인해 주세요. (신고 번호 ${report.id})")
+        return report
+    }
+
+    private fun saveReport(
+        memberId: Long,
+        postId: Long,
+        reqDto: ReportPostReqDto,
+    ): SharedPostReportResDto {
+        val post = findSummary(postId)
+        if (post.authorMemberId == memberId) throw ExpectedException("받은 소식만 신고할 수 있습니다.", HttpStatus.FORBIDDEN)
+        requireVisible(memberId, post.authorMemberId, targetIdsOf(postId), connectService.listConnections(memberId))
+        return sharedPostReportRepository
+            .save(SharedPostReport(postId = postId, memberId = memberId, reason = reqDto.reason.trim(), caption = post.caption))
+            .toResDto()
     }
 
     @Transactional
@@ -129,7 +181,7 @@ class ShareServiceImpl(
     override fun listReceived(memberId: Long): List<SharedPostResDto> {
         val postIds = sharedPostTargetRepository.findAllByTargetMemberId(memberId).map { it.postId }.distinct()
         val connections = connectService.listConnections(memberId)
-        val sharingIds = sharingMemberIdsOf(connections)
+        val sharingIds = sharingAuthorIdsOf(connections)
         val displayNames = connections.associate { it.counterpartMemberId to it.displayName }
         val posts = findSummaries(postIds).filter { it.authorMemberId in sharingIds }
         val targetIds = targetIdsByPostId(posts)
@@ -149,13 +201,11 @@ class ShareServiceImpl(
         memberId: Long,
         targetMemberIds: Collection<Long>,
     ) {
-        val unconnected = findUnconnectedTargets(targetMemberIds, sharingMemberIdsOf(memberId))
+        val unconnected = findUnconnectedTargets(targetMemberIds, shareableMemberIdsOf(connectService.listConnections(memberId)))
         if (unconnected.isNotEmpty()) {
-            throw ExpectedException("연결되지 않았거나 일상 공유를 끈 사람에게는 공유할 수 없습니다: $unconnected", HttpStatus.BAD_REQUEST)
+            throw ExpectedException("연결되지 않았거나 내가 일상 공유를 끈 사람에게는 공유할 수 없습니다: $unconnected", HttpStatus.BAD_REQUEST)
         }
     }
-
-    private fun sharingMemberIdsOf(memberId: Long): List<Long> = sharingMemberIdsOf(connectService.listConnections(memberId))
 
     private fun saveTargets(
         postId: Long,
@@ -198,7 +248,7 @@ class ShareServiceImpl(
         targetMemberIds: List<Long>,
         connections: List<ConnectionResDto>,
     ) {
-        if (!canView(viewerMemberId, authorMemberId, targetMemberIds, sharingMemberIdsOf(connections))) {
+        if (!canView(viewerMemberId, authorMemberId, targetMemberIds, sharingAuthorIdsOf(connections))) {
             throw postNotFound()
         }
     }

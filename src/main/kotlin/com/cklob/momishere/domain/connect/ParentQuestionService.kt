@@ -14,6 +14,12 @@ interface ParentQuestionService {
         reqDto: AnswerParentQuestionReqDto,
     ): ParentQuestionResDto
 
+    /** 질문한 사람이 답변이 달리기 전에 지운다. 답변이 달렸으면 409다. */
+    fun delete(
+        memberId: Long,
+        questionId: Long,
+    )
+
     /** 질문한 사람이나 질문받은 부모만 볼 수 있다. 아니면 존재 자체를 숨긴다. */
     fun get(
         memberId: Long,

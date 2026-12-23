@@ -73,8 +73,8 @@
 | 응답 DTO               | 관련 API                                                                                                      | `displayName` 대상                                                                 |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
 | `ConnectionResDto`     | `GET /v1/connections`, `POST /v1/connections/invites/{code}/accept`, `PATCH /v1/connections/{connectionId}`   | 연결된 상대(`counterpartMemberId`)의 표시 이름                                     |
-| `SharedPostResDto`     | `POST /v1/shares`, `PUT /v1/shares/{postId}/image`, `PUT /v1/shares/{postId}/targets`, `GET /v1/shares/{postId}`, `GET /v1/shares/sent`, `GET /v1/shares/received` | 글 작성자(`authorMemberId`)의 표시 이름                                            |
+| `SharedPostResDto`     | `POST /v1/shares`, `PUT /v1/shares/{postId}/image`, `PUT /v1/shares/{postId}/targets`, `PATCH /v1/shares/{postId}`, `GET /v1/shares/{postId}`, `GET /v1/shares/sent`, `GET /v1/shares/received` | 글 작성자(`authorMemberId`)의 표시 이름                                            |
 | `ParentQuestionResDto` | `POST /v1/parent-questions`, `POST /v1/parent-questions/{questionId}/answer`, `GET /v1/parent-questions/{questionId}`, `GET /v1/parent-questions/sent`, `GET /v1/parent-questions/received` | 질문 상대(보낸 질문은 `parentMemberId`, 받은 질문은 `askerMemberId`)의 표시 이름   |
 
-- **일상 공유가 꺼진 경우 (`canShareDaily = false`)**: 연결 자체는 유지되므로 연결 목록과 질문 응답에서는 표시 이름을 계속 내려준다. 일상 공유 글은 기존 규칙대로 보이지 않는다.
+- **일상 공유가 꺼진 경우 (`canShareDaily = false`)**: 연결 자체는 유지되므로 연결 목록과 질문 응답에서는 표시 이름을 계속 내려준다. 내 `canShareDaily`를 끄면 내 글이 상대에게 보이지 않고, 상대가 보낸 글은 그대로 보인다([소식 공유 허용](family-sharing.md)).
 - **연결이 끊긴 경우**: 연결이 삭제되면 연결 목록과 공유 글에서 상대가 사라지며, 남아 있는 질문 조회·목록 응답에서는 상대의 `displayName`을 `null`로 내려주어 이름을 노출하지 않는다.

@@ -56,7 +56,7 @@ class ConnectController(
         @AuthenticationPrincipal memberId: Long,
     ): List<ConnectionResDto> = connectService.listConnections(memberId)
 
-    @Operation(summary = "공유 권한 변경", description = "상대에게 일상 공유를 허용할지 바꿉니다.")
+    @Operation(summary = "공유 권한 변경", description = "내 일상을 상대에게 공유할지 바꿉니다. 상대의 설정과 상대가 보낸 소식은 그대로입니다.")
     @PatchMapping("/{connectionId}")
     fun updateSharePermission(
         @AuthenticationPrincipal memberId: Long,
