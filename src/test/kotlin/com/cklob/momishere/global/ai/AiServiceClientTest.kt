@@ -1,17 +1,24 @@
 package com.cklob.momishere.global.ai
 
+import com.cklob.momishere.domain.auth.MemberLanguage
+import com.cklob.momishere.domain.briefing.BriefingPriority
+import com.cklob.momishere.domain.briefing.toBriefingPriority
 import com.cklob.momishere.global.ai.client.apis.NagsApi
+import com.cklob.momishere.global.ai.client.models.BriefingItem
+import com.cklob.momishere.global.ai.client.models.BriefingResponse
 import com.cklob.momishere.global.ai.client.models.NagRequest
 import com.cklob.momishere.global.ai.client.models.NagSituation
 import com.cklob.momishere.global.exception.ExpectedException
 import com.sun.net.httpserver.Headers
 import com.sun.net.httpserver.HttpServer
 import org.springframework.http.HttpStatus
+import org.springframework.http.MediaType
 import org.springframework.web.client.RestClient
 import java.net.InetSocketAddress
 import java.time.Duration
 import kotlin.test.AfterTest
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
@@ -30,8 +37,9 @@ class AiServiceClientTest {
         body: String,
         contentType: String = "application/json",
         delay: Duration = Duration.ZERO,
+        path: String = "/v1/nags",
     ) {
-        server.createContext("/v1/nags") { exchange ->
+        server.createContext(path) { exchange ->
             received = exchange.requestHeaders
             receivedBody = exchange.requestBody.readAllBytes().decodeToString()
             Thread.sleep(delay.toMillis())
@@ -125,6 +133,78 @@ class AiServiceClientTest {
 
         assertEquals(HttpStatus.SERVICE_UNAVAILABLE, assertFailsWith<ExpectedException> { callNag() }.status)
     }
+
+    @Test
+    fun `받은 정수 priority를 순서가 아니라 값으로 읽는다`() {
+        respondBriefing(1, 2, 3)
+
+        val items = callBriefing().items
+
+        assertEquals(listOf(BriefingPriority.HIGH, BriefingPriority.MEDIUM, BriefingPriority.LOW), items.map { it.toBriefingPriority() })
+        // 문자열 enum은 그대로 읽는다
+        assertEquals(BriefingItem.Kind.CHORE, items.first().kind)
+    }
+
+    @Test
+    fun `범위를 벗어난 priority 0은 다른 값이 되지 않고 실패한다`() {
+        respondBriefing(1, 0)
+
+        assertFailsWith<ExpectedException> { callBriefing() }
+    }
+
+    @Test
+    fun `범위를 벗어난 priority 4는 다른 값이 되지 않고 실패한다`() {
+        respondBriefing(1, 4)
+
+        assertFailsWith<ExpectedException> { callBriefing() }
+    }
+
+    @Test
+    fun `intensity는 따옴표 없는 정수로 보낸다`() {
+        respond(200, """{"text":"우산 챙겨!"}""")
+
+        val sent =
+            NagRequest.Intensity.entries.flatMap { intensity ->
+                val request = nagRequest.copy(intensity = intensity)
+                // 생성 API로 보낼 때와, 잔소리처럼 언어를 덧붙여 보낼 때
+                listOf<Any>(request, withLanguage(request, MemberLanguage.KO)).map { body ->
+                    client().call(7L) {
+                        it
+                            .post()
+                            .uri("/v1/nags")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .body(body)
+                            .retrieve()
+                            .toBodilessEntity()
+                    }
+                    val json = assertNotNull(receivedBody)
+                    // 문자열 enum은 그대로 보낸다
+                    assertContains(json, "\"style\":\"gentle\"")
+                    Regex("\"intensity\":([^,}]+)").find(json)?.groupValues?.get(1)
+                }
+            }
+
+        assertEquals(listOf<String?>("1", "1", "2", "2", "3", "3"), sent)
+    }
+
+    private fun respondBriefing(vararg priorities: Int) {
+        val items =
+            priorities.joinToString(",") {
+                """{"id":"i$it","kind":"chore","title":"t","reason":"r","priority":$it,"source":"ai"}"""
+            }
+        respond(200, """{"summary":"s","items":[$items]}""", path = "/v1/briefings")
+    }
+
+    private fun callBriefing(): BriefingResponse =
+        client().call(7L) {
+            val response =
+                it
+                    .post()
+                    .uri("/v1/briefings")
+                    .retrieve()
+                    .body(BriefingResponse::class.java)
+            assertNotNull(response)
+        }
 
     private companion object {
         val nagRequest =

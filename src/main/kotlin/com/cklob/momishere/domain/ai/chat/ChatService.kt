@@ -10,7 +10,7 @@ import com.cklob.momishere.domain.auth.MemberLanguage
 import com.cklob.momishere.domain.auth.MemberService
 import com.cklob.momishere.domain.connect.ConnectService
 import com.cklob.momishere.global.ai.AiServiceClient
-import com.cklob.momishere.global.ai.client.infrastructure.Serializer
+import com.cklob.momishere.global.ai.aiObjectMapper
 import com.cklob.momishere.global.ai.client.models.ChatRequest
 import com.cklob.momishere.global.ai.client.models.ChatTurn
 import com.cklob.momishere.global.ai.client.models.Problem
@@ -149,7 +149,7 @@ class ChatServiceImpl(
                     response.body.bufferedReader().use {
                         readChatStream(
                             it,
-                            Serializer.jacksonObjectMapper,
+                            aiObjectMapper,
                             { problem -> aiServiceClient.toException(problem.status, problem) },
                             ::invalidChatResponse,
                         )

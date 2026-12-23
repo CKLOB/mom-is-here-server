@@ -1,7 +1,6 @@
 package com.cklob.momishere.global.ai
 
 import com.cklob.momishere.domain.auth.MemberLanguage
-import com.cklob.momishere.global.ai.client.infrastructure.Serializer
 import com.cklob.momishere.global.ai.client.models.CallContext
 import com.cklob.momishere.global.ai.client.models.CallTicket
 import com.cklob.momishere.global.ai.client.models.ChatTurn
@@ -62,10 +61,10 @@ class CallTicketIssuer(
                 log.warn("CALL_TICKET_SECRET is not set")
                 throw ExpectedException("통화를 잠시 사용할 수 없습니다. 잠시 후 다시 시도해 주세요.", HttpStatus.SERVICE_UNAVAILABLE)
             }
-        // 생성 Serializer는 null 필드를 뺀다. AI의 CallContext.history는 null을 받지 않는다.
-        val contextNode = Serializer.jacksonObjectMapper.valueToTree<ObjectNode>(context)
-        contextNode.set<ArrayNode>("history", Serializer.jacksonObjectMapper.valueToTree(context.history ?: emptyList<ChatTurn>()))
-        val contextJson = Serializer.jacksonObjectMapper.writeValueAsString(contextNode)
+        // aiObjectMapper는 null 필드를 뺀다. AI의 CallContext.history는 null을 받지 않는다.
+        val contextNode = aiObjectMapper.valueToTree<ObjectNode>(context)
+        contextNode.set<ArrayNode>("history", aiObjectMapper.valueToTree(context.history ?: emptyList<ChatTurn>()))
+        val contextJson = aiObjectMapper.writeValueAsString(contextNode)
         val expiresAt = clock.instant().plus(properties.callTicketTtl)
         val claims =
             CallTicket(
@@ -83,7 +82,7 @@ class CallTicketIssuer(
         val ticket =
             Jwts
                 .builder()
-                .content(Serializer.jacksonObjectMapper.writeValueAsBytes(claimsNode))
+                .content(aiObjectMapper.writeValueAsBytes(claimsNode))
                 .signWith(signingKey, Jwts.SIG.HS256)
                 .compact()
         return IssuedCallTicket(ticket = ticket, context = contextJson, expiresAt = expiresAt)
