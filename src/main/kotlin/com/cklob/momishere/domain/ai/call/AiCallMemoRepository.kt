@@ -23,11 +23,18 @@ interface AiCallMemoRepository : JpaRepository<AiCallMemo, Long> {
 
     /** 가져오는 동안 지웠거나 다른 요청이 먼저 채웠으면 아무것도 하지 않는다. */
     @Modifying
-    @Query("UPDATE AiCallMemo m SET m.summary = :summary, m.decisions = :decisions WHERE m.callId = :callId AND m.summary IS NULL")
+    @Query(
+        """
+        UPDATE AiCallMemo m
+        SET m.summary = :summary, m.decisions = :decisions, m.familyItemIds = :familyItemIds
+        WHERE m.callId = :callId AND m.summary IS NULL
+        """,
+    )
     fun fill(
         callId: Long,
         summary: String,
         decisions: List<String>,
+        familyItemIds: List<Long>?,
     ): Int
 
     @Modifying

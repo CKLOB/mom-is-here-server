@@ -50,8 +50,14 @@ interface ChatService {
     /** [findAiAnswer]와 같지만 다른 가족에게 보여 줄 때 쓴다. 회원의 생활 정보나 통화 요약을 보고 만든 답변이면 null이다. */
     fun findShareableAiAnswer(reqDto: FindAiAnswerReqDto): String?
 
-    /** 통화가 이어받을 최근 대화를 오래된 것부터 돌려준다. 보관 기간 안에 같은 상대와 나눈 본인 대화가 없으면 빈 목록이다. */
-    fun findCallHistory(reqDto: FindCallHistoryReqDto): List<ChatTurn>
+    /**
+     * 통화가 이어받을 최근 대화를 오래된 것부터 돌려준다. 보관 기간 안에 같은 상대와 나눈 본인 대화가 없으면 빈 목록이다.
+     * 넣은 답변의 근거인 가족 팁·레시피 ID는 [familyItemIds]에 담는다. 통화 요약의 근거로 남긴다.
+     */
+    fun findCallHistory(
+        reqDto: FindCallHistoryReqDto,
+        familyItemIds: MutableSet<Long> = mutableSetOf(),
+    ): List<ChatTurn>
 }
 
 @Service
@@ -94,7 +100,7 @@ class ChatServiceImpl(
         val language = memberService.findLanguage(reqDto.memberId)
         val usedCloneId = reqDto.cloneId.takeIf { clone?.profile?.isNotEmpty() == true }
         val counterpart = toCounterpart(usedCloneId, reqDto.personaId)
-        val foundRecipeIds = mutableSetOf<Long>()
+        val familyItemIds = mutableSetOf<Long>()
         val request =
             buildChatRequest(
                 reqDto.question,
@@ -107,7 +113,7 @@ class ChatServiceImpl(
                     usedCloneId,
                     question = reqDto.question,
                     previousQuestion = history.firstOrNull { it.role == ChatRole.USER }?.content,
-                    foundRecipeIds = foundRecipeIds,
+                    familyItemIds = familyItemIds,
                 ),
                 remember,
             )
@@ -165,7 +171,7 @@ class ChatServiceImpl(
                             personal = request.lifeContext?.isPersonal() == true || history.any { it.personal },
                             // 이어받은 답변의 말도 다시 할 수 있어 그 근거도 함께 남긴다.
                             familyItemIds =
-                                (toFamilyItemIds(result.done) + foundRecipeIds + history.flatMap { it.familyItemIds.orEmpty() }).distinct(),
+                                (toFamilyItemIds(result.done) + familyItemIds + history.flatMap { it.familyItemIds.orEmpty() }).distinct(),
                             createdAt = now,
                         ),
                     ).toResDto(setOfNotNull(usedCloneId), personaId)
@@ -322,7 +328,10 @@ class ChatServiceImpl(
     }
 
     @Transactional(readOnly = true)
-    override fun findCallHistory(reqDto: FindCallHistoryReqDto): List<ChatTurn> {
+    override fun findCallHistory(
+        reqDto: FindCallHistoryReqDto,
+        familyItemIds: MutableSet<Long>,
+    ): List<ChatTurn> {
         val conversation =
             aiConversationRepository.findLatestWithClone(reqDto.memberId, reqDto.cloneId, retentionCutoff()) ?: return emptyList()
         val conversationId = requireNotNull(conversation.id)
@@ -332,6 +341,7 @@ class ChatServiceImpl(
             reqDto.cloneId,
             toCounterpart(reqDto.cloneId, reqDto.personaId),
             findRevokedFamilyAnswers(reqDto.memberId, conversationId, messages),
+            familyItemIds,
         )
     }
 
