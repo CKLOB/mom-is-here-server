@@ -9,6 +9,7 @@ import com.cklob.momishere.domain.ai.clone.CloneService
 import com.cklob.momishere.domain.ai.clone.FindUsableProfileReqDto
 import com.cklob.momishere.domain.ai.clone.ProfileCategory
 import com.cklob.momishere.domain.ai.context.LifeContextService
+import com.cklob.momishere.domain.ai.memory.MemoryService
 import com.cklob.momishere.domain.ai.persona.AiPersonaIdReqDto
 import com.cklob.momishere.domain.ai.persona.AiPersonaPromptData
 import com.cklob.momishere.domain.ai.persona.AiPersonaService
@@ -20,10 +21,12 @@ import com.cklob.momishere.global.ai.AiServiceProperties
 import com.cklob.momishere.global.ai.client.infrastructure.Serializer
 import com.cklob.momishere.global.ai.client.models.ChatTurn
 import com.cklob.momishere.global.ai.client.models.LifeContext
+import com.cklob.momishere.global.ai.client.models.MemoryFact
 import com.cklob.momishere.global.exception.ExpectedException
 import org.mockito.ArgumentCaptor
 import org.mockito.BDDMockito.given
 import org.mockito.Mockito.any
+import org.mockito.Mockito.anyList
 import org.mockito.Mockito.anyLong
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.never
@@ -51,6 +54,7 @@ class ChatServiceImplTest {
     private val aiPersonaService = mock(AiPersonaService::class.java)
     private val connectService = mock(ConnectService::class.java)
     private val lifeContextService = mock(LifeContextService::class.java)
+    private val memoryService = mock(MemoryService::class.java)
     private val memberService =
         mock(MemberService::class.java).apply {
             given(findLanguage(anyLong())).willReturn(MemberLanguage.KO)
@@ -68,6 +72,7 @@ class ChatServiceImplTest {
             connectService = connectService,
             memberService = memberService,
             lifeContextService = lifeContextService,
+            memoryService = memoryService,
             aiServiceClient = AiServiceClient(RestClient.builder(), AiServiceProperties()),
             transactionTemplate = transactionTemplate,
             chatProperties = chatProperties,
@@ -313,6 +318,38 @@ class ChatServiceImplTest {
     }
 
     @Test
+    fun `기억에 동의한 회원만 기억할 사실을 부탁하고 답변을 저장한 뒤 넘긴다`() {
+        val memories = "[{\"kind\":\"HOME_TYPE\",\"value\":\"원룸\"},{\"kind\":null}]"
+        val sseBody = "event: delta\ndata: {\"text\":\"그래\"}\n\nevent: done\ndata: {\"sources\":[],\"memories\":$memories}\n\n"
+        val (server, baseUrl, capturedBody) = startFakeAiChatServer(sseBody)
+        try {
+            given(styleService.get(GetAiStyleReqDto(1L))).willReturn(AiStyleResDto(style = AiStyle.GENTLE, label = "다정형"))
+            given(connectService.listConnections(1L)).willReturn(emptyList())
+            given(lifeContextService.build(1L, null)).willReturn(LifeContext())
+            given(conversationRepository.save(anyConversation())).willReturn(AiConversation(memberId = 1L, id = 12L))
+            given(messageRepository.save(any(AiMessage::class.java))).willReturn(message(ChatRole.ASSISTANT, "그래", id = 102L))
+            val req = SendChatQuestionReqDto(memberId = 1L, conversationId = null, question = "나 원룸에 살아")
+
+            chatServiceWithFakeAi(baseUrl).send(req)
+            assertFalse(Serializer.jacksonObjectMapper.readTree(capturedBody.toString()).has("remember"))
+            verify(memoryService, never()).remember(eqLong(1L), anyInstant(), anyList())
+
+            capturedBody.clear()
+            given(memoryService.isActive(1L)).willReturn(true)
+            chatServiceWithFakeAi(baseUrl).send(req)
+            assertTrue(
+                Serializer.jacksonObjectMapper
+                    .readTree(capturedBody.toString())
+                    .path("remember")
+                    .asBoolean(),
+            )
+            verify(memoryService).remember(eqLong(1L), anyInstant(), eqFacts(listOf(MemoryFact("HOME_TYPE", "원룸"), MemoryFact("", ""))))
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
     fun `통화 이력은 같은 상대의 대화가 없으면 메시지를 조회하지 않고 비운다`() {
         assertEquals(emptyList(), service.findCallHistory(FindCallHistoryReqDto(memberId = 1L, cloneId = null)))
 
@@ -529,6 +566,7 @@ class ChatServiceImplTest {
             connectService = connectService,
             memberService = memberService,
             lifeContextService = lifeContextService,
+            memoryService = memoryService,
             aiServiceClient =
                 AiServiceClient(
                     RestClient.builder(),
@@ -554,7 +592,13 @@ class ChatServiceImplTest {
         content: String,
         cloneId: Long? = null,
         counterpart: String? = null,
-    ) = AiMessage(conversationId = 30L, role = role, content = content, cloneId = cloneId, counterpart = counterpart)
+        id: Long? = null,
+    ) = AiMessage(conversationId = 30L, role = role, content = content, cloneId = cloneId, counterpart = counterpart, id = id)
+
+    private fun eqFacts(value: List<MemoryFact>): List<MemoryFact> {
+        org.mockito.Mockito.eq(value)
+        return value
+    }
 
     private fun anyInstant(): Instant {
         any(Instant::class.java)

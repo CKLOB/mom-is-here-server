@@ -93,6 +93,6 @@ fun CallMemoResDto.toLifeCall() = LifeCall(calledOn = calledAt.toKstDate(), summ
  * 회원의 개인 정보가 들어 있는지. 날씨만 있으면 아니다. 이런 정보를 보고 만든 답변은 가족에게 보내지 않는다.
  * 일정이나 할 일이 없다는 것도 개인 정보지만, 목록이 모두 비어 있으면 답변에 새로 드러날 내용이 없다고 본다.
  */
-fun LifeContext.isPersonal(): Boolean = listOf(events, tasks, shopping, pantry, recipes, recentCalls).any { !it.isNullOrEmpty() }
+fun LifeContext.isPersonal(): Boolean = listOf(events, tasks, shopping, pantry, recipes, recentCalls, memories).any { !it.isNullOrEmpty() }
 
 private fun Instant.toKstDate(): LocalDate = atZone(KST).toLocalDate()

@@ -11,6 +11,7 @@ import com.cklob.momishere.domain.ai.clone.CloneService
 import com.cklob.momishere.domain.ai.clone.FindUsableProfileReqDto
 import com.cklob.momishere.domain.ai.clone.ProfileCategory
 import com.cklob.momishere.domain.ai.context.LifeContextService
+import com.cklob.momishere.domain.ai.memory.MemoryService
 import com.cklob.momishere.domain.ai.persona.AiPersonaIdReqDto
 import com.cklob.momishere.domain.ai.persona.AiPersonaPromptData
 import com.cklob.momishere.domain.ai.persona.AiPersonaService
@@ -42,6 +43,7 @@ import java.util.HexFormat
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 
 class AiCallServiceImplTest {
     private val aiCallRepository = mock(AiCallRepository::class.java)
@@ -64,6 +66,7 @@ class AiCallServiceImplTest {
     private val chatService = mock(ChatService::class.java)
     private val lifeContextService = mock(LifeContextService::class.java)
     private val callMemoService = mock(CallMemoService::class.java)
+    private val memoryService = mock(MemoryService::class.java)
     private val callTicketIssuer = CallTicketIssuer(properties)
     private val transactionTemplate =
         object : TransactionTemplate() {
@@ -83,6 +86,7 @@ class AiCallServiceImplTest {
             chatService = chatService,
             lifeContextService = lifeContextService,
             callMemoService = callMemoService,
+            memoryService = memoryService,
             callTicketIssuer = callTicketIssuer,
             properties = properties,
             transactionTemplate = transactionTemplate,
@@ -188,11 +192,31 @@ class AiCallServiceImplTest {
         val life = Serializer.jacksonObjectMapper.readTree(res.context).path("lifeContext")
         // 확인하지 못한 부분은 빠지고, 없는 것은 빈 배열로 간다.
         assertEquals("""{"tasks":[],"shopping":["우유"]}""", life.toString())
-        val claims = Serializer.jacksonObjectMapper.readTree(Base64.getUrlDecoder().decode(res.ticket.split(".")[1]))
+        val claims = claims(res)
         assertEquals(true, claims.path("keepMemo").asBoolean())
         assertEquals("42", claims.path("sid").asText())
         assertEquals(AI_CALL_MEMO_NOTICE, res.notice)
+        assertFalse(claims.has("remember"))
     }
+
+    @Test
+    fun `기억에 동의했고 요약도 남기는 통화만 기억할 사실을 뽑게 하고 안내에 알린다`() {
+        givenBasicCall()
+        given(memoryService.isActive(1L)).willReturn(true)
+        val withoutMemo = service.start(StartAiCallReqDto(memberId = 1L, persona = CallPersona.MOM))
+        given(callMemoService.open(42L, 1L, null)).willReturn(true)
+        given(callMemoService.isEnabled()).willReturn(true)
+
+        val res = service.start(StartAiCallReqDto(memberId = 1L, persona = CallPersona.MOM))
+
+        assertFalse(claims(withoutMemo).has("remember"))
+        assertEquals(AI_CALL_NOTICE, withoutMemo.notice)
+        assertEquals(true, claims(res).path("remember").asBoolean())
+        assertEquals("$AI_CALL_MEMO_NOTICE $AI_CALL_MEMORY_NOTICE", res.notice)
+    }
+
+    private fun claims(res: AiCallStartResDto) =
+        Serializer.jacksonObjectMapper.readTree(Base64.getUrlDecoder().decode(res.ticket.split(".")[1]))
 
     private fun givenBasicCall() {
         given(aiStyleService.get(GetAiStyleReqDto(1L))).willReturn(AiStyleResDto(AiStyle.GENTLE, "부드러운 안내"))

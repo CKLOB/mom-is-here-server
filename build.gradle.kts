@@ -62,6 +62,7 @@ allOpen {
 // 고정한 커밋: CKLOB/mom-is-here-ai@c05c93bf132aba208b26b9113dd502c63f6a447f5c394389d6bd2a0f3ce95033 (develop).
 // 공유 팁 자동 판정(/v1/tips/moderation)만 mom-is-here-ai@1dc59bc969f3d9a5c49ddac360a0393c6bf0cac2 (main)에서 더했다 (#208).
 // 생활 정보(lifeContext)와 통화 요약(/v1/call-summaries)만 mom-is-here-ai@7983666b25fa7def5b95527d173aaf5d4c6973985b61d1acd8371045245b60a6에서 더했다 (#227).
+// 오래 기억할 사실(remember, memories, MemoryFact)만 mom-is-here-ai@d25a3a85b09a9032f07ccbb9308bc3dda0240d7ec1c49e74e1488ec6a5849370에서 더했다 (#227).
 // 올릴 때는 그 커밋의 openapi.json으로 src/main/openapi/ai-openapi.json을 바꾸고 위 커밋을 고친다.
 val aiClientDir = layout.buildDirectory.dir("generated/ai-client")
 

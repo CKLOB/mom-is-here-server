@@ -6,6 +6,7 @@ import com.cklob.momishere.domain.ai.clone.CloneService
 import com.cklob.momishere.domain.ai.clone.FindUsableProfileReqDto
 import com.cklob.momishere.domain.ai.context.LifeContextService
 import com.cklob.momishere.domain.ai.context.isPersonal
+import com.cklob.momishere.domain.ai.memory.MemoryService
 import com.cklob.momishere.domain.ai.persona.AiPersonaIdReqDto
 import com.cklob.momishere.domain.ai.persona.AiPersonaService
 import com.cklob.momishere.domain.auth.MemberLanguage
@@ -60,12 +61,15 @@ class ChatServiceImpl(
     private val connectService: ConnectService,
     private val memberService: MemberService,
     private val lifeContextService: LifeContextService,
+    private val memoryService: MemoryService,
     private val aiServiceClient: AiServiceClient,
     private val transactionTemplate: TransactionTemplate,
     private val chatProperties: ChatProperties,
 ) : ChatService {
     // AI 서비스 호출은 수십 초 걸릴 수 있어 트랜잭션 밖에서 하고, 저장만 트랜잭션으로 묶는다.
     override fun send(reqDto: SendChatQuestionReqDto): ChatMessageResDto {
+        val askedAt = Instant.now()
+        val remember = memoryService.isActive(reqDto.memberId)
         val history =
             reqDto.conversationId?.let {
                 checkOwner(it, reqDto.memberId)
@@ -90,11 +94,12 @@ class ChatServiceImpl(
                 parent,
                 persona?.toCustomPersona(),
                 lifeContextService.build(reqDto.memberId, usedCloneId),
+                remember,
             )
         val result = aiServiceClient.call(reqDto.memberId) { readChat(it, request, language) }
         val family = parent?.profile.orEmpty()
 
-        return requireNotNull(
+        val saved =
             transactionTemplate.execute {
                 val now = Instant.now()
                 val title = buildConversationTitle(reqDto.question)
@@ -142,8 +147,9 @@ class ChatServiceImpl(
                             createdAt = now,
                         ),
                     ).toResDto(setOfNotNull(usedCloneId))
-            },
-        )
+            }
+        if (remember) memoryService.remember(reqDto.memberId, askedAt, result.done.memories)
+        return requireNotNull(saved)
     }
 
     // SSE를 done까지 읽고 앱에는 동기 JSON으로 답한다. 스트림 도중 error 이벤트는 HTTP 오류와 같은 규칙으로 바꾼다.

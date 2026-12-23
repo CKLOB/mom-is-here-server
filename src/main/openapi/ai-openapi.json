@@ -1827,6 +1827,12 @@
               }
             ],
             "description": "사용자 본인의 생활 정보. 통화와 같은 모양이다. 없으면 쓰지 않는다"
+          },
+          "remember": {
+            "type": "boolean",
+            "title": "Remember",
+            "description": "true면 이번 메시지에서 사용자가 말한 오래가는 생활 사실을 memories로 돌려준다",
+            "default": false
           }
         },
         "type": "object",
@@ -3907,6 +3913,15 @@
             },
             "type": "array",
             "title": "Decisions"
+          },
+          "memories": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryFact"
+            },
+            "type": "array",
+            "title": "Memories",
+            "description": "티켓 remember가 true이고 남길 사실이 있을 때만 있다",
+            "default": []
           }
         },
         "type": "object",
@@ -4072,6 +4087,23 @@
             ],
             "title": "Recentcalls",
             "description": "지난 AI 통화 요약. 최근 것부터"
+          },
+          "memories": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "maxLength": 100
+                },
+                "type": "array",
+                "maxItems": 50
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memories",
+            "description": "사용자가 전에 직접 말해 기억해 둔 것 (예: 못 먹거나 안 먹는 음식: 오이)"
           }
         },
         "type": "object",
@@ -4195,6 +4227,27 @@
           "temperature"
         ],
         "title": "LifeWeather"
+      },
+      "MemoryFact": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "title": "Kind",
+            "description": "FOOD_AVOID(못 먹거나 안 먹는 음식), FOOD_LIKE(좋아하는 음식), HOME_TYPE(사는 집), WASHER(세탁기), COOKTOP(조리기구). 늘어날 수 있으니 모르는 값은 버린다"
+          },
+          "value": {
+            "type": "string",
+            "title": "Value",
+            "description": "음식이나 물건 이름. 15자 안팎의 낱말이고 문장이 아니다"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "value"
+        ],
+        "title": "MemoryFact",
+        "description": "사용자가 자기 이야기로 직접 말한 오래가는 생활 사실 하나 (ADR 0009). server가 저장한다."
       }
     },
     "securitySchemes": {

@@ -2,6 +2,7 @@ package com.cklob.momishere.domain.ai.context
 
 import com.cklob.momishere.domain.ai.call.CallMemoResDto
 import com.cklob.momishere.domain.ai.call.CallMemoService
+import com.cklob.momishere.domain.ai.memory.MemoryService
 import com.cklob.momishere.domain.calendar.CalendarEventResDto
 import com.cklob.momishere.domain.calendar.CalendarService
 import com.cklob.momishere.domain.calendar.UpcomingEventsResDto
@@ -34,6 +35,7 @@ class LifeContextServiceTest {
     private val shoppingService = mock(ShoppingService::class.java)
     private val familyRecipeService = mock(FamilyRecipeService::class.java)
     private val callMemoService = mock(CallMemoService::class.java)
+    private val memoryService = mock(MemoryService::class.java)
 
     // UTC로는 22일이지만 한국은 23일이다.
     private val now = Instant.parse("2026-12-22T16:00:00Z")
@@ -44,8 +46,20 @@ class LifeContextServiceTest {
             shoppingService = shoppingService,
             familyRecipeService = familyRecipeService,
             callMemoService = callMemoService,
+            memoryService = memoryService,
             clock = Clock.fixed(now, ZoneOffset.UTC),
         )
+
+    @Test
+    fun `기억한 것은 있을 때만 넣고 있으면 개인 정보로 본다`() {
+        assertNull(service.build(1L, null).memories)
+
+        given(memoryService.listForAi(1L)).willReturn(listOf("사는 집: 원룸"))
+        val life = service.build(1L, null)
+
+        assertEquals(listOf("사는 집: 원룸"), life.memories)
+        assertTrue(LifeContext(memories = life.memories).isPersonal())
+    }
 
     @Test
     fun `한국 날짜로 할 일을 급한 것부터 넣고 산 물건은 뺀다`() {
