@@ -1,10 +1,13 @@
 package com.cklob.momishere.domain.shopping
 
 import com.cklob.momishere.global.exception.ExpectedException
+import com.cklob.momishere.global.exception.requireTexts
 import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.time.Clock
+import java.time.Duration
+import java.time.Instant
 import java.time.LocalDate
 
 @Service
@@ -12,6 +15,7 @@ import java.time.LocalDate
 class ShoppingServiceImpl(
     private val shoppingItemRepository: ShoppingItemRepository,
     private val ownedItemRepository: OwnedItemRepository,
+    private val purchaseRepository: PurchaseRepository,
     private val clock: Clock = Clock.systemUTC(),
 ) : ShoppingService {
     override fun listItems(memberId: Long): List<ShoppingItemResDto> =
@@ -23,7 +27,7 @@ class ShoppingServiceImpl(
         reqDto: CreateShoppingItemReqDto,
     ): ShoppingItemResDto =
         shoppingItemRepository
-            .save(ShoppingItem(memberId = memberId, name = reqDto.name, quantity = reqDto.quantity))
+            .save(ShoppingItem(memberId = memberId, name = reqDto.name, quantity = reqDto.quantity, category = reqDto.category))
             .toResDto()
 
     @Transactional
@@ -35,6 +39,7 @@ class ShoppingServiceImpl(
         val item = findOwnedItem(memberId, itemId)
         item.name = reqDto.name
         item.quantity = reqDto.quantity
+        reqDto.category?.let { item.category = it }
         return shoppingItemRepository.save(item).toResDto()
     }
 
@@ -44,10 +49,70 @@ class ShoppingServiceImpl(
         itemId: Long,
         checked: Boolean,
     ): ShoppingItemResDto {
+        ownedItemRepository.lockByMemberId(memberId)
         val item = findOwnedItem(memberId, itemId)
-        item.checked = checked
+        // 같은 값을 다시 보내면 구매를 두 번 기록하지 않는다.
+        if (item.checked != checked) {
+            item.checked = checked
+            if (checked) recordPurchase(item) else undoPurchase(itemId)
+        }
         return shoppingItemRepository.save(item).toResDto()
     }
+
+    private fun recordPurchase(item: ShoppingItem) {
+        val now = clock.instant()
+        val category = item.resolvedCategory()
+        purchaseRepository.save(
+            Purchase(
+                memberId = item.memberId,
+                shoppingItemId = item.id,
+                ownedItemId = if (category == ItemCategory.FOOD) moveToPantry(item, now) else null,
+                name = item.name,
+                quantity = item.quantity,
+                category = category,
+                purchasedAt = now,
+            ),
+        )
+    }
+
+    /** 새로 만든 보유 물품의 ID를 돌려준다. 이미 있던 물품이면 사용자가 적은 분량과 유통기한을 그대로 두고 null을 돌려준다. */
+    private fun moveToPantry(
+        item: ShoppingItem,
+        now: Instant,
+    ): Long? {
+        val existing = findSameOwnedItem(item.memberId, item.name)
+        if (existing != null) {
+            existing.confirmedAt = now
+            ownedItemRepository.save(existing)
+            return null
+        }
+        return ownedItemRepository
+            .save(
+                OwnedItem(
+                    memberId = item.memberId,
+                    name = item.name,
+                    confirmedAt = now,
+                    quantity = item.quantity,
+                    category = ItemCategory.FOOD,
+                ),
+            ).id
+    }
+
+    private fun undoPurchase(itemId: Long) {
+        val purchase = purchaseRepository.findFirstByShoppingItemIdOrderByIdDesc(itemId) ?: return
+        if (Duration.between(purchase.purchasedAt, clock.instant()) > PURCHASE_UNDO_WINDOW) return
+        purchaseRepository.delete(purchase)
+        // 그 뒤에 다시 확인했거나 유통기한을 적은 물품은 정말 집에 있는 것이라 남긴다.
+        purchase.ownedItemId
+            ?.let { ownedItemRepository.findById(it).orElse(null) }
+            ?.takeIf { it.confirmedAt == purchase.purchasedAt && it.expiresOn == null }
+            ?.let { ownedItemRepository.delete(it) }
+    }
+
+    private fun findSameOwnedItem(
+        memberId: Long,
+        name: String,
+    ): OwnedItem? = ownedItemRepository.findAllByMemberId(memberId).firstOrNull { normalizeItemName(it.name) == normalizeItemName(name) }
 
     @Transactional
     override fun deleteItem(
@@ -62,6 +127,8 @@ class ShoppingServiceImpl(
         memberId: Long,
         reqDto: AddFromRecipeReqDto,
     ): List<ShoppingItemResDto> {
+        // 빈 이름은 전부터 무시했다. 이미 나간 앱을 위해 그대로 둔다.
+        requireTexts("ingredients", reqDto.ingredients, maxLength = 100, allowBlank = true)
         val ownedNames = ownedItemRepository.findAllByMemberId(memberId).map { it.name }
         val alreadyListedNames = shoppingItemRepository.findAllByMemberIdAndCheckedFalse(memberId).map { it.name }
         val missing = missingIngredients(reqDto.ingredients, ownedNames + alreadyListedNames)
@@ -73,14 +140,21 @@ class ShoppingServiceImpl(
     }
 
     override fun listOwnedItems(memberId: Long): List<OwnedItemResDto> =
-        ownedItemRepository.findAllByMemberId(memberId).map { it.toResDto() }
+        ownedItemRepository.findAllByMemberId(memberId).sortedBy { it.id }.map { it.toResDto() }
 
     @Transactional
     override fun addOwnedItem(
         memberId: Long,
         reqDto: CreateOwnedItemReqDto,
-    ): OwnedItemResDto =
-        ownedItemRepository.save(OwnedItem(memberId = memberId, name = reqDto.name, expiresOn = reqDto.expiresOn)).toResDto()
+    ): OwnedItemResDto {
+        ownedItemRepository.lockByMemberId(memberId)
+        val ownedItem = findSameOwnedItem(memberId, reqDto.name) ?: OwnedItem(memberId = memberId, name = reqDto.name)
+        ownedItem.confirmedAt = clock.instant()
+        reqDto.expiresOn?.let { ownedItem.expiresOn = it }
+        reqDto.quantity?.let { ownedItem.quantity = it }
+        reqDto.category?.let { ownedItem.category = it }
+        return ownedItemRepository.save(ownedItem).toResDto()
+    }
 
     @Transactional
     override fun deleteOwnedItem(
@@ -123,7 +197,11 @@ class ShoppingServiceImpl(
     }
 
     override fun listPantrySuggestions(memberId: Long): List<PantrySuggestionResDto> {
-        val shoppingItems = shoppingItemRepository.findAllByMemberId(memberId)
+        // 샀을 때 보유 물품으로 옮긴 식재료가 지금 없으면 사용자가 다 썼다고 지운 것이다. 남았는지 다시 묻지 않는다.
+        val movedItemIds =
+            purchaseRepository.findAllByMemberIdAndCategory(memberId, ItemCategory.FOOD).mapNotNull { it.shoppingItemId }.toSet()
+        val shoppingItems =
+            shoppingItemRepository.findAllByMemberId(memberId).filterNot { it.checked && it.id in movedItemIds }
         val ownedItems = ownedItemRepository.findAllByMemberId(memberId)
         return buildPantrySuggestions(shoppingItems, ownedItems, clock.instant())
     }
