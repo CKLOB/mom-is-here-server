@@ -25,17 +25,20 @@ class BriefingItem(
     @Column
     val sourceId: Long?,
     @Column(nullable = false, length = 100)
-    val title: String,
+    var title: String,
     @Column(nullable = false, length = 300)
-    val reason: String,
+    var reason: String,
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 10)
-    val priority: BriefingPriority,
+    var priority: BriefingPriority,
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 10)
     var status: BriefingStatus = BriefingStatus.PENDING,
     @Column(length = 300)
     var note: String? = null,
+    @Enumerated(EnumType.STRING)
+    @Column(length = 10)
+    val kind: BriefingItemKind? = null,
     @Column(nullable = false)
     val createdAt: Instant = Instant.now(),
     @Column(nullable = false)
@@ -43,4 +46,8 @@ class BriefingItem(
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     val id: Long? = null,
-)
+) {
+    /** 이 항목이 가리키는 루틴. 루틴 항목이 아니면 null이다. */
+    val routineId: Long?
+        get() = sourceId.takeIf { sourceType == BriefingSourceType.ROUTINE || kind == BriefingItemKind.CHORE }
+}

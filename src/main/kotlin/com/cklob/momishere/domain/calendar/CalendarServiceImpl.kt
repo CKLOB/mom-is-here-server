@@ -93,19 +93,7 @@ class CalendarServiceImpl(
         val setting = findSettingOrDefault(memberId)
         val integrated = isCalendarIntegrated(setting.enabled, consentService.isAgreed(memberId, ConsentType.CALENDAR_INTEGRATION))
 
-        val events =
-            if (integrated) {
-                val zone = clock.zone
-                val today = LocalDate.now(clock)
-                calendarEventRepository
-                    .findAllByMemberIdAndStartAtBetween(
-                        memberId,
-                        today.atStartOfDay(zone).toInstant(),
-                        today.plusDays(1).atStartOfDay(zone).toInstant(),
-                    ).map { it.toResDto() }
-            } else {
-                emptyList()
-            }
+        val events = if (integrated) findTodayEvents(memberId) else emptyList()
 
         val language = memberService.findLanguage(memberId)
         val weather =
@@ -113,6 +101,15 @@ class CalendarServiceImpl(
                 forecast.copy(summary = localizeWeatherSummary(forecast.summary, language))
             }
         return TodayResDto(calendarIntegrated = integrated, events = events, weather = weather)
+    }
+
+    override fun getTodayEvents(memberId: Long): List<CalendarEventResDto> {
+        val integrated =
+            isCalendarIntegrated(
+                findSettingOrDefault(memberId).enabled,
+                consentService.isAgreed(memberId, ConsentType.CALENDAR_INTEGRATION),
+            )
+        return if (integrated) findTodayEvents(memberId) else emptyList()
     }
 
     override fun getMonth(
@@ -172,6 +169,17 @@ class CalendarServiceImpl(
                 name = region.name,
             )
         }
+
+    private fun findTodayEvents(memberId: Long): List<CalendarEventResDto> {
+        val zone = clock.zone
+        val today = LocalDate.now(clock)
+        return calendarEventRepository
+            .findAllByMemberIdAndStartAtBetween(
+                memberId,
+                today.atStartOfDay(zone).toInstant(),
+                today.plusDays(1).atStartOfDay(zone).toInstant(),
+            ).map { it.toResDto() }
+    }
 
     private fun findSettingOrDefault(memberId: Long): CalendarSyncSetting =
         calendarSyncSettingRepository.findByMemberId(memberId) ?: CalendarSyncSetting(memberId = memberId)
