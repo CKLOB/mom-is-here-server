@@ -53,7 +53,8 @@ class DailyCareServiceImpl(
             val snapshot = calendarService.getToday(memberId)
             val content =
                 MorningContent(
-                    events = snapshot.events,
+                    // 내일 0시에 시작하는 종일 일정이 오늘 일정에 섞여 온다.
+                    events = snapshot.events.filter { it.startAt.isBefore(endOfToday) },
                     tasks = routineService.listRoutines(memberId).filter { it.nextDueAt?.isBefore(endOfToday) == true }.map { it.name },
                     bills = billService.list(memberId).filter { isBillReminderDay(it, today) },
                     weather = snapshot.weather,
@@ -86,9 +87,13 @@ class DailyCareServiceImpl(
         }
 
     override fun sendWellbeing(memberId: Long): WellbeingResDto {
-        val parentIds = connectService.listConnections(memberId).filter { it.isCounterpartParent() }.map { it.counterpartMemberId }
-        if (parentIds.isEmpty()) {
+        val parents = connectService.listConnections(memberId).filter { it.isCounterpartParent() }
+        if (parents.isEmpty()) {
             throw ExpectedException("연결된 부모님이 없습니다. 먼저 부모님을 초대해 주세요.", HttpStatus.CONFLICT)
+        }
+        val parentIds = parents.filter { it.canShareDaily }.map { it.counterpartMemberId }
+        if (parentIds.isEmpty()) {
+            throw ExpectedException("부모님과 일상 공유가 꺼져 있습니다. 공유를 켠 뒤 다시 보내 주세요.", HttpStatus.CONFLICT)
         }
         val name = memberService.findDisplayName(memberId)
         return transactionTemplate.saveThenPush(notificationService) {

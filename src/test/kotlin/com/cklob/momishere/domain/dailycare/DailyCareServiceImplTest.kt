@@ -108,7 +108,7 @@ class DailyCareServiceImplTest {
         given(calendar.getToday(1L)).willReturn(
             TodayResDto(
                 true,
-                listOf(event("치과", "2026-12-27T10:00"), event("엄마 생신", "2026-12-27T00:00")),
+                listOf(event("치과", "2026-12-27T10:00"), event("엄마 생신", "2026-12-27T00:00"), event("내일 휴가", "2026-12-28T00:00")),
                 WeatherForecast("seoul", "맑음", 3.0),
             ),
         )
@@ -185,13 +185,15 @@ class DailyCareServiceImplTest {
             id: Long,
             relation: RelationType,
             parentId: Long?,
-        ) = ConnectionResDto(id, id, relation, canShareDaily = true, parentMemberId = parentId)
-        // 2번은 부모, 3번은 친구, 4번은 내가 부모인 자녀다
+            share: Boolean = true,
+        ) = ConnectionResDto(id, id, relation, canShareDaily = share, parentMemberId = parentId)
+        // 2번은 부모, 3번은 친구, 4번은 내가 부모인 자녀, 5번은 일상 공유를 끈 부모다
         given(connections.listConnections(1L)).willReturn(
             listOf(
                 connection(2L, RelationType.PARENT, 2L),
                 connection(3L, RelationType.FRIEND, null),
                 connection(4L, RelationType.PARENT, 1L),
+                connection(5L, RelationType.PARENT, 5L, share = false),
             ),
         )
         given(members.findDisplayName(1L)).willReturn("민지")
@@ -200,7 +202,10 @@ class DailyCareServiceImplTest {
         assertEquals(listOf(true, false), List(2) { service.sendWellbeing(1L).sent })
         assertEquals(listOf(Triple(2L, "민지님이 오늘 잘 지낸다고 전했어요.", NotificationKind.FAMILY)), sent.toList())
 
-        given(connections.listConnections(1L)).willReturn(listOf(connection(3L, RelationType.FRIEND, null)))
-        assertEquals(HttpStatus.CONFLICT, assertFailsWith<ExpectedException> { service.sendWellbeing(1L) }.status)
+        listOf(connection(3L, RelationType.FRIEND, null), connection(5L, RelationType.PARENT, 5L, share = false)).forEach {
+            given(connections.listConnections(1L)).willReturn(listOf(it))
+            assertEquals(HttpStatus.CONFLICT, assertFailsWith<ExpectedException> { service.sendWellbeing(1L) }.status)
+        }
+        assertEquals(1, sent.size)
     }
 }
