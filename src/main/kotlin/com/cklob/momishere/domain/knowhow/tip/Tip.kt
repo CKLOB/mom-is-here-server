@@ -12,8 +12,8 @@ import jakarta.persistence.Table
 import java.time.Instant
 import java.time.LocalDateTime
 
-/** AI 판정 요청이 이만큼 실패하면(약 30분) 그만두고 운영자에게 남긴다. */
-private const val MAX_MODERATION_ATTEMPTS = 6
+/** AI 판정 요청이 이만큼 실패하면(약 이틀) 그만두고 운영자에게 남긴다. AI의 하루 사용량이 소진돼도 풀린 뒤 판정하도록 하루보다 길게 둔다. */
+private const val MAX_MODERATION_ATTEMPTS = 54
 
 /** AI가 이만큼 거절한 글은 고쳐도 운영자만 게시할 수 있다. */
 private const val MAX_MODERATION_REJECTIONS = 3
@@ -82,6 +82,9 @@ class Tip(
     @Column(nullable = false, updatable = false)
     val createdAt: LocalDateTime = LocalDateTime.now()
 
+    /** 운영자 없이는 게시할 수 없는지. 운영자가 숨긴 글도 포함한다. */
+    fun awaitsOperator() = needsOperator || (reviewStatus == TipReviewStatus.HIDDEN && !hiddenByAi)
+
     fun isPublic() = reviewStatus == TipReviewStatus.PUBLISHED
 
     /** [unverified]가 null이면 미검증 표시를 그대로 둔다. 숨김 상태가 아니면 숨김 사유를 비운다. 기다리던 AI 판정은 취소한다. */
@@ -114,7 +117,7 @@ class Tip(
         body: String,
         source: String?,
     ) {
-        if (reviewStatus == TipReviewStatus.HIDDEN && !hiddenByAi) needsOperator = true
+        needsOperator = awaitsOperator()
         this.title = title
         this.body = body
         this.source = source

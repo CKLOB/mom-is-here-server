@@ -140,7 +140,7 @@ class TipModerationWorkerTest {
         responseStatus = 503
         val tip = newTip()
 
-        repeat(5) { moderate(tip) }
+        repeat(53) { moderate(tip) }
         assertEquals(TipReviewStatus.PENDING, tip.reviewStatus)
         assertNotNull(tip.nextModerationAt)
 
@@ -242,7 +242,7 @@ class TipModerationWorkerTest {
 
         responseStatus = 503
         val tip = reportedTip()
-        repeat(6) {
+        repeat(54) {
             moderate(tip, judged = reportedTip())
             assertEquals(TipReviewStatus.PUBLISHED, tip.reviewStatus)
         }

@@ -67,7 +67,7 @@ class TipTest {
     fun `운영자가 숨긴 팁과 AI가 운영자에게 넘긴 팁은 고쳐도 AI 판정으로 게시하지 않는다`() {
         val hidden = pendingTip().apply { review(TipReviewStatus.HIDDEN, unverified = null, hiddenReason = "광고") }
         val unsure = pendingTip().apply { leaveToOperator() }
-        val failed = pendingTip().apply { repeat(6) { postponeModeration(Instant.EPOCH) } }
+        val failed = pendingTip().apply { repeat(54) { postponeModeration(Instant.EPOCH) } }
 
         listOf(hidden, unsure, failed).forEach { tip ->
             // 두 번 고쳐도 풀리지 않는다
@@ -103,5 +103,16 @@ class TipTest {
 
         tip.review(TipReviewStatus.PUBLISHED, unverified = null)
         assertTrue(tip.waitsForAiAfterEdit())
+    }
+
+    @Test
+    fun `AI가 하루 내내 실패해도 판정을 포기하지 않는다`() {
+        val tip = pendingTip()
+        var now = Instant.EPOCH
+        while (now < Instant.EPOCH.plusSeconds(36 * 3600)) {
+            tip.postponeModeration(now)
+            now = requireNotNull(tip.nextModerationAt)
+        }
+        assertEquals(false, tip.needsOperator)
     }
 }
