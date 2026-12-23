@@ -59,7 +59,12 @@ jobs:
           username: ${{ secrets.DEPLOY_SSH_USER }}
           key: ${{ secrets.DEPLOY_SSH_KEY }}
           script: |
+            set -e
             cd ~/mom-is-here-server
             docker compose -f docker-compose.prod.yml pull
+            # Caddy 설정이 잘못됐으면 여기서 멈춘다. 떠 있는 proxy는 그대로 남는다 (#232)
+            docker compose -f docker-compose.prod.yml run --rm --no-deps -T proxy caddy validate --config /etc/caddy/Caddyfile
+            # proxy를 app보다 먼저 바꾼다. 순서가 반대면 proxy가 붙잡고 있던 요청이 끊긴다. 바뀐 것이 없으면 그대로 둔다
+            docker compose -f docker-compose.prod.yml up -d --no-deps proxy
             docker compose -f docker-compose.prod.yml up -d --remove-orphans
             docker image prune -f

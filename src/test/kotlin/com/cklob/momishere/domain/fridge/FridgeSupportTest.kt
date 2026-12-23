@@ -7,6 +7,7 @@ import com.cklob.momishere.domain.knowhow.family.FamilyRecipeResDto
 import com.cklob.momishere.global.ai.aiObjectMapper
 import com.cklob.momishere.global.ai.client.models.Amount
 import com.cklob.momishere.global.ai.client.models.Dish
+import com.cklob.momishere.global.ai.client.models.RecipeResponse
 import com.fasterxml.jackson.databind.JsonNode
 import java.time.Instant
 import kotlin.test.Test
@@ -85,13 +86,55 @@ class FridgeSupportTest {
                 Dish("계란말이", Dish.Source.COMMON, listOf(Amount("계란")), listOf(Amount("대파")), listOf("만다")),
             )
 
-        val result = toRecommendations(dishes, listOf(recipe(7)))
+        val result = toRecommendations(dishes, listOf(recipe(7)), listOf("두부", "계란"), emptySet())
 
         assertEquals(RecipeSource.FAMILY, result[0].source)
         assertEquals(7L, result[0].familyRecipeId)
         assertEquals(RecipeSource.COMMON, result[1].source)
         assertNull(result[1].familyRecipeId)
         assertEquals(listOf("대파"), result[1].missingIngredients.map { it.name })
+    }
+
+    @Test
+    fun `적은 재료는 모두 쓴 재료와 안 쓴 재료 중 한쪽에 한 번만 나온다`() {
+        fun split(
+            used: List<String>?,
+            notFood: Set<String> = emptySet(),
+        ) = toRecommendations(
+            listOf(Dish("계란말이", Dish.Source.COMMON, emptyList(), emptyList(), listOf("만다"), usedIngredients = used)),
+            emptyList(),
+            listOf("계란", "두부", "똥", "계란"),
+            notFood,
+        ).single().let { it.usedIngredients to it.unusedIngredients }
+
+        val notUsed = UnusedIngredientResDto("두부", UnusedReason.NOT_USED)
+        val notFood = UnusedIngredientResDto("똥", UnusedReason.NOT_FOOD)
+
+        assertEquals(listOf("계란") to listOf(notUsed, notFood), split(listOf("계란"), setOf("똥")))
+        // AI가 겹치거나 지어낸 이름을 줘도 적은 재료만 한쪽에 넣는다
+        assertEquals(listOf("계란") to listOf(notUsed, notFood), split(listOf("똥", "계란", "계란", "참치"), setOf("똥", "세제")))
+        assertEquals(
+            emptyList<String>() to listOf("계란", "두부", "똥"),
+            split(emptyList()).let { (used, unused) ->
+                used to
+                    unused?.map { it.name }
+            },
+        )
+    }
+
+    @Test
+    fun `쓴 재료를 모르는 옛 AI의 응답이면 쓴 재료와 안 쓴 재료가 모두 null이다`() {
+        val old =
+            aiObjectMapper.readValue(
+                """{"dishes":[{"name":"계란말이","source":"common","ingredients":[],"missingIngredients":[],"steps":["만다"]}]}""",
+                RecipeResponse::class.java,
+            )
+
+        val result = toRecommendations(old.dishes, emptyList(), listOf("계란"), old.notFoodIngredients.orEmpty().toSet()).single()
+
+        assertEquals("계란말이", result.title)
+        assertNull(result.usedIngredients)
+        assertNull(result.unusedIngredients)
     }
 
     @Test

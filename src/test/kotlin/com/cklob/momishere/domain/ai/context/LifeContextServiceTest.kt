@@ -1,6 +1,6 @@
 package com.cklob.momishere.domain.ai.context
 
-import com.cklob.momishere.domain.ai.call.CallMemoResDto
+import com.cklob.momishere.domain.ai.call.AiCallMemo
 import com.cklob.momishere.domain.ai.call.CallMemoService
 import com.cklob.momishere.domain.ai.memory.MemoryService
 import com.cklob.momishere.domain.calendar.CalendarEventResDto
@@ -90,7 +90,7 @@ class LifeContextServiceTest {
             ),
         )
         given(familyRecipeService.findTitlesForAi(1L)).willReturn(listOf("김밥", "김밥", " "))
-        given(callMemoService.findRecent(1L, 7L)).willReturn(listOf(CallMemoResDto(5L, now, "저녁을 정했다.", listOf("장보기"))))
+        given(callMemoService.findRecent(1L, 7L)).willReturn(listOf(callMemo()))
 
         val life = service.build(1L, 7L)
 
@@ -105,6 +105,19 @@ class LifeContextServiceTest {
         assertEquals("흐림", life.weather?.summary)
         assertEquals(LocalDate.of(2026, 12, 23), life.recentCalls?.single()?.calledOn)
         assertTrue(life.isPersonal())
+    }
+
+    @Test
+    fun `지난 통화 요약을 넣으면 그 요약의 근거도 이번 대화의 근거로 알린다`() {
+        given(callMemoService.findRecent(1L, null)).willReturn(listOf(callMemo(70L, 71L), callMemo(71L, 72L)))
+        val familyItemIds = mutableSetOf(9L)
+
+        assertEquals(2, service.build(1L, null, familyItemIds = familyItemIds).recentCalls?.size)
+        assertEquals(setOf(9L, 70L, 71L, 72L), familyItemIds)
+
+        // 근거를 확인하지 못하면 요약 없이 대화한다.
+        given(callMemoService.findRecent(2L, null)).willThrow(IllegalStateException("down"))
+        assertNull(service.build(2L, null).recentCalls)
     }
 
     @Test
@@ -175,11 +188,11 @@ class LifeContextServiceTest {
         )
 
         // 본문을 넣은 레시피만 근거로 알린다. 늘 넣는 제목은 근거가 아니다.
-        val foundRecipeIds = mutableSetOf<Long>()
-        service.build(1L, null, "휴지 언제 샀지?", foundRecipeIds = foundRecipeIds)
-        assertEquals(emptySet(), foundRecipeIds)
-        service.build(1L, null, "엄마 김치찌개 어떻게 끓였지?", foundRecipeIds = foundRecipeIds)
-        assertEquals(setOf(recipe("할머니 김치찌개").id), foundRecipeIds)
+        val familyItemIds = mutableSetOf<Long>()
+        service.build(1L, null, "휴지 언제 샀지?", familyItemIds = familyItemIds)
+        assertEquals(emptySet(), familyItemIds)
+        service.build(1L, null, "엄마 김치찌개 어떻게 끓였지?", familyItemIds = familyItemIds)
+        assertEquals(setOf(recipe("할머니 김치찌개").id), familyItemIds)
 
         listOf("다음 달 치과 언제야?", "휴지 언제 샀지?", "엄마 김치찌개 어떻게 끓였지?").forEach {
             val other = service.build(2L, null, it).lookup
@@ -202,6 +215,16 @@ class LifeContextServiceTest {
         assertEquals("🍲".repeat(60), toLifeText("🍲".repeat(100)))
         assertNull(toLifeText(" \n "))
     }
+
+    private fun callMemo(vararg familyItemIds: Long) =
+        AiCallMemo(
+            callId = 5L,
+            memberId = 1L,
+            summary = "저녁을 정했다.",
+            decisions = listOf("장보기"),
+            familyItemIds = familyItemIds.toList(),
+            createdAt = now,
+        )
 
     private fun routine(
         name: String,

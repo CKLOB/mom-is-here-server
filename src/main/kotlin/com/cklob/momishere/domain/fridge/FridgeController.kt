@@ -51,7 +51,9 @@ class FridgeController(
 
     @Operation(
         summary = "요리 추천",
-        description = "확인한 재료로 만들 요리와 부족한 재료, 조리 단계를 AI 서비스에서 받습니다. 가족 레시피를 먼저 줍니다. 사진 없이 수동으로 입력한 재료로도 쓸 수 있습니다. AI 서비스를 쓸 수 없으면 503입니다.",
+        description =
+            "확인한 재료로 만들 요리와 부족한 재료, 조리 단계를 AI 서비스에서 받습니다. 가족 레시피를 먼저 줍니다. 사진 없이 수동으로 입력한 재료로도 쓸 수 있습니다. " +
+                "입력한 것이 모두 음식 재료가 아니면 422이고 message는 회원 언어로 쓴 안내입니다. AI 서비스를 쓸 수 없으면 503입니다.",
     )
     @PostMapping("/recommendations")
     fun recommend(

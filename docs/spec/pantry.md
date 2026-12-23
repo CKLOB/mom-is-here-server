@@ -59,7 +59,7 @@
 
 ## 5. 요리 추천
 
-`POST /v1/fridge/recommendations` `{ ingredients, excludeTitles?, maxCookMinutes? }` → `[{ source, familyRecipeId, title, ingredients, missingIngredients, steps, cookMinutes }]`
+`POST /v1/fridge/recommendations` `{ ingredients, excludeTitles?, maxCookMinutes? }` → `[{ source, familyRecipeId, title, ingredients, missingIngredients, steps, cookMinutes, usedIngredients, unusedIngredients }]`
 
 - `ingredients`는 1~100개, 이름은 100자까지다.
 - `excludeTitles`(50개까지, 각 200자까지)에 최근 추천한 요리 이름을 넣으면 결과에서 뺀다. 띄어쓰기와 대소문자는 무시한다. 서버는 추천 이력을 저장하지 않는다.
@@ -75,3 +75,30 @@ AI가 이 조건을 모르는 옛 버전이면 새 필드를 무시하고 `cookM
 - `excludeTitles`만 보내면 서버가 받은 뒤에 뺀다.
 
 AI가 시간 조건은 알지만 가족이 적은 조리 시간을 모르는 버전이면, 가족 레시피도 AI가 어림한 값으로 거르고 내려준다.
+
+### 쓴 재료와 안 쓴 재료
+
+요리마다 요청의 `ingredients`를 둘로 나눠 준다 (이슈 #269).
+
+```json
+{
+  "title": "계란말이",
+  "usedIngredients": ["계란"],
+  "unusedIngredients": [
+    { "name": "두부", "reason": "NOT_USED" },
+    { "name": "똥", "reason": "NOT_FOOD" }
+  ]
+}
+```
+
+| `reason` | 뜻 |
+| --- | --- |
+| `NOT_USED` | 음식이지만 이 요리에 쓰지 않는다 |
+| `NOT_FOOD` | 음식 재료가 아니다. 세제나 약처럼 먹으면 위험한 것도 여기에 든다. 어떤 요리에도 쓰지 않는다 |
+
+- 이름은 사용자가 적은 그대로다. 적은 재료는 모두 둘 중 한쪽에 한 번만 나온다. 같은 이름을 두 번 적어도 한 번만 나온다.
+- 요리에 "달걀"로 적혀도 사용자가 "계란"을 적었으면 `usedIngredients`에는 "계란"이 들어간다. 같은 재료인지는 AI가 판단한다.
+- 음식인지 헷갈리는 것은 `NOT_FOOD`로 하지 않는다.
+- 쓴 재료를 모르면 두 필드가 함께 `null`이다. AI가 옛 버전이거나 모델이 답하지 않은 때다. 앱은 `null`이면 이 정보를 보여 주지 않는다. 빈 배열은 "없음"이다.
+- 적은 것이 모두 음식이 아니면 `422`다. `message`는 회원 언어(한·영·일)로 쓴 안내여서 앱이 그대로 보여 준다. 빈 배열로 답하면 앱이 조건에 맞는 요리가 없을 때와 구분하지 못한다. 이 `message`를 읽지 않는 앱은 일반 오류 문구를 보여 준다.
+- 서버는 추천에 보낸 재료와 이 판정을 저장하지 않는다.

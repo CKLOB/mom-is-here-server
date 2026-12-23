@@ -116,9 +116,14 @@ class FridgeServiceImpl(
                     .retrieve()
                     .body(RecipeResponse::class.java)
             } ?: throw aiServiceClient.failed()
+        val notFood = response.notFoodIngredients.orEmpty().toSet()
+        // 빈 목록이면 앱이 조건에 맞는 요리가 없을 때와 구분하지 못해 다시 적어 달라고 말할 수 없다.
+        if (notFood.containsAll(ingredients)) {
+            throw ExpectedException(noFoodMessage(language), HttpStatus.UNPROCESSABLE_ENTITY)
+        }
         // AI가 옛 버전이면 두 조건을 무시하므로 받은 뒤에도 뺀다.
         val dishes = response.dishes.filter { !isExcludedDish(it.name, excludeTitles) && fitsCookTime(it, maxCookMinutes) }
-        return toRecommendations(dishes, familyRecipes)
+        return toRecommendations(dishes, familyRecipes, ingredients, notFood)
     }
 
     private fun findOwnedScan(

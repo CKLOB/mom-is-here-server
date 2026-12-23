@@ -193,7 +193,7 @@ class AiCallServiceImplTest {
     fun `채팅과 같은 생활 정보를 맥락에 넣고 요약을 남길 통화면 티켓과 안내에 담는다`() {
         givenBasicCall()
         given(lifeContextService.build(1L, null)).willReturn(LifeContext(shopping = listOf("우유"), tasks = emptyList()))
-        given(callMemoService.open(42L, 1L, null)).willReturn(true)
+        given(callMemoService.open(42L, 1L, null, emptySet())).willReturn(true)
         given(callMemoService.isEnabled()).willReturn(true)
 
         val res = service.start(StartAiCallReqDto(memberId = 1L, persona = CallPersona.MOM))
@@ -209,11 +209,28 @@ class AiCallServiceImplTest {
     }
 
     @Test
+    fun `이어받은 답변과 지난 요약의 근거를 이번 통화 요약의 근거로 적어 둔다`() {
+        givenBasicCall()
+        given(chatService.findCallHistory(FindCallHistoryReqDto(1L, null))).willAnswer { call ->
+            call.getArgument<MutableSet<Long>>(1) += 70L
+            listOf(ChatTurn(ChatTurn.Role.USER, "찌개는?"), ChatTurn(ChatTurn.Role.ASSISTANT, "두부는 나중에 넣어"))
+        }
+        given(lifeContextService.build(1L, null, familyItemIds = mutableSetOf(70L))).willAnswer { call ->
+            call.getArgument<MutableSet<Long>>(4) += 71L
+            LifeContext()
+        }
+
+        service.start(StartAiCallReqDto(memberId = 1L, persona = CallPersona.MOM))
+
+        verify(callMemoService).open(42L, 1L, null, setOf(70L, 71L))
+    }
+
+    @Test
     fun `기억에 동의했고 요약도 남기는 통화만 기억할 사실을 뽑게 하고 안내에 알린다`() {
         givenBasicCall()
         given(memoryService.isActive(1L)).willReturn(true)
         val withoutMemo = service.start(StartAiCallReqDto(memberId = 1L, persona = CallPersona.MOM))
-        given(callMemoService.open(42L, 1L, null)).willReturn(true)
+        given(callMemoService.open(42L, 1L, null, emptySet())).willReturn(true)
         given(callMemoService.isEnabled()).willReturn(true)
 
         val res = service.start(StartAiCallReqDto(memberId = 1L, persona = CallPersona.MOM))

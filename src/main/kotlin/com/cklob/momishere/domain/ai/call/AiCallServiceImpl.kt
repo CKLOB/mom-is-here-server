@@ -87,14 +87,15 @@ class AiCallServiceImpl(
         val profile =
             reqDto.cloneId?.let { cloneService.findUsableProfile(FindUsableProfileReqDto(reqDto.memberId, it)) } ?: emptyList()
         val usableCloneId = reqDto.cloneId.takeIf { profile.isNotEmpty() }
+        val familyItemIds = mutableSetOf<Long>()
         val context =
             CallContext(
                 style = style.toCallStyle(),
                 parentProfile = toParentProfile(persona, profile),
                 familyId = findFamilyParentId(reqDto.memberId, usableCloneId)?.toString(),
                 customPersona = customPersona?.toCustomPersona(),
-                history = findHistory(reqDto.memberId, usableCloneId, reqDto.personaId),
-                lifeContext = lifeContextService.build(reqDto.memberId, usableCloneId),
+                history = findHistory(reqDto.memberId, usableCloneId, reqDto.personaId, familyItemIds),
+                lifeContext = lifeContextService.build(reqDto.memberId, usableCloneId, familyItemIds = familyItemIds),
             )
         val voice =
             reqDto.voiceOwnerId
@@ -129,7 +130,7 @@ class AiCallServiceImpl(
                             voice = voice,
                             language = language,
                             checkIn = reqDto.checkInCallId != null,
-                            keepMemo = callMemoService.open(savedId, reqDto.memberId, usableCloneId),
+                            keepMemo = callMemoService.open(savedId, reqDto.memberId, usableCloneId, familyItemIds),
                             remember = remember,
                         )
                 },
@@ -171,9 +172,10 @@ class AiCallServiceImpl(
         memberId: Long,
         usableCloneId: Long?,
         personaId: Long?,
+        familyItemIds: MutableSet<Long>,
     ): List<ChatTurn>? =
         try {
-            chatService.findCallHistory(FindCallHistoryReqDto(memberId, usableCloneId, personaId)).ifEmpty { null }
+            chatService.findCallHistory(FindCallHistoryReqDto(memberId, usableCloneId, personaId), familyItemIds).ifEmpty { null }
         } catch (e: Exception) {
             log.warn("AI call history lookup failed error={}", e.javaClass.simpleName)
             null

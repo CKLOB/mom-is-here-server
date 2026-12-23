@@ -40,14 +40,14 @@ class LifeContextService(
     /**
      * [usableCloneId]는 이번 대화에 실제로 쓰는 부모 클론이다. 쓰지 않으면 null이다.
      * [question]이 있으면 미리 넣는 정보에 없는 기록을 그 질문에 필요한 만큼만 더 찾는다 (ADR 0024). 통화는 시작할 때 질문을 몰라 넘기지 않는다.
-     * 본문까지 넣은 가족 레시피의 ID는 [foundRecipeIds]에 담는다. AI 요청에는 ID가 없어 답변의 근거로 남기려면 따로 받아야 한다.
+     * 본문까지 넣은 가족 레시피와 지난 통화 요약의 근거인 가족 글의 ID는 [familyItemIds]에 담는다. AI 요청에는 ID가 없어 답변의 근거로 남기려면 따로 받아야 한다.
      */
     fun build(
         memberId: Long,
         usableCloneId: Long?,
         question: String? = null,
         previousQuestion: String? = null,
-        foundRecipeIds: MutableSet<Long> = mutableSetOf(),
+        familyItemIds: MutableSet<Long> = mutableSetOf(),
     ): LifeContext {
         val now = clock.instant()
         val weather = CompletableFuture.supplyAsync { part("weather") { calendarService.getWeather(memberId) } }
@@ -61,7 +61,12 @@ class LifeContextService(
             shopping = part("shopping") { toShoppingNames(shoppingService.listItems(memberId)) },
             pantry = part("pantry") { toLifePantry(shoppingService.listOwnedItems(memberId)) },
             recipes = recipeTitles?.let(::toRecipeTitles),
-            recentCalls = part("calls") { callMemoService.findRecent(memberId, usableCloneId).map { it.toLifeCall() }.ifEmpty { null } },
+            recentCalls =
+                part("calls") {
+                    val memos = callMemoService.findRecent(memberId, usableCloneId)
+                    familyItemIds += memos.flatMap { it.familyItemIds.orEmpty() }
+                    memos.map { it.toLifeCall() }.ifEmpty { null }
+                },
             memories = part("memories") { memoryService.listForAi(memberId).ifEmpty { null } },
             weather = weather.completeOnTimeout(null, WEATHER_WAIT_SECONDS, TimeUnit.SECONDS).join()?.toLifeWeather(),
             lookup =
@@ -73,7 +78,7 @@ class LifeContextService(
                         today,
                         routines.orEmpty(),
                         recipeTitles.orEmpty(),
-                        foundRecipeIds,
+                        familyItemIds,
                     )
                 },
         )
@@ -85,14 +90,14 @@ class LifeContextService(
         today: LocalDate,
         routines: List<RoutineResDto>,
         recipeTitles: List<String>,
-        foundRecipeIds: MutableSet<Long>,
+        familyItemIds: MutableSet<Long>,
     ): LifeLookup? {
         val titles = pickRecipeTitles(recipeTitles, question)
         val recipes =
             titles.takeIf { it.isNotEmpty() }?.let {
                 part("lookup recipes") {
                     val found = familyRecipeService.findForAi(memberId, it).take(MAX_FOUND_RECIPES)
-                    foundRecipeIds += found.map { recipe -> recipe.id }
+                    familyItemIds += found.map { recipe -> recipe.id }
                     toLifeRecipes(found)
                 }
             }

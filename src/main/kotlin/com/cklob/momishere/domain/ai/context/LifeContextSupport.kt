@@ -1,6 +1,6 @@
 package com.cklob.momishere.domain.ai.context
 
-import com.cklob.momishere.domain.ai.call.CallMemoResDto
+import com.cklob.momishere.domain.ai.call.AiCallMemo
 import com.cklob.momishere.domain.calendar.CalendarEventResDto
 import com.cklob.momishere.domain.calendar.WeatherForecast
 import com.cklob.momishere.domain.routine.RoutineResDto
@@ -90,7 +90,7 @@ fun toRecipeTitles(titles: List<String>): List<String> = titles.mapNotNull(::toL
 
 fun WeatherForecast.toLifeWeather() = LifeWeather(summary = summary, temperature = BigDecimal.valueOf(temperatureCelsius))
 
-fun CallMemoResDto.toLifeCall() = LifeCall(calledOn = calledAt.toKstDate(), summary = summary, decisions = decisions)
+fun AiCallMemo.toLifeCall() = LifeCall(calledOn = createdAt.toKstDate(), summary = summary.orEmpty(), decisions = decisions)
 
 /**
  * 회원의 개인 정보가 들어 있는지. 날씨만 있으면 아니다. 이런 정보를 보고 만든 답변은 가족에게 보내지 않는다.

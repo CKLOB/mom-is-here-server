@@ -58,6 +58,20 @@ data class RecipeAmountResDto(
     val unit: String? = null,
 )
 
+enum class UnusedReason {
+    /** 음식이지만 이 요리에 쓰지 않는다. */
+    NOT_USED,
+
+    /** 음식 재료가 아니라 어떤 요리에도 쓰지 않는다. */
+    NOT_FOOD,
+}
+
+data class UnusedIngredientResDto(
+    val name: String,
+    @Schema(description = "NOT_USED는 이 요리에 쓰지 않는 음식, NOT_FOOD는 음식 재료가 아닌 것입니다.")
+    val reason: UnusedReason,
+)
+
 data class RecipeRecommendationResDto(
     @Schema(description = "FAMILY는 가족이 승인한 레시피 그대로, COMMON은 AI가 제안한 일반 요리입니다.")
     val source: RecipeSource,
@@ -72,4 +86,8 @@ data class RecipeRecommendationResDto(
     val steps: List<String>,
     @Schema(description = "손질부터 완성까지 걸리는 대략의 시간입니다. 단위는 분입니다. 가족이 적은 시간이 있으면 그 값이고 없으면 AI가 어림한 값입니다. 모르면 비어 있습니다.")
     val cookMinutes: Int? = null,
+    @Schema(description = "요청한 ingredients 가운데 이 요리에 쓰는 재료입니다. 적은 이름 그대로입니다. 쓴 재료를 모르면 unusedIngredients와 함께 null입니다.")
+    val usedIngredients: List<String>? = null,
+    @Schema(description = "요청한 ingredients 가운데 이 요리에 쓰지 않는 재료입니다. usedIngredients와 겹치지 않고 둘을 합치면 요청한 재료 전체입니다.")
+    val unusedIngredients: List<UnusedIngredientResDto>? = null,
 )
