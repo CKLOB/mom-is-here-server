@@ -1,5 +1,6 @@
 package com.cklob.momishere.domain.knowhow.tip
 
+import org.springframework.test.util.ReflectionTestUtils
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -73,6 +74,20 @@ class TipTest {
             assertFalse(tip.waitsForAiAfterEdit())
             assertFalse(tip.waitsForAiAfterEdit())
         }
+    }
+
+    @Test
+    fun `AI가 거절한 적이 있어도 나중에 운영자가 DB에서 직접 숨긴 팁은 고쳐도 운영자를 기다린다`() {
+        val tip = pendingTip()
+        tip.hideByAi("광고")
+        assertTrue(tip.hiddenByAi)
+        assertTrue(tip.waitsForAiAfterEdit())
+        tip.publishByAi()
+        assertFalse(tip.hiddenByAi)
+
+        ReflectionTestUtils.setField(tip, "reviewStatus", TipReviewStatus.HIDDEN)
+
+        assertFalse(tip.waitsForAiAfterEdit())
     }
 
     @Test

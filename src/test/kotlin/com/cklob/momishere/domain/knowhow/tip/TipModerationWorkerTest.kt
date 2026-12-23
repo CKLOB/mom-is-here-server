@@ -9,6 +9,7 @@ import com.cklob.momishere.global.ai.AiServiceClient
 import com.cklob.momishere.global.ai.AiServiceProperties
 import com.sun.net.httpserver.HttpServer
 import org.mockito.ArgumentMatchers
+import org.mockito.ArgumentMatchers.any
 import org.mockito.BDDMockito.given
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.verify
@@ -28,6 +29,7 @@ import kotlin.test.assertTrue
 
 class TipModerationWorkerTest {
     private val tipRepository = mock(TipRepository::class.java)
+    private val rejections = mock(TipRejectionRepository::class.java)
     private val notificationService = mock(NotificationService::class.java)
     private val memberService = mock(MemberService::class.java)
     private lateinit var server: HttpServer
@@ -54,6 +56,7 @@ class TipModerationWorkerTest {
         worker =
             TipModerationWorker(
                 tipRepository = tipRepository,
+                tipRejectionRepository = rejections,
                 aiServiceClient =
                     AiServiceClient(
                         RestClient.builder(),
@@ -108,6 +111,7 @@ class TipModerationWorkerTest {
 
         assertEquals(TipReviewStatus.HIDDEN, tip.reviewStatus)
         assertEquals("Not a tip.", tip.hiddenReason)
+        verify(rejections).save(any(TipRejection::class.java))
         verify(notificationService).saveNotice(
             1L,
             "Mom Is Here",
@@ -178,6 +182,35 @@ class TipModerationWorkerTest {
         }
 
     @Test
+    fun `최근에 여러 번 거절된 회원의 새 글은 AI에 묻지 않고 운영자에게 남긴다`() {
+        responseBody = """{"verdict":"APPROVE","reason":null,"categories":[]}"""
+        given(rejections.countByMemberIdAndCreatedAtAfter(eq(1L), anyInstant())).willReturn(4L, 5L)
+
+        val fourth = newTip()
+        moderate(fourth)
+        assertEquals(TipReviewStatus.PUBLISHED, fourth.reviewStatus)
+
+        requestBody = ""
+        val fifth = newTip()
+        moderate(fifth)
+        assertEquals(TipReviewStatus.PENDING, fifth.reviewStatus)
+        assertTrue(fifth.needsOperator)
+        assertNull(fifth.nextModerationAt)
+        assertEquals("", requestBody)
+    }
+
+    @Test
+    fun `여러 번 거절된 회원의 글도 신고가 쌓이면 다시 판정해 숨길 수 있다`() {
+        responseBody = """{"verdict":"REJECT","reason":"Not a tip.","categories":["NOT_A_TIP"]}"""
+        given(rejections.countByMemberIdAndCreatedAtAfter(eq(1L), anyInstant())).willReturn(9L)
+        val tip = reportedTip()
+
+        moderate(tip, judged = reportedTip())
+
+        assertEquals(TipReviewStatus.HIDDEN, tip.reviewStatus)
+    }
+
+    @Test
     fun `신고로 다시 판정한 팁은 거절될 때만 숨기고 알린다`() {
         responseBody = """{"verdict":"REJECT","reason":"Not a tip.","categories":["NOT_A_TIP"]}"""
         val tip = reportedTip()
@@ -186,6 +219,7 @@ class TipModerationWorkerTest {
 
         assertEquals(TipReviewStatus.HIDDEN, tip.reviewStatus)
         assertEquals("Not a tip.", tip.hiddenReason)
+        verify(rejections).save(any(TipRejection::class.java))
         verify(notificationService).saveNotice(
             1L,
             "Mom Is Here",

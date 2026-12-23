@@ -113,3 +113,10 @@ interface TipReportRepository : JpaRepository<TipReport, Long> {
         authorMemberId: Long,
     ): Long
 }
+
+interface TipRejectionRepository : JpaRepository<TipRejection, Long> {
+    fun countByMemberIdAndCreatedAtAfter(
+        memberId: Long,
+        after: Instant,
+    ): Long
+}

@@ -28,6 +28,7 @@ private const val HIDDEN_REASON_LENGTH = 500
 @ConditionalOnProperty(name = ["knowhow.tip.auto-review-enabled"], havingValue = "true")
 class TipModerationWorker(
     private val tipRepository: TipRepository,
+    private val tipRejectionRepository: TipRejectionRepository,
     private val aiServiceClient: AiServiceClient,
     private val memberService: MemberService,
     private val notificationService: NotificationService,
@@ -45,6 +46,10 @@ class TipModerationWorker(
 
     private fun moderate(judged: Tip) {
         try {
+            if (!judged.rechecking && hasManyRejections(judged.memberId)) {
+                transactionTemplate.executeWithoutResult { findUnchanged(judged)?.leaveToOperator() }
+                return
+            }
             val language = memberService.findLanguage(judged.memberId)
             val request = TipModerationRequest(title = judged.title, body = judged.body, source = judged.source)
             val result =
@@ -72,6 +77,10 @@ class TipModerationWorker(
         }
     }
 
+    /** 거절된 글을 지우고 다시 올리며 통과할 때까지 되풀이하는 회원인지. 그런 회원의 새 글과 고친 글은 운영자가 본다. */
+    private fun hasManyRejections(memberId: Long): Boolean =
+        tipRejectionRepository.countByMemberIdAndCreatedAtAfter(memberId, Instant.now().minus(REJECTION_WINDOW)) >= MAX_RECENT_REJECTIONS
+
     /** 판정하는 사이 글을 고쳤거나 지웠거나 운영자가 먼저 검토했으면 null이다. 그 판정은 버린다. */
     private fun findUnchanged(judged: Tip): Tip? =
         tipRepository.findLockedById(requireNotNull(judged.id))?.takeIf {
@@ -86,14 +95,22 @@ class TipModerationWorker(
     private fun applyVerdict(
         tip: Tip,
         result: TipModerationResponse,
-    ) = when (result.verdict) {
-        TipModerationResponse.Verdict.APPROVE -> tip.publishByAi()
-        TipModerationResponse.Verdict.REJECT -> tip.hideByAi(result.reason?.take(HIDDEN_REASON_LENGTH))
-        TipModerationResponse.Verdict.UNSURE -> tip.leaveToOperator()
+    ) {
+        when (result.verdict) {
+            TipModerationResponse.Verdict.APPROVE -> tip.publishByAi()
+            TipModerationResponse.Verdict.REJECT -> {
+                tip.hideByAi(result.reason?.take(HIDDEN_REASON_LENGTH))
+                tipRejectionRepository.save(TipRejection(memberId = tip.memberId))
+            }
+            TipModerationResponse.Verdict.UNSURE -> tip.leaveToOperator()
+        }
     }
 
     private companion object {
         const val BATCH_SIZE = 20
+
+        const val MAX_RECENT_REJECTIONS = 5
+        val REJECTION_WINDOW: Duration = Duration.ofDays(7)
 
         // 한 건이 오래 걸려도 뒤의 팁이 많이 밀리지 않게 한다.
         val AI_READ_TIMEOUT: Duration = Duration.ofSeconds(30)

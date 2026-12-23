@@ -64,6 +64,11 @@ class Tip(
     var rechecking: Boolean = false
         protected set
 
+    /** AI가 거절해 숨겼는지. 숨김 상태인데 false면 운영자가 숨긴 것이다. 운영자가 DB에서 직접 숨겨도 같다. */
+    @Column(nullable = false)
+    var hiddenByAi: Boolean = false
+        protected set
+
     /** 운영자만 게시할 수 있는지. 글을 고쳐도 풀리지 않고, 운영자가 게시하면 풀린다. */
     @Column(nullable = false)
     var needsOperator: Boolean = false
@@ -98,6 +103,7 @@ class Tip(
     /** AI가 거절했다. 조금씩 고쳐 통과할 때까지 되풀이하지 못하게, 여러 번 거절되면 운영자만 게시할 수 있다. */
     fun hideByAi(reason: String?) {
         changeStatus(TipReviewStatus.HIDDEN, reason)
+        hiddenByAi = true
         moderationRejections += 1
         if (moderationRejections >= MAX_MODERATION_REJECTIONS) needsOperator = true
     }
@@ -108,8 +114,7 @@ class Tip(
         body: String,
         source: String?,
     ) {
-        // AI가 거절한 적 없이 숨은 글은 운영자가 숨긴 것이다. DB에서 직접 숨긴 글도 여기서 걸린다.
-        if (reviewStatus == TipReviewStatus.HIDDEN && moderationRejections == 0) needsOperator = true
+        if (reviewStatus == TipReviewStatus.HIDDEN && !hiddenByAi) needsOperator = true
         this.title = title
         this.body = body
         this.source = source
@@ -147,6 +152,7 @@ class Tip(
     ) {
         reviewStatus = status
         hiddenReason = if (status == TipReviewStatus.HIDDEN) reason?.trim()?.takeIf { it.isNotEmpty() } else null
+        hiddenByAi = false
         stopModeration()
     }
 
