@@ -8,7 +8,7 @@ import jakarta.persistence.Id
 import jakarta.persistence.Table
 import java.time.Instant
 
-/** AI가 회원의 팁을 거절한 기록. 팁을 지워도 남는다. 탈퇴하면 ON DELETE CASCADE로 지워진다. */
+/** AI가 회원의 팁을 거절했거나, 회원이 운영자를 기다리던 팁을 지운 기록. 팁을 지워도 남는다. 탈퇴하면 ON DELETE CASCADE로 지워진다. */
 @Entity
 @Table(name = "tip_rejection")
 class TipRejection(

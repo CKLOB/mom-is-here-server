@@ -11,6 +11,7 @@ import org.mockito.Mockito.any
 import org.mockito.Mockito.anyCollection
 import org.mockito.Mockito.anyLong
 import org.mockito.Mockito.mock
+import org.mockito.Mockito.mockingDetails
 import org.mockito.Mockito.never
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.verifyNoInteractions
@@ -28,6 +29,7 @@ class TipServiceImplTest {
     private val tipRepository = mock(TipRepository::class.java)
     private val tipSaveRepository = mock(TipSaveRepository::class.java)
     private val tipReportRepository = mock(TipReportRepository::class.java)
+    private val tipRejectionRepository = mock(TipRejectionRepository::class.java)
 
     private val notificationService = mock(NotificationService::class.java)
     private val memberService =
@@ -38,6 +40,7 @@ class TipServiceImplTest {
             tipRepository = tipRepository,
             tipSaveRepository = tipSaveRepository,
             tipReportRepository = tipReportRepository,
+            tipRejectionRepository = tipRejectionRepository,
             notificationService = notificationService,
             memberService = memberService,
             tipProperties = TipProperties(operatorMemberIds = setOf(100L)),
@@ -102,6 +105,24 @@ class TipServiceImplTest {
         verify(tipSaveRepository).deleteAllByTipId(15L)
         verify(tipReportRepository).deleteAllByTipId(15L)
         verify(tipRepository).delete(tip)
+    }
+
+    @Test
+    fun `운영자가 숨겼거나 운영자를 기다리던 팁을 지우면 거절로 센다`() {
+        fun deleteAfter(change: Tip.() -> Unit) {
+            val tip = Tip(memberId = 1L, title = "내 팁", body = "본문", source = null, id = 15L).apply(change)
+            given(tipRepository.findByIdAndMemberId(15L, 1L)).willReturn(tip)
+            service.delete(TipMemberReqDto(tipId = 15L, memberId = 1L))
+        }
+
+        deleteAfter { }
+        deleteAfter { publishByAi() }
+        deleteAfter { hideByAi("광고") }
+        verifyNoInteractions(tipRejectionRepository)
+
+        deleteAfter { review(TipReviewStatus.HIDDEN, unverified = null) }
+        deleteAfter { leaveToOperator() }
+        assertEquals(2, mockingDetails(tipRejectionRepository).invocations.count { it.method.name == "save" })
     }
 
     @Test

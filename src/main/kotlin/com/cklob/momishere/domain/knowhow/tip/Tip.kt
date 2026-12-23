@@ -82,6 +82,9 @@ class Tip(
     @Column(nullable = false, updatable = false)
     val createdAt: LocalDateTime = LocalDateTime.now()
 
+    /** 운영자 없이는 게시할 수 없는지. 운영자가 숨긴 글도 포함한다. */
+    fun awaitsOperator() = needsOperator || (reviewStatus == TipReviewStatus.HIDDEN && !hiddenByAi)
+
     fun isPublic() = reviewStatus == TipReviewStatus.PUBLISHED
 
     /** [unverified]가 null이면 미검증 표시를 그대로 둔다. 숨김 상태가 아니면 숨김 사유를 비운다. 기다리던 AI 판정은 취소한다. */
@@ -114,7 +117,7 @@ class Tip(
         body: String,
         source: String?,
     ) {
-        if (reviewStatus == TipReviewStatus.HIDDEN && !hiddenByAi) needsOperator = true
+        needsOperator = awaitsOperator()
         this.title = title
         this.body = body
         this.source = source

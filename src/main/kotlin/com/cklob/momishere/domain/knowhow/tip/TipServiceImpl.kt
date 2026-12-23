@@ -24,6 +24,7 @@ class TipServiceImpl(
     private val tipRepository: TipRepository,
     private val tipSaveRepository: TipSaveRepository,
     private val tipReportRepository: TipReportRepository,
+    private val tipRejectionRepository: TipRejectionRepository,
     private val notificationService: NotificationService,
     private val memberService: MemberService,
     private val tipProperties: TipProperties,
@@ -99,6 +100,8 @@ class TipServiceImpl(
         val tip = tipRepository.findByIdAndMemberId(reqDto.tipId, reqDto.memberId) ?: throw notFound()
         tipSaveRepository.deleteAllByTipId(reqDto.tipId)
         tipReportRepository.deleteAllByTipId(reqDto.tipId)
+        // 운영자를 기다리던 글을 지우고 다시 올려 AI 판정을 되풀이하지 못하게 거절과 같이 센다.
+        if (tip.awaitsOperator()) tipRejectionRepository.save(TipRejection(memberId = tip.memberId))
         tipRepository.delete(tip)
     }
 
