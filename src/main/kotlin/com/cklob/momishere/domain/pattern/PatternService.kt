@@ -2,6 +2,7 @@ package com.cklob.momishere.domain.pattern
 
 import java.time.DayOfWeek
 import java.time.Instant
+import java.time.LocalDate
 
 interface PatternService {
     /** 완료를 기록하고, 추정 주기와 다음 예정일을 갱신한다. */
@@ -23,6 +24,13 @@ interface PatternService {
         memberId: Long,
         activityKey: String,
         weekdays: Set<DayOfWeek>,
+    ): PatternResDto
+
+    /** 반복하지 않고 [dueOn]에 한 번만 한다. 완료하면 다음 예정일이 없어진다. */
+    fun setOnce(
+        memberId: Long,
+        activityKey: String,
+        dueOn: LocalDate,
     ): PatternResDto
 
     /** 이 활동의 잔소리를 켜고 끈다. 예정일은 그대로다. */
@@ -68,6 +76,22 @@ interface PatternService {
         memberId: Long,
         activityKey: String,
     )
+
+    /** [deletePattern]으로 지운 활동을 새 [activityKey]로 되살린다. 완료 기록은 옮겨 오고 미룬 기록은 돌아오지 않는다. */
+    fun restorePattern(
+        memberId: Long,
+        activityKey: String,
+        deleted: PatternResDto,
+    ): PatternResDto
+
+    /** 방금 한 완료나 미루기 한 번의 기록을 지우고 마지막 완료와 예정일을 되돌린다. 미룬 기록은 [changedAt]부터의 것을 지운다. */
+    fun restoreSchedule(
+        memberId: Long,
+        activityKey: String,
+        lastCompletedAt: Instant?,
+        nextDueAt: Instant?,
+        changedAt: Instant,
+    ): PatternResDto
 
     /** 두 시각 사이의 완료 기록을 돌려준다. */
     fun listCompletions(

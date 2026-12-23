@@ -11,7 +11,7 @@ iOS 유니버설 링크와 Android 앱 링크는 **유효한 HTTPS(443 포트) �
 별도 브랜드 도메인 없이 초대 링크용 Vercel 웹(`https://mom-is-here-web.vercel.app`, 저장소: `CKLOB/mom-is-here-web`)을 공유 링크 도메인으로 사용한다.
 
 - Vercel 웹의 `vercel.json`이 `/invite/:code`, `/.well-known/apple-app-site-association`, `/.well-known/assetlinks.json` 요청을 API 서버(`https://cklob-api.https.gsmsv.site`)로 그대로 전달(rewrite)한다.
-- API 서버 앞단의 `docker-compose.prod.yml` Caddy 프록시는 `/v1/calls*`만 `ai:8000`으로 보내고 나머지(`/.well-known/*`, `/invite/*` 포함)는 `app:8080`으로 보낸다.
+- API 서버 앞단의 `docker-compose.prod.yml` Caddy 프록시는 `/v1/calls*`만 `ai:8000`으로 보내고 `/internal*`은 404로 막고 나머지(`/.well-known/*`, `/invite/*` 포함)는 `app:8080`으로 보낸다.
 - 추후 자체 브랜드 도메인으로 옮길 때만 DNS A/AAAA 레코드 연결과 Caddy 443 TLS 설정을 추가한다.
 
 ## 2. 개발·운영 서버 환경 변수 (`.env`) 적용 절차

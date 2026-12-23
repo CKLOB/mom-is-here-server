@@ -1,5 +1,7 @@
 package com.cklob.momishere.domain.ai.chat
 
+import com.cklob.momishere.domain.ai.action.ActionResult
+import com.cklob.momishere.domain.ai.action.AiActionService
 import com.cklob.momishere.domain.ai.clone.ProfileCategory
 import jakarta.persistence.Column
 import jakarta.persistence.Entity
@@ -89,6 +91,10 @@ class AiMessage(
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(columnDefinition = "jsonb")
     val familyItemIds: List<Long>? = null,
+    /** 이 답변을 만들 때 실행한 결과. 실행한 때의 값이라, 보여 줄 때는 지금 상태에 맞춘다([AiActionService.refresh]). */
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(nullable = false, columnDefinition = "jsonb")
+    val actions: List<ActionResult> = emptyList(),
     @Column(nullable = false)
     val createdAt: Instant = Instant.now(),
     @Id

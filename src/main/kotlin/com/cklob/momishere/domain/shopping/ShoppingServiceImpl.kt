@@ -123,6 +123,25 @@ class ShoppingServiceImpl(
     }
 
     @Transactional
+    override fun restoreItem(
+        memberId: Long,
+        deleted: ShoppingItemResDto,
+    ): ShoppingItemResDto =
+        shoppingItemRepository
+            .save(
+                ShoppingItem(
+                    memberId = memberId,
+                    name = deleted.name,
+                    quantity = deleted.quantity,
+                    checked = deleted.checked,
+                    source = deleted.source,
+                    sourceName = deleted.sourceName,
+                    createdAt = deleted.createdAt,
+                    category = deleted.category,
+                ),
+            ).toResDto()
+
+    @Transactional
     override fun addFromRecipe(
         memberId: Long,
         reqDto: AddFromRecipeReqDto,
@@ -162,6 +181,22 @@ class ShoppingServiceImpl(
         ownedItemId: Long,
     ) {
         ownedItemRepository.delete(findPantryItem(memberId, ownedItemId))
+    }
+
+    @Transactional
+    override fun restoreOwnedItem(
+        memberId: Long,
+        before: OwnedItemResDto,
+    ): OwnedItemResDto {
+        ownedItemRepository.lockByMemberId(memberId)
+        val ownedItem =
+            ownedItemRepository.findById(before.id).orElse(null)?.takeIf { it.memberId == memberId }
+                ?: OwnedItem(memberId = memberId, name = before.name)
+        ownedItem.confirmedAt = before.confirmedAt
+        ownedItem.expiresOn = before.expiresOn
+        ownedItem.quantity = before.quantity
+        ownedItem.category = before.category
+        return ownedItemRepository.save(ownedItem).toResDto()
     }
 
     @Transactional

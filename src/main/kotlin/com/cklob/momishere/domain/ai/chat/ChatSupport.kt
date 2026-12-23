@@ -70,6 +70,8 @@ fun parseChatDone(
 data class ChatStreamResult(
     val answer: String,
     val done: ChatDoneEvent,
+    /** AI가 만든 답변인지. 실행 결과의 글로 대신한 답이면 false다. */
+    val byAi: Boolean = true,
 )
 
 // AI 서비스 ChatTurn.content 상한
@@ -115,6 +117,7 @@ fun buildChatRequest(
     customPersona: CustomPersona? = null,
     lifeContext: LifeContext? = null,
     remember: Boolean = false,
+    acted: ActionOutcome = ActionOutcome(),
 ): ChatRequest =
     ChatRequest(
         message = question,
@@ -125,6 +128,8 @@ fun buildChatRequest(
         customPersona = customPersona,
         lifeContext = lifeContext,
         remember = true.takeIf { remember },
+        actionResults = acted.results.map { it.toAiResult() }.ifEmpty { null },
+        actionsTruncated = true.takeIf { acted.truncated },
     )
 
 /** 최신순 메시지를 오래된 순 대화 이력으로 바꾼다. 이력은 사용자 질문으로 시작해야 하므로 맨 앞의 AI 답변은 뺀다. */

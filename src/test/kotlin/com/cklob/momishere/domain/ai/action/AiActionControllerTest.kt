@@ -1,0 +1,139 @@
+package com.cklob.momishere.domain.ai.action
+
+import com.cklob.momishere.domain.ai.call.AiCallService
+import com.cklob.momishere.domain.auth.MemberRepository
+import com.cklob.momishere.global.exception.ExpectedException
+import com.cklob.momishere.global.security.JwtProvider
+import com.cklob.momishere.global.security.SecurityConfig
+import org.junit.jupiter.api.BeforeEach
+import org.mockito.BDDMockito.given
+import org.mockito.Mockito.verifyNoInteractions
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest
+import org.springframework.context.annotation.Import
+import org.springframework.http.HttpStatus
+import org.springframework.http.MediaType
+import org.springframework.test.context.TestPropertySource
+import org.springframework.test.context.bean.override.mockito.MockitoBean
+import org.springframework.test.web.servlet.MockMvc
+import org.springframework.test.web.servlet.ResultActionsDsl
+import org.springframework.test.web.servlet.post
+import kotlin.test.Test
+
+private const val INTERNAL = "/internal/ai-calls/10/actions"
+private const val BODY =
+    """{"requestId":"t1","memberId":99,"commands":[{"kind":"ADD_SHOPPING","title":"우유","quantity":"2개","all":null}]}"""
+private val DONE = ActionResult("ADD_SHOPPING", ActionStatus.DONE, "장보기에 '우유'를 추가했어요.", actionId = 7, undoable = true)
+
+@WebMvcTest(AiActionController::class, CallActionController::class)
+@Import(SecurityConfig::class)
+abstract class AiActionWebTest {
+    @Autowired
+    protected lateinit var mockMvc: MockMvc
+
+    @MockitoBean
+    protected lateinit var aiActionService: AiActionService
+
+    @MockitoBean
+    protected lateinit var aiCallService: AiCallService
+
+    @MockitoBean
+    protected lateinit var jwtProvider: JwtProvider
+
+    @MockitoBean
+    protected lateinit var memberRepository: MemberRepository
+
+    @BeforeEach
+    fun logIn() {
+        given(jwtProvider.parseMemberId("member-token")).willReturn(1L)
+        given(memberRepository.existsById(1L)).willReturn(true)
+    }
+
+    protected fun send(
+        path: String,
+        token: String?,
+        body: String = BODY,
+    ): ResultActionsDsl =
+        mockMvc.post(path) {
+            token?.let { header("Authorization", "Bearer $it") }
+            contentType = MediaType.APPLICATION_JSON
+            content = body
+        }
+}
+
+@TestPropertySource(properties = ["ai.actions.enabled=true", "ai.actions.token=internal-token"])
+class AiActionControllerTest : AiActionWebTest() {
+    @Test
+    fun `통화용 경로는 비밀값이 맞을 때만 받고 회원 토큰은 받지 않는다`() {
+        listOf(null, "wrong", "internal-toke", "internal-token2", "member-token").forEach { token ->
+            send(INTERNAL, token).andExpect { status { isUnauthorized() } }
+        }
+        verifyNoInteractions(aiActionService, aiCallService)
+    }
+
+    @Test
+    fun `비밀값은 회원 API에 쓰지 못한다`() {
+        send("/v1/ai-actions/7/undo", "internal-token").andExpect { status { isUnauthorized() } }
+    }
+
+    @Test
+    fun `회원은 요청이 아니라 진행 중인 통화에서 찾는다`() {
+        given(aiCallService.findOngoingMemberId(10L)).willReturn(1L)
+        given(aiActionService.execute(1L, "call:10:t1", listOf(ActionCommand("ADD_SHOPPING", title = "우유", quantity = "2개"))))
+            .willReturn(listOf(DONE))
+
+        send(INTERNAL, "internal-token").andExpect {
+            status { isOk() }
+            content {
+                json(
+                    """{"results":[{"kind":"ADD_SHOPPING","status":"DONE","text":"장보기에 '우유'를 추가했어요.",""" +
+                        """"actionId":7,"undoable":true,"candidates":[]}]}""",
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `끝난 통화는 404이고 요청 키가 없으면 400이다`() {
+        given(aiCallService.findOngoingMemberId(10L)).willThrow(ExpectedException("진행 중인 통화가 아닙니다.", HttpStatus.NOT_FOUND))
+
+        send(INTERNAL, "internal-token").andExpect { status { isNotFound() } }
+        send(INTERNAL, "internal-token", """{"requestId":" ","commands":[]}""").andExpect { status { isBadRequest() } }
+        send(INTERNAL, "internal-token", """{"commands":[]}""").andExpect { status { isBadRequest() } }
+        verifyNoInteractions(aiActionService)
+    }
+
+    @Test
+    fun `앱 API는 로그인한 회원의 것으로 부른다`() {
+        given(aiActionService.undo(1L, 7L)).willReturn(DONE.copy(kind = "UNDO"))
+        given(aiActionService.confirm(1L, 7L)).willReturn(DONE.copy(kind = "CONFIRM"))
+        given(aiActionService.cancel(1L, 7L)).willReturn(DONE.copy(kind = "CANCEL"))
+
+        listOf("undo", "confirm", "cancel").forEach { action ->
+            send("/v1/ai-actions/7/$action", "member-token").andExpect {
+                status { isOk() }
+                jsonPath("$.kind") { value(action.uppercase()) }
+            }
+            send("/v1/ai-actions/7/$action", null).andExpect { status { isUnauthorized() } }
+        }
+    }
+}
+
+@TestPropertySource(properties = ["ai.actions.enabled=true", "ai.actions.token="])
+class AiActionEmptyTokenTest : AiActionWebTest() {
+    @Test
+    fun `비밀값을 설정하지 않으면 빈 값을 보내도 거절한다`() {
+        listOf(null, "", " ", "internal-token").forEach { send(INTERNAL, it).andExpect { status { isUnauthorized() } } }
+        verifyNoInteractions(aiActionService, aiCallService)
+    }
+}
+
+@TestPropertySource(properties = ["ai.actions.token=internal-token"])
+class AiActionDisabledTest : AiActionWebTest() {
+    @Test
+    fun `설정이 꺼져 있으면 두 경로 모두 404다`() {
+        send(INTERNAL, "internal-token").andExpect { status { isNotFound() } }
+        send("/v1/ai-actions/7/undo", "member-token").andExpect { status { isNotFound() } }
+        verifyNoInteractions(aiActionService, aiCallService)
+    }
+}

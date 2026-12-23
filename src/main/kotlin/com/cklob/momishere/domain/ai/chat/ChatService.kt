@@ -2,8 +2,12 @@ package com.cklob.momishere.domain.ai.chat
 
 import com.cklob.momishere.domain.ai.AiStyleService
 import com.cklob.momishere.domain.ai.GetAiStyleReqDto
+import com.cklob.momishere.domain.ai.action.ActionStatus
+import com.cklob.momishere.domain.ai.action.AiActionService
+import com.cklob.momishere.domain.ai.action.MAX_ACTION_COMMANDS
 import com.cklob.momishere.domain.ai.clone.CloneService
 import com.cklob.momishere.domain.ai.clone.FindUsableProfileReqDto
+import com.cklob.momishere.domain.ai.context.KST
 import com.cklob.momishere.domain.ai.context.LifeContextService
 import com.cklob.momishere.domain.ai.context.isPersonal
 import com.cklob.momishere.domain.ai.memory.MemoryService
@@ -19,9 +23,12 @@ import com.cklob.momishere.global.ai.AiServiceClient
 import com.cklob.momishere.global.ai.aiObjectMapper
 import com.cklob.momishere.global.ai.client.models.ChatRequest
 import com.cklob.momishere.global.ai.client.models.ChatTurn
+import com.cklob.momishere.global.ai.client.models.LifeContext
+import com.cklob.momishere.global.ai.client.models.PlanRequest
 import com.cklob.momishere.global.ai.client.models.Problem
 import com.cklob.momishere.global.ai.withLanguage
 import com.cklob.momishere.global.exception.ExpectedException
+import org.slf4j.LoggerFactory
 import org.springframework.data.domain.PageRequest
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
@@ -29,8 +36,12 @@ import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import org.springframework.transaction.support.TransactionTemplate
 import org.springframework.web.client.RestClient
+import java.time.Duration
 import java.time.Instant
+import java.time.OffsetDateTime
 import java.time.temporal.ChronoUnit
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.Executors
 
 interface ChatService {
     /** 질문에 대한 AI 답변을 받아 질문과 답변을 함께 저장하고 답변 메시지를 돌려준다. */
@@ -60,6 +71,15 @@ interface ChatService {
     ): List<ChatTurn>
 }
 
+/** AI 서비스는 5초에 멈추고, 다른 모델로 넘어가면 7.5초까지 걸린다. AI가 먼저 오류를 돌려주게 조금 더 기다린다. */
+private val PLAN_TIMEOUT: Duration = Duration.ofSeconds(8)
+
+/** 실행한 뒤 답변을 기다리는 시간. 준비 2초, plan 8초, 생활 정보 다시 만들기 2초를 더해도 앱의 60초 안에 든다. */
+private val ACTED_ANSWER_TIMEOUT: Duration = Duration.ofSeconds(30)
+
+// AI 서비스 PlanRequest.pending의 상한
+private const val MAX_PENDING_LENGTH = 1000
+
 @Service
 class ChatServiceImpl(
     private val aiConversationRepository: AiConversationRepository,
@@ -73,10 +93,14 @@ class ChatServiceImpl(
     private val memoryService: MemoryService,
     private val consentService: ConsentService,
     private val familyRecipeService: FamilyRecipeService,
+    private val aiActionService: AiActionService,
     private val aiServiceClient: AiServiceClient,
     private val transactionTemplate: TransactionTemplate,
     private val chatProperties: ChatProperties,
 ) : ChatService {
+    private val log = LoggerFactory.getLogger(javaClass)
+    private val planExecutor = Executors.newVirtualThreadPerTaskExecutor()
+
     // AI 서비스 호출은 수십 초 걸릴 수 있어 트랜잭션 밖에서 하고, 저장만 트랜잭션으로 묶는다.
     override fun send(reqDto: SendChatQuestionReqDto): ChatMessageResDto {
         val askedAt = Instant.now()
@@ -87,6 +111,9 @@ class ChatServiceImpl(
                 findHistoryForAi(it, reqDto.memberId)
             } ?: emptyList()
         val persona = reqDto.personaId?.let { aiPersonaService.findOwnedForPrompt(AiPersonaIdReqDto(reqDto.memberId, it)) }
+        val language = memberService.findLanguage(reqDto.memberId)
+        // 명령인지는 AI에 물어봐야 안다. 명령이 아닌 말이 느려지지 않게 아래 준비와 함께 돌린다.
+        val planning = if (aiActionService.isEnabled()) startPlan(reqDto, history, language) else null
         val style = persona?.tonePreset ?: aiStyleService.get(GetAiStyleReqDto(reqDto.memberId)).style
         // 부모가 승인한 활성 클론의 프로필만 쓴다. 해제됐거나 동의가 철회됐으면 프로필 없이 기본 AI로 답한다.
         val clone =
@@ -97,27 +124,30 @@ class ChatServiceImpl(
         val pausedParentIds = cloneService.findPausedParentIds(reqDto.memberId)
         val connections = connectService.listConnections(reqDto.memberId).filter { it.counterpartMemberId !in pausedParentIds }
         val parent = pickChatParent(clone, connections)
-        val language = memberService.findLanguage(reqDto.memberId)
         val usedCloneId = reqDto.cloneId.takeIf { clone?.profile?.isNotEmpty() == true }
         val counterpart = toCounterpart(usedCloneId, reqDto.personaId)
         val familyItemIds = mutableSetOf<Long>()
-        val request =
-            buildChatRequest(
-                reqDto.question,
-                history,
-                style,
-                parent,
-                persona?.toCustomPersona(),
-                lifeContextService.build(
-                    reqDto.memberId,
-                    usedCloneId,
-                    question = reqDto.question,
-                    previousQuestion = history.firstOrNull { it.role == ChatRole.USER }?.content,
-                    familyItemIds = familyItemIds,
-                ),
-                remember,
+
+        fun buildLifeContext(): LifeContext =
+            lifeContextService.build(
+                reqDto.memberId,
+                usedCloneId,
+                question = reqDto.question,
+                previousQuestion = history.firstOrNull { it.role == ChatRole.USER }?.content,
+                familyItemIds = familyItemIds,
             )
-        val result = aiServiceClient.call(reqDto.memberId) { readChat(it, request, language) }
+        var lifeContext = buildLifeContext()
+        // 대화와 페르소나가 본인 것인지 모두 확인한 뒤에만 실행한다.
+        val planned = planning?.join()?.invoke() ?: ActionOutcome()
+        val acted = planned.copy(results = toToldResults(reqDto.question, planned.results))
+        val actions = acted.results
+        // 바뀐 것이 있으면 앞에서 만든 생활 정보는 낡은 값이다.
+        if (actions.any { it.status == ActionStatus.DONE }) {
+            familyItemIds.clear()
+            lifeContext = buildLifeContext()
+        }
+        val request = buildChatRequest(reqDto.question, history, style, parent, persona?.toCustomPersona(), lifeContext, remember, acted)
+        val result = answer(reqDto.memberId, request, language, acted)
         val family = parent?.profile.orEmpty()
 
         val saved =
@@ -161,23 +191,114 @@ class ChatServiceImpl(
                             conversationId = conversationId,
                             role = ChatRole.ASSISTANT,
                             content = result.answer,
-                            sources = (toChatSources(result.done) + toRecipeSources(request.lifeContext)).distinct(),
+                            sources = (toChatSources(result.done) + toRecipeSources(request.lifeContext.takeIf { result.byAi })).distinct(),
                             familySources = citedFamilySources(family, result.done),
                             cloneId = usedCloneId,
                             suggestedTasks = result.done.taskCandidates.map { SuggestedTask(it.title, it.dueHint) },
                             askParent = result.done.askParent?.let { AskParentSuggestion(it.question, it.reason) },
                             counterpart = if (isSoleCounterpart(history, counterpart)) counterpart else MIXED_PREFIX + counterpart,
                             // 앞 답변에 있던 개인 정보를 다시 말할 수 있어 이어받은 대화도 함께 본다.
-                            personal = request.lifeContext?.isPersonal() == true || history.any { it.personal },
+                            // 실행 결과에는 일정이나 할 일의 이름이 들어 있다.
+                            personal = actions.isNotEmpty() || request.lifeContext?.isPersonal() == true || history.any { it.personal },
                             // 이어받은 답변의 말도 다시 할 수 있어 그 근거도 함께 남긴다.
                             familyItemIds =
                                 (toFamilyItemIds(result.done) + familyItemIds + history.flatMap { it.familyItemIds.orEmpty() }).distinct(),
+                            actions = actions,
                             createdAt = now,
                         ),
-                    ).toResDto(setOfNotNull(usedCloneId), personaId)
+                    ).toResDto(setOfNotNull(usedCloneId), personaId, aiActionService.refresh(reqDto.memberId, listOf(actions)).single())
             }
         if (remember) memoryService.remember(reqDto.memberId, askedAt, result.done.memories)
         return requireNotNull(saved)
+    }
+
+    /**
+     * 이번 말이 시킨 일을 AI에 물어보기 시작한다. 돌려준 함수를 부르면 실행하고 결과를 준다. 시킨 일이 없으면 결과가 빈 목록이다.
+     * 이미 실행한 요청이 다시 왔으면 묻지 않고 처음 결과를 준다. "응"을 다시 풀면 확인할 일이 없어 한 일을 말하지 못한다.
+     * 뒤의 것을 뺐는지는 저장하지 않아, 다시 온 요청의 답은 나머지를 말하지 않는다.
+     */
+    private fun startPlan(
+        reqDto: SendChatQuestionReqDto,
+        history: List<AiMessage>,
+        language: MemberLanguage,
+    ): CompletableFuture<() -> ActionOutcome> {
+        val memberId = reqDto.memberId
+        val requestKey = toActionRequestKey(reqDto, history.firstOrNull()?.id)
+        aiActionService.findResults(memberId, requestKey)?.let { done -> return CompletableFuture.completedFuture { ActionOutcome(done) } }
+        val asked =
+            history
+                .firstOrNull()
+                ?.actions
+                .orEmpty()
+                .filter { it.status == ActionStatus.NEEDS_CONFIRM }
+        val state = aiActionService.findTalkState(memberId, asked.mapNotNull { it.actionId }.toSet())
+        val request =
+            PlanRequest(
+                message = reqDto.question,
+                now = OffsetDateTime.now(KST),
+                history = toChatTurns(history),
+                pending = state.pending?.take(MAX_PENDING_LENGTH),
+                canUndo = state.canUndo,
+            )
+        return CompletableFuture.supplyAsync({
+            val plan = plan(memberId, request, language)
+            val commands = plan?.commands?.take(MAX_ACTION_COMMANDS)
+            val truncated = plan != null && (plan.truncated || plan.commands.size > MAX_ACTION_COMMANDS)
+            when {
+                commands == null -> ({ ActionOutcome(listOf(PLAN_FAILED)) })
+                commands.isEmpty() -> ({ ActionOutcome() })
+                else -> ({ ActionOutcome(aiActionService.execute(memberId, requestKey, commands), truncated) })
+            }
+        }, planExecutor)
+    }
+
+    /**
+     * 시킨 일이 없으면 명령이 빈 목록, 시킨 일을 알아듣지 못했으면 null이다.
+     * AI는 명령이 아닌 게 분명한 말에는 모델을 부르지 않고 바로 빈 목록을 준다. 그래서 늦거나 일시 오류(503, 504)면 모델에 물어본 말, 곧 명령일 수 있는 말이다.
+     * 그중 "오늘 친구 만났어" 같은 말에 못 했다고 답하지 않게, 분명히 시킨 말일 때만 null을 준다.
+     */
+    private fun plan(
+        memberId: Long,
+        request: PlanRequest,
+        language: MemberLanguage,
+    ): ActionPlan? =
+        try {
+            aiServiceClient
+                .call(memberId, PLAN_TIMEOUT) { client ->
+                    client
+                        .post()
+                        .uri("/v1/actions/plan")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .body(withLanguage(request, language))
+                        .retrieve()
+                        .body(ActionPlan::class.java)
+                } ?: ActionPlan(emptyList())
+        } catch (e: Exception) {
+            val status = (e as? ExpectedException)?.status
+            log.warn("AI action plan failed error={} status={}", e.javaClass.simpleName, status?.value())
+            val asked = status == HttpStatus.SERVICE_UNAVAILABLE || status == HttpStatus.GATEWAY_TIMEOUT
+            if (asked && isClearOrder(request.message)) null else ActionPlan(emptyList())
+        }
+
+    /** 실행한 일이 있으면 답변을 만들지 못해도 그 결과를 답으로 쓴다. 앱이 60초에 끊기 전에 답하도록 기다리는 시간도 줄인다. */
+    private fun answer(
+        memberId: Long,
+        request: ChatRequest,
+        language: MemberLanguage,
+        acted: ActionOutcome,
+    ): ChatStreamResult {
+        val executed = acted.results.isNotEmpty() && PLAN_FAILED !in acted.results
+        return try {
+            aiServiceClient.call(memberId, ACTED_ANSWER_TIMEOUT.takeIf { executed }) { readChat(it, request, language) }
+        } catch (e: Exception) {
+            if (!executed) throw e
+            log.warn("AI chat answer failed after actions error={}", e.javaClass.simpleName)
+            ChatStreamResult(
+                buildActionAnswer(acted),
+                ChatDoneEvent(emptyList(), emptyList(), emptyList(), emptyList(), null),
+                byAi = false,
+            )
+        }
     }
 
     /** 최신순. 해제했거나 삭제됐거나 동의가 철회된 클론의 답변과, 지금 쓸 수 없는 가족 팁·레시피로 만든 답변은 뺀다. 앱에 보여 주는 [queryMessages]는 그대로다. */
@@ -297,7 +418,8 @@ class ChatServiceImpl(
         val messages = aiMessageRepository.findAllByConversationIdOrderByIdAsc(reqDto.conversationId)
         // 해제됐거나 동의가 철회된 클론은 프로필이 빈 목록이라 가족 출처를 가린다.
         val usableCloneIds = findUsableCloneIds(reqDto.memberId, messages.mapNotNull { it.cloneId })
-        return messages.map { it.toResDto(usableCloneIds, conversation.personaId) }
+        val actions = aiActionService.refresh(reqDto.memberId, messages.map { it.actions })
+        return messages.zip(actions) { message, current -> message.toResDto(usableCloneIds, conversation.personaId, current) }
     }
 
     private fun findUsableCloneIds(

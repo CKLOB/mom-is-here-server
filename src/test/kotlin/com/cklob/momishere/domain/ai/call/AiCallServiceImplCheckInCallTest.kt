@@ -4,6 +4,7 @@ import com.cklob.momishere.domain.ai.AiStyle
 import com.cklob.momishere.domain.ai.AiStyleResDto
 import com.cklob.momishere.domain.ai.AiStyleService
 import com.cklob.momishere.domain.ai.GetAiStyleReqDto
+import com.cklob.momishere.domain.ai.action.AiActionProperties
 import com.cklob.momishere.domain.ai.chat.ChatService
 import com.cklob.momishere.domain.ai.clone.CloneResDto
 import com.cklob.momishere.domain.ai.clone.CloneService
@@ -95,6 +96,7 @@ class AiCallServiceImplCheckInCallTest {
             memoryService = memoryService,
             callTicketIssuer = callTicketIssuer,
             properties = properties,
+            actionProperties = AiActionProperties(),
             transactionTemplate = transactionTemplate,
             defaultVoices = DefaultVoiceProperties(),
         )

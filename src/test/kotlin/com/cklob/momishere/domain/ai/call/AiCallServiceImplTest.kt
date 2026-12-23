@@ -4,6 +4,7 @@ import com.cklob.momishere.domain.ai.AiStyle
 import com.cklob.momishere.domain.ai.AiStyleResDto
 import com.cklob.momishere.domain.ai.AiStyleService
 import com.cklob.momishere.domain.ai.GetAiStyleReqDto
+import com.cklob.momishere.domain.ai.action.AiActionProperties
 import com.cklob.momishere.domain.ai.chat.ChatService
 import com.cklob.momishere.domain.ai.chat.FindCallHistoryReqDto
 import com.cklob.momishere.domain.ai.clone.CloneProfileItem
@@ -43,12 +44,16 @@ import org.springframework.transaction.TransactionStatus
 import org.springframework.transaction.support.TransactionCallback
 import org.springframework.transaction.support.TransactionTemplate
 import java.security.MessageDigest
+import java.time.Duration
+import java.time.Instant
 import java.util.Base64
 import java.util.HexFormat
+import java.util.Optional
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class AiCallServiceImplTest {
     private val aiCallRepository = mock(AiCallRepository::class.java)
@@ -77,7 +82,9 @@ class AiCallServiceImplTest {
         object : TransactionTemplate() {
             override fun <T> execute(action: TransactionCallback<T>): T? = action.doInTransaction(mock(TransactionStatus::class.java))
         }
-    private val service =
+    private val service = service(AiActionProperties())
+
+    private fun service(actionProperties: AiActionProperties) =
         AiCallServiceImpl(
             aiCallRepository = aiCallRepository,
             aiStyleService = aiStyleService,
@@ -94,12 +101,47 @@ class AiCallServiceImplTest {
             memoryService = memoryService,
             callTicketIssuer = callTicketIssuer,
             properties = properties,
+            actionProperties = actionProperties,
             transactionTemplate = transactionTemplate,
             defaultVoices =
                 DefaultVoiceProperties(
                     listOf(DefaultVoiceOption(key = "mom-warm", persona = CallPersona.MOM, name = "포근한 목소리", voiceId = "MomWarm1")),
                 ),
         )
+
+    @Test
+    fun `진행 중인 통화에서만 회원을 찾는다`() {
+        fun call(startedAt: Instant) =
+            AiCall(memberId = 3L, persona = CallPersona.MOM, model = "m", setupLatencyMs = 1, startedAt = startedAt)
+        val ongoing = call(Instant.now().minusSeconds(60))
+        val stale = call(Instant.now() - properties.callTicketTtl - properties.callMaxDuration - Duration.ofSeconds(1))
+        given(aiCallRepository.findById(1L)).willReturn(Optional.of(ongoing))
+        given(aiCallRepository.findById(2L)).willReturn(Optional.of(stale))
+        given(aiCallRepository.findById(3L)).willReturn(Optional.empty())
+
+        assertEquals(3L, service.findOngoingMemberId(1L))
+        ongoing.end(summarizeLatency(emptyList()), bargeInCount = 0)
+        listOf(1L, 2L, 3L).forEach {
+            assertEquals(HttpStatus.NOT_FOUND, assertFailsWith<ExpectedException> { service.findOngoingMemberId(it) }.status)
+        }
+    }
+
+    @Test
+    fun `말로 시킨 일을 켜고 비밀값도 있을 때만 티켓에 canAct를 넣는다`() {
+        givenBasicCall()
+
+        fun canAct(properties: AiActionProperties): Boolean {
+            val ticket = service(properties).start(StartAiCallReqDto(memberId = 1L, persona = CallPersona.MOM)).ticket
+            return Serializer.jacksonObjectMapper
+                .readTree(Base64.getUrlDecoder().decode(ticket.split(".")[1]))
+                .path("canAct")
+                .asBoolean()
+        }
+
+        assertTrue(canAct(AiActionProperties(enabled = true, token = "secret")))
+        assertFalse(canAct(AiActionProperties(enabled = true, token = " ")))
+        assertFalse(canAct(AiActionProperties(enabled = false, token = "secret")))
+    }
 
     @Test
     fun `personaId를 넘기면 통화 context JSON에 customPersona와 tonePreset style이 담긴다`() {

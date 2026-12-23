@@ -4,6 +4,7 @@ import com.cklob.momishere.domain.ai.AiStyle
 import com.cklob.momishere.domain.ai.AiStyleResDto
 import com.cklob.momishere.domain.ai.AiStyleService
 import com.cklob.momishere.domain.ai.GetAiStyleReqDto
+import com.cklob.momishere.domain.ai.action.AiActionService
 import com.cklob.momishere.domain.ai.clone.CloneProfileItem
 import com.cklob.momishere.domain.ai.clone.CloneService
 import com.cklob.momishere.domain.ai.clone.FindUsableProfileReqDto
@@ -69,6 +70,10 @@ class ChatServiceImplTest {
     private val memoryService = mock(MemoryService::class.java)
     private val consentService = mock(ConsentService::class.java)
     private val familyRecipeService = mock(FamilyRecipeService::class.java)
+    private val aiActionService =
+        mock(AiActionService::class.java).apply {
+            given(refresh(anyLong(), anyList())).willAnswer { it.getArgument(1) }
+        }
     private val memberService =
         mock(MemberService::class.java).apply {
             given(findLanguage(anyLong())).willReturn(MemberLanguage.KO)
@@ -89,6 +94,7 @@ class ChatServiceImplTest {
             memoryService = memoryService,
             consentService = consentService,
             familyRecipeService = familyRecipeService,
+            aiActionService = aiActionService,
             aiServiceClient = AiServiceClient(RestClient.builder(), AiServiceProperties()),
             transactionTemplate = transactionTemplate,
             chatProperties = chatProperties,
@@ -1153,6 +1159,7 @@ class ChatServiceImplTest {
             memoryService = memoryService,
             consentService = consentService,
             familyRecipeService = familyRecipeService,
+            aiActionService = aiActionService,
             aiServiceClient =
                 AiServiceClient(
                     RestClient.builder(),

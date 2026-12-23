@@ -34,6 +34,9 @@ data class PatternResDto(
     /** 미룬 기록 요약. 분석을 껐으면 null이고, 생활 패턴 분석에서만 쓴다. */
     @get:JsonIgnore
     val postponement: PostponementSummary? = null,
+    /** 한 번만 할 일인지. 루틴 응답에서만 내려준다. */
+    @get:JsonIgnore
+    val oneTime: Boolean = false,
 )
 
 data class CycleSuggestionResDto(
@@ -63,4 +66,5 @@ fun ActivityPattern.toResDto(
     cycleSuggestion = postponements?.let { suggestCycle(this, recentCompletedAt, zone) },
     recentCompletedAt = recentCompletedAt,
     postponement = postponements?.let { summarizePostponements(this, it, recentCompletedAt, now, zone) },
+    oneTime = isOneTime(),
 )
