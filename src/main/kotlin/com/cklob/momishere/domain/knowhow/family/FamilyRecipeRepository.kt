@@ -1,10 +1,16 @@
 package com.cklob.momishere.domain.knowhow.family
 
+import jakarta.persistence.LockModeType
 import org.springframework.data.jpa.repository.JpaRepository
+import org.springframework.data.jpa.repository.Lock
 import org.springframework.data.jpa.repository.Query
 import org.springframework.data.repository.query.Param
 
 interface FamilyRecipeRepository : JpaRepository<FamilyRecipe, Long> {
+    /** 수정·삭제와 승인·거절이 서로의 내용을 덮어쓰지 않게 줄 세운다(SELECT ... FOR UPDATE). */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    fun findLockedById(id: Long): FamilyRecipe?
+
     fun findAllByAuthorMemberIdInOrderByIdDesc(authorMemberIds: Collection<Long>): List<FamilyRecipe>
 
     fun findAllByAuthorMemberIdInAndStatusOrderByIdDesc(

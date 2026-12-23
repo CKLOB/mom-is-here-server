@@ -10,6 +10,7 @@ import com.cklob.momishere.domain.notification.NotificationService
 import com.cklob.momishere.global.InMemoryTransactionManager
 import com.cklob.momishere.global.exception.ExpectedException
 import org.mockito.ArgumentMatchers.any
+import org.mockito.ArgumentMatchers.anyList
 import org.mockito.ArgumentMatchers.anyLong
 import org.mockito.BDDMockito.given
 import org.mockito.Mockito.mock
@@ -22,10 +23,13 @@ import java.util.Optional
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
 
 /** 1번은 자녀, 2번은 부모, 3번은 친구다. */
 class FamilyRecipeServiceImplTest {
     private val recipes = mock(FamilyRecipeRepository::class.java)
+    private val ingredients = mock(FamilyRecipeIngredientRepository::class.java)
+    private val steps = mock(FamilyRecipeStepRepository::class.java)
     private val connectService = mock(ConnectService::class.java)
     private val indexService = mock(FamilyKnowledgeIndexService::class.java)
     private val notificationService = mock(NotificationService::class.java)
@@ -34,8 +38,8 @@ class FamilyRecipeServiceImplTest {
     private val service =
         FamilyRecipeServiceImpl(
             familyRecipeRepository = recipes,
-            familyRecipeIngredientRepository = mock(FamilyRecipeIngredientRepository::class.java),
-            familyRecipeStepRepository = mock(FamilyRecipeStepRepository::class.java),
+            familyRecipeIngredientRepository = ingredients,
+            familyRecipeStepRepository = steps,
             connectService = connectService,
             indexService = indexService,
             notificationService = notificationService,
@@ -66,6 +70,7 @@ class FamilyRecipeServiceImplTest {
         connect(3L, 1L to RelationType.FRIEND)
         val recipe = recipe()
         given(recipes.findById(7L)).willReturn(Optional.of(recipe))
+        given(recipes.findLockedById(7L)).willReturn(recipe)
 
         assertEquals(HttpStatus.NOT_FOUND, assertFailsWith<ExpectedException> { service.get(3L, 7L) }.status)
         assertEquals(HttpStatus.NOT_FOUND, assertFailsWith<ExpectedException> { service.approve(3L, 7L) }.status)
@@ -80,6 +85,7 @@ class FamilyRecipeServiceImplTest {
         val recipe = recipe()
         given(recipes.save(any(FamilyRecipe::class.java))).willReturn(recipe)
         given(recipes.findById(7L)).willReturn(Optional.of(recipe))
+        given(recipes.findLockedById(7L)).willReturn(recipe)
         given(memberService.findDisplayName(1L)).willReturn("민지")
 
         service.register(
@@ -123,5 +129,96 @@ class FamilyRecipeServiceImplTest {
         assertEquals(2L, tip.indexFamilyId)
         verify(indexService).enqueueItem(2L, 7L)
         verifyNoInteractions(notificationService)
+    }
+
+    private val edited =
+        CreateFamilyRecipeReqDto(
+            kind = FamilyRecipeKind.RECIPE,
+            title = "청국장찌개",
+            ingredients = listOf(FamilyRecipeIngredientDto(name = "청국장")),
+            steps = listOf("끓인다"),
+            cookMinutes = 20,
+        )
+
+    private fun approvedRecipe() =
+        recipe().apply {
+            status = ApprovalStatus.APPROVED
+            reviewedByMemberId = 2L
+            indexFamilyId = 2L
+        }
+
+    private fun stubContent() {
+        given(ingredients.saveAll(anyList<FamilyRecipeIngredient>())).willAnswer { it.getArgument(0) }
+        given(steps.saveAll(anyList<FamilyRecipeStep>())).willAnswer { it.getArgument(0) }
+    }
+
+    @Test
+    fun `승인된 레시피를 고치면 승인을 거두고 색인에서 빼고 가족에게 다시 승인을 요청한다`() {
+        connect(1L, 2L to RelationType.PARENT, 3L to RelationType.FRIEND)
+        stubContent()
+        val recipe = approvedRecipe()
+        given(recipes.findLockedById(7L)).willReturn(recipe)
+        given(memberService.findDisplayName(1L)).willReturn("민지")
+
+        val res = service.update(1L, 7L, edited)
+
+        assertEquals("청국장찌개", res.title)
+        assertEquals(20, res.cookMinutes)
+        assertEquals(ApprovalStatus.PENDING, res.status)
+        assertNull(res.reviewedByMemberId)
+        assertEquals(ApprovalStatus.PENDING, recipe.status)
+        assertNull(recipe.indexFamilyId)
+        verify(ingredients).deleteAllByRecipeId(7L)
+        verify(steps).deleteAllByRecipeId(7L)
+        verify(indexService).enqueueItem(2L, 7L)
+        verify(notificationService).saveNotice(
+            2L,
+            "엄빠",
+            "민지님이 '청국장찌개' 레시피를 고쳤어요. 노하우 탭의 레시피에서 다시 승인해 주세요.",
+            NotificationKind.FAMILY,
+            "/knowhow/recipes",
+        )
+        verifyNoMoreInteractions(notificationService)
+    }
+
+    @Test
+    fun `바뀐 내용이 없으면 승인을 유지하고, 승인 대기 중에 고치면 다시 알리지 않는다`() {
+        stubContent()
+        val approved = approvedRecipe()
+        given(recipes.findLockedById(7L)).willReturn(approved)
+        given(ingredients.findAllByRecipeIdInOrderByIdAsc(listOf(7L))).willReturn(listOf(FamilyRecipeIngredient(7L, "된장")))
+        given(steps.findAllByRecipeIdInOrderByStepOrderAsc(listOf(7L))).willReturn(listOf(FamilyRecipeStep(7L, 1, "끓인다")))
+        val same = edited.copy(title = "된장찌개", ingredients = listOf(FamilyRecipeIngredientDto(name = "된장")), cookMinutes = null)
+
+        assertEquals(ApprovalStatus.APPROVED, service.update(1L, 7L, same).status)
+        assertEquals(2L, approved.indexFamilyId)
+
+        given(recipes.findLockedById(7L)).willReturn(recipe())
+        assertEquals("청국장찌개", service.update(1L, 7L, edited).title)
+        verifyNoInteractions(indexService, notificationService)
+    }
+
+    @Test
+    fun `레시피를 지우면 색인에서도 뺀다`() {
+        val recipe = approvedRecipe()
+        given(recipes.findLockedById(7L)).willReturn(recipe)
+
+        service.delete(1L, 7L)
+
+        verify(recipes).delete(recipe)
+        verify(indexService).enqueueItem(2L, 7L)
+    }
+
+    @Test
+    fun `승인한 가족도 남의 레시피는 고치거나 지울 수 없고 종류는 바꿀 수 없다`() {
+        val recipe = approvedRecipe()
+        given(recipes.findLockedById(7L)).willReturn(recipe)
+
+        assertEquals(HttpStatus.NOT_FOUND, assertFailsWith<ExpectedException> { service.update(2L, 7L, edited) }.status)
+        assertEquals(HttpStatus.NOT_FOUND, assertFailsWith<ExpectedException> { service.delete(2L, 7L) }.status)
+        val asTip = edited.copy(kind = FamilyRecipeKind.TIP, body = "본문")
+        assertEquals(HttpStatus.BAD_REQUEST, assertFailsWith<ExpectedException> { service.update(1L, 7L, asTip) }.status)
+        assertEquals("된장찌개", recipe.title)
+        verifyNoInteractions(indexService, notificationService)
     }
 }

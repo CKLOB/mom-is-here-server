@@ -25,6 +25,19 @@ interface FamilyRecipeService {
         recipeId: Long,
     ): FamilyRecipeResDto
 
+    /** 본인 글의 내용을 모두 바꾼다. 바뀌면 승인을 거두고 색인에서 뺀 뒤 다시 승인받는다. 존재하지 않거나 본인 글이 아니면 404다. */
+    fun update(
+        memberId: Long,
+        recipeId: Long,
+        reqDto: CreateFamilyRecipeReqDto,
+    ): FamilyRecipeResDto
+
+    /** 본인 글을 지우고 색인에서도 뺀다. 존재하지 않거나 본인 글이 아니면 404다. */
+    fun delete(
+        memberId: Long,
+        recipeId: Long,
+    )
+
     fun approve(
         memberId: Long,
         recipeId: Long,

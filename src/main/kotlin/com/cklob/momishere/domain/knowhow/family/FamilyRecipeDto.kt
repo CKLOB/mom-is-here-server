@@ -2,6 +2,8 @@ package com.cklob.momishere.domain.knowhow.family
 
 import io.swagger.v3.oas.annotations.media.Schema
 import jakarta.validation.Valid
+import jakarta.validation.constraints.Max
+import jakarta.validation.constraints.Min
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.NotNull
 import jakarta.validation.constraints.Size
@@ -26,6 +28,10 @@ data class CreateFamilyRecipeReqDto(
         @Size(max = 500, message = "조리 단계는 500자 이하여야 합니다.")
         String,
     > = emptyList(),
+    @Schema(description = "조리 시간입니다. 단위는 분이며 모르면 비웁니다.")
+    @field:Min(1, message = "cookMinutes는 1 이상이어야 합니다.")
+    @field:Max(1440, message = "cookMinutes는 1440 이하여야 합니다.")
+    val cookMinutes: Int? = null,
 )
 
 data class FamilyRecipeIngredientDto(
@@ -64,6 +70,8 @@ data class FamilyRecipeResDto(
     val status: ApprovalStatus,
     val reviewedByMemberId: Long?,
     val createdAt: Instant,
+    @Schema(description = "조리 시간입니다. 단위는 분이며 적지 않았으면 null입니다.")
+    val cookMinutes: Int? = null,
 )
 
 fun FamilyRecipe.toResDto(
@@ -80,4 +88,5 @@ fun FamilyRecipe.toResDto(
     status = status,
     reviewedByMemberId = reviewedByMemberId,
     createdAt = createdAt,
+    cookMinutes = cookMinutes,
 )

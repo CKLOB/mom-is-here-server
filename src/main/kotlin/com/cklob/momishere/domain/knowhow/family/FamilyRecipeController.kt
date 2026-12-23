@@ -6,10 +6,12 @@ import jakarta.validation.Valid
 import org.springdoc.core.annotations.ParameterObject
 import org.springframework.http.HttpStatus
 import org.springframework.security.core.annotation.AuthenticationPrincipal
+import org.springframework.web.bind.annotation.DeleteMapping
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.ModelAttribute
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
+import org.springframework.web.bind.annotation.PutMapping
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.ResponseStatus
@@ -45,6 +47,27 @@ class FamilyRecipeController(
         @AuthenticationPrincipal memberId: Long,
         @PathVariable recipeId: Long,
     ): FamilyRecipeResDto = familyRecipeService.get(memberId, recipeId)
+
+    @Operation(
+        summary = "가족 레시피·팁 수정",
+        description =
+            "본인이 등록한 글만 수정할 수 있습니다. 보낸 내용으로 모두 바꾸며 kind는 바꿀 수 없습니다. " +
+                "내용이 바뀌면 승인 대기로 돌아가 가족에게 다시 승인받을 때까지 추천에 쓰이지 않습니다.",
+    )
+    @PutMapping("/{recipeId}")
+    fun update(
+        @AuthenticationPrincipal memberId: Long,
+        @PathVariable recipeId: Long,
+        @Valid @RequestBody reqDto: CreateFamilyRecipeReqDto,
+    ): FamilyRecipeResDto = familyRecipeService.update(memberId, recipeId, reqDto)
+
+    @Operation(summary = "가족 레시피·팁 삭제", description = "본인이 등록한 글만 삭제할 수 있습니다. 존재하지 않거나 본인 글이 아니면 404입니다.")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @DeleteMapping("/{recipeId}")
+    fun delete(
+        @AuthenticationPrincipal memberId: Long,
+        @PathVariable recipeId: Long,
+    ) = familyRecipeService.delete(memberId, recipeId)
 
     @Operation(summary = "승인", description = "작성자와 연결된 가족만 승인할 수 있습니다. 본인 글은 승인할 수 없습니다.")
     @PostMapping("/{recipeId}/approve")

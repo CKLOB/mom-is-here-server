@@ -36,14 +36,71 @@ class FamilyRecipeServiceImpl(
     ): FamilyRecipeResDto =
         transactionTemplate.saveThenPush(notificationService) {
             val saved = save(memberId, reqDto)
-            // 앱에는 레시피 승인 화면만 있다. 팁은 승인할 곳이 없어 알리지 않는다
-            val receivers = if (reqDto.kind == FamilyRecipeKind.RECIPE) familyConnections(memberId) else emptyList()
-            val authorName = memberService.findDisplayName(memberId)
-            saved to
-                receivers.mapNotNull { receiver ->
-                    notify(receiver.counterpartMemberId) { recipeRequestedMessage(it, authorName, saved.title) }
-                }
+            saved to requestApproval(memberId, saved, ::recipeRequestedMessage)
         }
+
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    override fun update(
+        memberId: Long,
+        recipeId: Long,
+        reqDto: CreateFamilyRecipeReqDto,
+    ): FamilyRecipeResDto =
+        transactionTemplate.saveThenPush(notificationService) {
+            val recipe = findOwnedLocked(memberId, recipeId)
+            if (recipe.kind != reqDto.kind) throw ExpectedException("kind는 바꿀 수 없습니다.", HttpStatus.BAD_REQUEST)
+            requireValidContent(reqDto)
+            val before = toResDtos(listOf(recipe)).single()
+            val wasPending = recipe.status == ApprovalStatus.PENDING
+            recipe.title = reqDto.title.trim()
+            recipe.body = reqDto.body.trim()
+            recipe.cookMinutes = reqDto.cookMinutes
+            familyRecipeIngredientRepository.deleteAllByRecipeId(recipeId)
+            familyRecipeStepRepository.deleteAllByRecipeId(recipeId)
+            val after = saveContent(recipe, reqDto)
+            if (after == before) {
+                after to emptyList()
+            } else {
+                // 가족이 승인한 것은 고치기 전 내용이다. 다시 승인받을 때까지 추천과 AI 답변에 쓰지 않는다.
+                dropFromIndex(recipe)
+                recipe.status = ApprovalStatus.PENDING
+                recipe.reviewedByMemberId = null
+                recipe.reviewedAt = null
+                val updated = after.copy(status = recipe.status, reviewedByMemberId = null)
+                // 이미 승인을 기다리던 글은 등록할 때 알렸다
+                updated to (if (wasPending) emptyList() else requestApproval(memberId, updated, ::recipeEditedMessage))
+            }
+        }
+
+    @Transactional
+    override fun delete(
+        memberId: Long,
+        recipeId: Long,
+    ) {
+        val recipe = findOwnedLocked(memberId, recipeId)
+        dropFromIndex(recipe)
+        // 재료와 단계는 ON DELETE CASCADE로 함께 지워진다
+        familyRecipeRepository.delete(recipe)
+    }
+
+    /** 앱에는 레시피 승인 화면만 있다. 팁은 승인할 곳이 없어 알리지 않는다. */
+    private fun requestApproval(
+        memberId: Long,
+        recipe: FamilyRecipeResDto,
+        message: (MemberLanguage, String?, String) -> String,
+    ): List<PushMessage> {
+        if (recipe.kind != FamilyRecipeKind.RECIPE) return emptyList()
+        val authorName = memberService.findDisplayName(memberId)
+        return familyConnections(memberId).mapNotNull { receiver ->
+            notify(receiver.counterpartMemberId) { message(it, authorName, recipe.title) }
+        }
+    }
+
+    /** 색인에 올라가 있으면 삭제 작업을 남긴다 (ADR 0017). */
+    private fun dropFromIndex(recipe: FamilyRecipe) {
+        val familyId = recipe.indexFamilyId ?: return
+        recipe.indexFamilyId = null
+        indexService.enqueueItem(familyId, requireNotNull(recipe.id))
+    }
 
     @Transactional
     override fun registerAnswerTip(
@@ -60,13 +117,30 @@ class FamilyRecipeServiceImpl(
         memberId: Long,
         reqDto: CreateFamilyRecipeReqDto,
     ): FamilyRecipeResDto {
+        requireValidContent(reqDto)
+        val recipe =
+            familyRecipeRepository.save(
+                FamilyRecipe(
+                    authorMemberId = memberId,
+                    kind = reqDto.kind,
+                    title = reqDto.title.trim(),
+                    body = reqDto.body.trim(),
+                    cookMinutes = reqDto.cookMinutes,
+                ),
+            )
+        return saveContent(recipe, reqDto)
+    }
+
+    private fun requireValidContent(reqDto: CreateFamilyRecipeReqDto) {
         invalidContentReason(reqDto.kind, reqDto.body, reqDto.ingredients.size, reqDto.steps.size)?.let {
             throw ExpectedException(it, HttpStatus.BAD_REQUEST)
         }
-        val recipe =
-            familyRecipeRepository.save(
-                FamilyRecipe(authorMemberId = memberId, kind = reqDto.kind, title = reqDto.title.trim(), body = reqDto.body.trim()),
-            )
+    }
+
+    private fun saveContent(
+        recipe: FamilyRecipe,
+        reqDto: CreateFamilyRecipeReqDto,
+    ): FamilyRecipeResDto {
         val recipeId = requireNotNull(recipe.id)
         val ingredients =
             familyRecipeIngredientRepository.saveAll(
@@ -108,7 +182,7 @@ class FamilyRecipeServiceImpl(
     ): FamilyRecipeResDto {
         val recipe = findById(recipeId)
         if (recipe.authorMemberId !in familyOf(memberId)) {
-            throw ExpectedException("존재하지 않는 레시피입니다.", HttpStatus.NOT_FOUND)
+            throw notFound()
         }
         return toResDtos(listOf(recipe)).single()
     }
@@ -136,7 +210,7 @@ class FamilyRecipeServiceImpl(
         recipeId: Long,
         decision: ApprovalStatus,
     ): Pair<FamilyRecipeResDto, List<PushMessage>> {
-        val recipe = findById(recipeId)
+        val recipe = familyRecipeRepository.findLockedById(recipeId) ?: throw notFound()
         val connections = familyConnections(memberId)
         requireReviewable(memberId, recipe.authorMemberId, connections.map { it.counterpartMemberId }, recipe.status)
         val parentMemberId = connections.first { it.counterpartMemberId == recipe.authorMemberId }.parentMemberId
@@ -179,10 +253,14 @@ class FamilyRecipeServiceImpl(
 
     private fun familyOf(memberId: Long): List<Long> = familyConnections(memberId).map { it.counterpartMemberId } + memberId
 
-    private fun findById(recipeId: Long): FamilyRecipe =
-        familyRecipeRepository.findById(recipeId).orElseThrow {
-            ExpectedException("존재하지 않는 레시피입니다.", HttpStatus.NOT_FOUND)
-        }
+    private fun findById(recipeId: Long): FamilyRecipe = familyRecipeRepository.findById(recipeId).orElseThrow { notFound() }
+
+    private fun findOwnedLocked(
+        memberId: Long,
+        recipeId: Long,
+    ): FamilyRecipe = familyRecipeRepository.findLockedById(recipeId)?.takeIf { it.authorMemberId == memberId } ?: throw notFound()
+
+    private fun notFound() = ExpectedException("존재하지 않는 레시피입니다.", HttpStatus.NOT_FOUND)
 
     private fun toResDtos(recipes: List<FamilyRecipe>): List<FamilyRecipeResDto> {
         if (recipes.isEmpty()) return emptyList()
