@@ -78,7 +78,7 @@ class FamilyRecipeServiceImplTest {
             author: Long,
             reviewer: Long,
             kind: FamilyRecipeKind = FamilyRecipeKind.RECIPE,
-        ) = FamilyRecipe(authorMemberId = author, kind = kind, title = title, body = "").apply {
+        ) = FamilyRecipe(authorMemberId = author, kind = kind, title = title, body = "", id = author * 10 + reviewer).apply {
             status = ApprovalStatus.APPROVED
             reviewedByMemberId = reviewer
         }
@@ -95,8 +95,10 @@ class FamilyRecipeServiceImplTest {
         given(consentService.isAgreed(anyLong(), eqType(ConsentType.FAMILY_CONNECT))).willAnswer { it.getArgument<Long>(0) in agreed }
 
         assertEquals(listOf("된장찌개", "김밥", "잡채"), service.findTitlesForAi(1L))
+        assertEquals(listOf("된장찌개"), service.findForAi(1L, listOf("된장찌개", "팁", "없는 것")).map { it.title })
         agreed -= 2L
         assertEquals(listOf("잡채"), service.findTitlesForAi(1L))
+        assertEquals(emptyList(), service.findForAi(1L, listOf("된장찌개", "김밥")))
         agreed += 2L
         agreed -= 4L
         assertEquals(listOf("된장찌개", "김밥"), service.findTitlesForAi(1L))

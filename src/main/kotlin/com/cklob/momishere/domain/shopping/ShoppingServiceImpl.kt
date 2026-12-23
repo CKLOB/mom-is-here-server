@@ -196,6 +196,9 @@ class ShoppingServiceImpl(
         return ownedItem
     }
 
+    override fun findPurchases(memberId: Long): List<PurchaseResDto> =
+        purchaseRepository.findTop500ByMemberIdOrderByPurchasedAtDescIdDesc(memberId).map { PurchaseResDto(it.name, it.purchasedAt) }
+
     override fun listPantrySuggestions(memberId: Long): List<PantrySuggestionResDto> {
         // 샀을 때 보유 물품으로 옮긴 식재료가 지금 없으면 사용자가 다 썼다고 지운 것이다. 남았는지 다시 묻지 않는다.
         val movedItemIds =

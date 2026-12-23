@@ -51,6 +51,13 @@ interface CalendarService {
         days: Long,
     ): UpcomingEventsResDto
 
+    /** 두 시각 사이에 시작하는 일정을 이른 순으로 모두 돌려준다. 연동이나 동의가 없으면 조회하지 않고 null이다. */
+    fun findEvents(
+        memberId: Long,
+        from: Instant,
+        toExclusive: Instant,
+    ): List<CalendarEventResDto>?
+
     /** 설정한 지역의 날씨. 지역이 없거나 제공자가 실패하면 null이다. 요약은 한국어다. */
     fun getWeather(memberId: Long): WeatherForecast?
 }

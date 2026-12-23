@@ -28,14 +28,17 @@ private const val MAX_PANTRY = 30
 private const val MAX_RECIPES = 20
 private const val MAX_TEXT_LENGTH = 60
 
-private val KST: ZoneId = ZoneId.of("Asia/Seoul")
+val KST: ZoneId = ZoneId.of("Asia/Seoul")
 private val BLANKS = Regex("\\s+")
 
-/** 한 줄로 펴고 [MAX_TEXT_LENGTH]자에서 자른다. 이모지가 반으로 잘리지 않게 코드 포인트로 센다. 남는 글자가 없으면 null이다. */
-fun toLifeText(text: String): String? {
+/** 한 줄로 펴고 [maxLength]자에서 자른다. 이모지가 반으로 잘리지 않게 코드 포인트로 센다. 남는 글자가 없으면 null이다. */
+fun toLifeText(
+    text: String,
+    maxLength: Int = MAX_TEXT_LENGTH,
+): String? {
     val line = text.replace(BLANKS, " ").trim()
     if (line.isEmpty()) return null
-    val end = line.offsetByCodePoints(0, minOf(MAX_TEXT_LENGTH, line.codePointCount(0, line.length)))
+    val end = line.offsetByCodePoints(0, minOf(maxLength, line.codePointCount(0, line.length)))
     return line.substring(0, end)
 }
 
@@ -92,7 +95,9 @@ fun CallMemoResDto.toLifeCall() = LifeCall(calledOn = calledAt.toKstDate(), summ
 /**
  * 회원의 개인 정보가 들어 있는지. 날씨만 있으면 아니다. 이런 정보를 보고 만든 답변은 가족에게 보내지 않는다.
  * 일정이나 할 일이 없다는 것도 개인 정보지만, 목록이 모두 비어 있으면 답변에 새로 드러날 내용이 없다고 본다.
+ * 질문을 보고 더 찾았으면 찾지 못했어도 개인 정보로 본다. 답변이 회원의 기록을 말한다.
  */
-fun LifeContext.isPersonal(): Boolean = listOf(events, tasks, shopping, pantry, recipes, recentCalls).any { !it.isNullOrEmpty() }
+fun LifeContext.isPersonal(): Boolean =
+    lookup != null || listOf(events, tasks, shopping, pantry, recipes, recentCalls).any { !it.isNullOrEmpty() }
 
-private fun Instant.toKstDate(): LocalDate = atZone(KST).toLocalDate()
+fun Instant.toKstDate(): LocalDate = atZone(KST).toLocalDate()

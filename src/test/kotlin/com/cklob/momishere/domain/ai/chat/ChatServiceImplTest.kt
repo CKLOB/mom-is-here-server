@@ -20,7 +20,10 @@ import com.cklob.momishere.global.ai.AiServiceProperties
 import com.cklob.momishere.global.ai.client.infrastructure.Serializer
 import com.cklob.momishere.global.ai.client.models.ChatTurn
 import com.cklob.momishere.global.ai.client.models.LifeContext
+import com.cklob.momishere.global.ai.client.models.LifeLookup
+import com.cklob.momishere.global.ai.client.models.LifeRecipe
 import com.cklob.momishere.global.exception.ExpectedException
+import com.fasterxml.jackson.databind.DeserializationFeature
 import org.mockito.ArgumentCaptor
 import org.mockito.BDDMockito.given
 import org.mockito.Mockito.any
@@ -285,7 +288,9 @@ class ChatServiceImplTest {
         try {
             given(styleService.get(GetAiStyleReqDto(1L))).willReturn(AiStyleResDto(style = AiStyle.GENTLE, label = "다정형"))
             given(connectService.listConnections(1L)).willReturn(emptyList())
-            given(lifeContextService.build(1L, null)).willReturn(LifeContext(calendarConnected = false, shopping = listOf("우유 2개")))
+            given(
+                lifeContextService.build(1L, null, "뭐 사야 해?"),
+            ).willReturn(LifeContext(calendarConnected = false, shopping = listOf("우유 2개")))
             given(conversationRepository.save(anyConversation())).willReturn(AiConversation(memberId = 1L, id = 12L))
             val saved = mutableListOf<AiMessage>()
             given(messageRepository.save(any(AiMessage::class.java))).willAnswer { invocation ->
@@ -311,6 +316,45 @@ class ChatServiceImplTest {
             server.stop(0)
         }
     }
+
+    @Test
+    fun `앞 질문까지 넘겨 찾은 기록을 AI에 한 번만 보내고 찾지 못한 답변도 가족에게 보내지 않는다`() {
+        val sseBody = "event: delta\ndata: {\"text\":\"찾지 못했어\"}\n\nevent: done\ndata: {\"sources\":[],\"taskCandidates\":[]}\n\n"
+        val (server, baseUrl, capturedBody) = startFakeAiChatServer(sseBody)
+        try {
+            given(styleService.get(GetAiStyleReqDto(1L))).willReturn(AiStyleResDto(style = AiStyle.GENTLE, label = "다정형"))
+            given(connectService.listConnections(1L)).willReturn(emptyList())
+            given(conversationRepository.existsByIdAndMemberId(12L, 1L)).willReturn(true)
+            given(conversationRepository.findByIdAndMemberId(12L, 1L)).willReturn(AiConversation(memberId = 1L, id = 12L))
+            given(conversationRepository.save(anyConversation())).willReturn(AiConversation(memberId = 1L, id = 12L))
+            given(messageRepository.findTop20ByConversationIdOrderByIdDesc(12L)).willReturn(
+                listOf(message(ChatRole.ASSISTANT, "글쎄", counterpart = "DEFAULT"), message(ChatRole.USER, "휴지 얼마나 남았지?")),
+            )
+            val recipe = LifeRecipe(title = "김치찌개", steps = listOf("끓인다"))
+            given(lifeContextService.build(1L, null, "그거 언제 샀지?", "휴지 얼마나 남았지?"))
+                .willReturn(LifeContext(lookup = LifeLookup(purchases = emptyList(), recipes = listOf(recipe))))
+            val saved = mutableListOf<AiMessage>()
+            given(messageRepository.save(any(AiMessage::class.java))).willAnswer { invocation ->
+                invocation.getArgument<AiMessage>(0).let {
+                    saved += it
+                    AiMessage(conversationId = 12L, role = it.role, content = it.content, id = 103L)
+                }
+            }
+
+            chatServiceWithFakeAi(baseUrl).send(SendChatQuestionReqDto(memberId = 1L, conversationId = 12L, question = "그거 언제 샀지?"))
+
+            // 본문이 JSON 하나다. AI를 두 번 불렀으면 뒤에 글이 남아 읽지 못한다.
+            val lookup = strictJson.readTree(capturedBody.toString()).path("lifeContext").path("lookup")
+            assertTrue(lookup.path("purchases").isArray && lookup.path("purchases").isEmpty)
+            assertFalse(lookup.has("events"))
+            assertTrue(saved.last().personal)
+            assertEquals(listOf(ChatSource("김치찌개", "가족 레시피", "", origin = SourceOrigin.FAMILY)), saved.last().sources)
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    private val strictJson = Serializer.jacksonObjectMapper.copy().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
 
     @Test
     fun `통화 이력은 같은 상대의 대화가 없으면 메시지를 조회하지 않고 비운다`() {

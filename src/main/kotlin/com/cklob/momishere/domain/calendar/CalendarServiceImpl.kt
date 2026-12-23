@@ -130,6 +130,17 @@ class CalendarServiceImpl(
         return UpcomingEventsResDto(calendarIntegrated = true, events = events.map { it.toResDto() })
     }
 
+    override fun findEvents(
+        memberId: Long,
+        from: Instant,
+        toExclusive: Instant,
+    ): List<CalendarEventResDto>? {
+        if (!isIntegrated(memberId)) return null
+        return calendarEventRepository
+            .findAllByMemberIdAndStartAtGreaterThanEqualAndStartAtLessThanOrderByStartAtAsc(memberId, from, toExclusive)
+            .map { it.toResDto() }
+    }
+
     // 날씨 제공자를 기다리는 동안 DB 커넥션을 잡지 않는다.
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     override fun getWeather(memberId: Long): WeatherForecast? =
