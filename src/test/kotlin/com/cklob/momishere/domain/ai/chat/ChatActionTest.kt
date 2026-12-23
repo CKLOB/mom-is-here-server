@@ -278,6 +278,41 @@ class ChatActionTest {
     }
 
     @Test
+    fun `시킨 일이 5개를 넘어 AI가 뒤의 것을 빼면 답변 요청에 알린다`() {
+        planReply = 200 to """{"commands":[{"kind":"ADD_SHOPPING","title":"우유"}],"truncated":true}"""
+        say("우유, 두부, 콩나물, 달걀, 파, 양파 추가해줘")
+        planReply = 200 to """{"commands":[{"kind":"ADD_SHOPPING","title":"우유"}],"truncated":false}"""
+        say("우유 추가해줘")
+        // truncated가 없던 옛 AI 서비스
+        planReply = 200 to """{"commands":[{"kind":"ADD_SHOPPING","title":"우유"}]}"""
+        say("우유 추가해줘")
+
+        assertEquals(listOf(true, false, false), chatBodies.map { it.path("actionsTruncated").asBoolean() })
+    }
+
+    @Test
+    fun `AI가 5개를 넘게 보내 server가 잘라도 답변 요청에 알린다`() {
+        planReply = 200 to """{"commands":[${List(6) { """{"kind":"ADD_SHOPPING","title":"물건$it"}""" }.joinToString()}]}"""
+
+        say("여섯 개 추가해줘")
+
+        assertEquals(5, executed.single().commands.size)
+        assertTrue(chatBodies.single().path("actionsTruncated").asBoolean())
+    }
+
+    @Test
+    fun `뒤의 것을 뺀 뒤 답변 생성이 실패하면 나머지는 하지 못했다고 덧붙인다`() {
+        chatStatus = 503
+        planReply = 200 to """{"commands":[{"kind":"ADD_SHOPPING","title":"우유"}],"truncated":true}"""
+
+        val answer = say("우유, 두부, 콩나물, 달걀, 파, 양파 추가해줘")
+
+        assertEquals("${MILK.text}\n한 번에 5개까지만 할 수 있어서 나머지는 아직 하지 못했어요. 다시 말해 주세요.", answer.content)
+        assertEquals(listOf(MILK), answer.actions)
+        assertEquals(answer.content, messages.last().content)
+    }
+
+    @Test
     fun `아무것도 실행하지 않았으면 답변 생성 실패를 그대로 알리고 저장하지 않는다`() {
         chatStatus = 503
         planReply = 200 to NO_COMMAND
