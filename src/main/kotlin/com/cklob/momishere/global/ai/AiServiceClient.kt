@@ -1,7 +1,6 @@
 package com.cklob.momishere.global.ai
 
 import com.cklob.momishere.domain.auth.MemberLanguage
-import com.cklob.momishere.global.ai.client.infrastructure.Serializer
 import com.cklob.momishere.global.ai.client.models.Problem
 import com.cklob.momishere.global.exception.ExpectedException
 import com.fasterxml.jackson.databind.node.ObjectNode
@@ -73,10 +72,10 @@ class AiServiceClient(
                 .baseUrl(properties.baseUrl)
                 .defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer ${properties.serviceToken}")
                 .requestFactory(JdkClientHttpRequestFactory(httpClient).apply { setReadTimeout(properties.readTimeout) })
-                // 생성 Serializer로 주고받는다: null 필드를 빼고(AI는 null을 받지 않는 기본값 필드가 있다) 모르는 필드는 무시한다(ai ADR 0002 §7).
+                // aiObjectMapper로 주고받는다: null 필드를 빼고(AI는 null을 받지 않는 기본값 필드가 있다) 모르는 필드는 무시한다(ai ADR 0002 §7).
                 .messageConverters { converters ->
                     converters.removeIf { it is MappingJackson2HttpMessageConverter }
-                    converters.add(MappingJackson2HttpMessageConverter(Serializer.jacksonObjectMapper))
+                    converters.add(MappingJackson2HttpMessageConverter(aiObjectMapper))
                 }.build()
         }
 
@@ -150,7 +149,7 @@ class AiServiceClient(
                     .orEmpty()
             val events = parseSse(text)
             events.firstOrNull { it.name == "error" }?.let {
-                val problem = Serializer.jacksonObjectMapper.readValue(it.data, Problem::class.java)
+                val problem = aiObjectMapper.readValue(it.data, Problem::class.java)
                 log.warn("AI stream error code={} retryable={}", problem.code, problem.retryable)
                 throw fromProblem(problem)
             }
@@ -159,7 +158,7 @@ class AiServiceClient(
                 log.error("AI stream ended without done event uri={}", uri)
                 throw failed()
             }
-            runCatching { Serializer.jacksonObjectMapper.readValue(doneEvent.data, done) }.getOrElse {
+            runCatching { aiObjectMapper.readValue(doneEvent.data, done) }.getOrElse {
                 log.error("AI stream done event is not readable uri={}", uri, it)
                 throw failed()
             }
@@ -213,4 +212,4 @@ class AiServiceClient(
 fun withLanguage(
     payload: Any,
     language: MemberLanguage,
-): ObjectNode = Serializer.jacksonObjectMapper.valueToTree<ObjectNode>(payload).put("language", language.code)
+): ObjectNode = aiObjectMapper.valueToTree<ObjectNode>(payload).put("language", language.code)
