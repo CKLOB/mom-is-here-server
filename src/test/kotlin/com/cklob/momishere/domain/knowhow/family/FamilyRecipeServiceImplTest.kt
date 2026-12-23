@@ -14,6 +14,7 @@ import com.cklob.momishere.global.exception.ExpectedException
 import org.mockito.ArgumentMatchers.any
 import org.mockito.ArgumentMatchers.anyList
 import org.mockito.ArgumentMatchers.anyLong
+import org.mockito.ArgumentMatchers.anySet
 import org.mockito.BDDMockito.given
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.verify
@@ -151,6 +152,39 @@ class FamilyRecipeServiceImplTest {
         )
         assertEquals(listOf("잡채"), service.findTitlesForAi(1L))
         assertEquals(listOf("잡채"), service.findForAi(1L, listOf("탈퇴한 부모가 승인한 김밥", "잡채", "된장찌개")).map { it.title })
+    }
+
+    @Test
+    fun `답변의 근거였던 팁과 레시피는 지금의 연결과 동의로 다시 판단한다`() {
+        connect(1L, 2L to RelationType.PARENT, 3L to RelationType.FRIEND)
+        connect(9L)
+        val parentTip = approved("부모 팁", 2L, 1L, FamilyRecipeKind.TIP, id = 11L)
+        // 형제(5번)와는 연결되지 않았지만 부모의 색인에서 찾은 글이다.
+        val siblingRecipe = approved("형제 레시피", 5L, 2L, id = 12L).apply { indexFamilyId = 2L }
+        val items =
+            listOf(
+                parentTip,
+                siblingRecipe,
+                approved("친구 레시피", 3L, 2L, id = 13L),
+                approved("탈퇴한 사람이 승인한 글", 1L, null, id = 14L),
+                approved("고쳐서 다시 승인을 기다리는 글", 2L, 1L, id = 15L).apply { status = ApprovalStatus.PENDING },
+            )
+        given(recipes.findAllById(anySet())).willAnswer { call -> items.filter { it.id in call.getArgument<Set<Long>>(0) } }
+        val agreed = mutableSetOf(1L, 2L, 3L, 5L)
+        given(consentService.isAgreed(anyLong(), eqType(ConsentType.FAMILY_CONNECT))).willAnswer { it.getArgument<Long>(0) in agreed }
+        // 16번은 삭제됐거나 쓴 사람이 탈퇴해 없는 글이다.
+        val ids = (11L..16L).toList()
+
+        assertEquals(setOf(11L, 12L), service.findUsableIdsForAi(1L, ids))
+        assertEquals(emptySet(), service.findUsableIdsForAi(9L, ids))
+        agreed -= 5L
+        assertEquals(setOf(11L), service.findUsableIdsForAi(1L, ids))
+        agreed += 5L
+        agreed -= 2L
+        assertEquals(emptySet(), service.findUsableIdsForAi(1L, ids))
+        agreed += 2L
+        connect(1L)
+        assertEquals(emptySet(), service.findUsableIdsForAi(1L, ids))
     }
 
     @Test

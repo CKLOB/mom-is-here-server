@@ -174,6 +174,13 @@ class LifeContextServiceTest {
                 ?.steps,
         )
 
+        // 본문을 넣은 레시피만 근거로 알린다. 늘 넣는 제목은 근거가 아니다.
+        val foundRecipeIds = mutableSetOf<Long>()
+        service.build(1L, null, "휴지 언제 샀지?", foundRecipeIds = foundRecipeIds)
+        assertEquals(emptySet(), foundRecipeIds)
+        service.build(1L, null, "엄마 김치찌개 어떻게 끓였지?", foundRecipeIds = foundRecipeIds)
+        assertEquals(setOf(recipe("할머니 김치찌개").id), foundRecipeIds)
+
         listOf("다음 달 치과 언제야?", "휴지 언제 샀지?", "엄마 김치찌개 어떻게 끓였지?").forEach {
             val other = service.build(2L, null, it).lookup
             assertTrue(other?.events.isNullOrEmpty() && other?.purchases.isNullOrEmpty() && other?.recipes.isNullOrEmpty(), it)

@@ -218,6 +218,19 @@ class FamilyRecipeServiceImpl(
         titles: Collection<String>,
     ): List<FamilyRecipeResDto> = toResDtos(findUsableByAi(memberId).filter { it.kind == FamilyRecipeKind.RECIPE && it.title in titles })
 
+    override fun findUsableIdsForAi(
+        memberId: Long,
+        ids: Collection<Long>,
+    ): Set<Long> {
+        if (ids.isEmpty()) return emptySet()
+        val family = familyOf(memberId)
+        return familyRecipeRepository
+            .findAllById(ids.toSet())
+            .filter { (it.authorMemberId in family || it.indexFamilyId in family) && isUsableByAi(it, consentService) }
+            .map { requireNotNull(it.id) }
+            .toSet()
+    }
+
     override fun findApprovedFor(reqDto: FindApprovedFamilyRecipesReqDto): List<FamilyRecipeResDto> =
         rankByIngredientMatch(toResDtos(findUsableByAi(reqDto.memberId)), reqDto.ingredients).take(reqDto.limit)
 
