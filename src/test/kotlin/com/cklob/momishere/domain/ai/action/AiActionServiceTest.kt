@@ -271,6 +271,163 @@ class AiActionServiceTest {
         assertEquals(LocalDate.of(2026, 12, 25), routines.items.single().dueOn())
     }
 
+    // 일정과 할 일 가려내기 (#283)
+
+    @Test
+    fun `미루라는 말에 맞는 할 일이 없고 일정이 있으면 일정을 옮긴다`() {
+        routines.add("빨래", due = "2026-12-23")
+        calendar.add("요가", "2026-12-24", "19:00")
+
+        val result = sayOne(ActionCommand("POSTPONE_TASK", title = "요가", date = "2026-12-24", newDate = "2026-12-26"))
+
+        assertEquals("UPDATE_EVENT", result.kind)
+        assertEquals("'요가'(12월 24일 19:00~20:00) 일정을 '요가'(12월 26일 19:00~20:00)으로 바꿨어요.", result.text)
+        assertEquals("2026-12-26", calendar.events.single().startDate())
+        assertEquals(ActionStatus.DONE, sayOne(ActionCommand("UNDO")).status)
+        assertEquals("2026-12-24", calendar.events.single().startDate())
+    }
+
+    @Test
+    fun `미루라는 말에 새 시각이 있으면 이름이 같은 할 일이 있어도 일정을 옮긴다`() {
+        routines.add("저녁 모임", due = "2026-12-25")
+        calendar.add("저녁 모임", "2026-12-25", "19:00")
+
+        val result = sayOne(ActionCommand("POSTPONE_TASK", title = "저녁 모임", date = "2026-12-25", newTime = "21:00"))
+
+        assertEquals("UPDATE_EVENT" to ActionStatus.DONE, result.kind to result.status)
+        assertEquals("21:00", calendar.events.single().startTime())
+        assertEquals(LocalDate.of(2026, 12, 25), routines.items.single().dueOn())
+    }
+
+    @Test
+    fun `새 시각을 말해도 맞는 일정이 없으면 할 일을 날짜만 미룬다`() {
+        routines.add("빨래", due = "2026-12-23")
+
+        val result = sayOne(ActionCommand("POSTPONE_TASK", title = "빨래", newDate = "2026-12-25", newTime = "09:00"))
+
+        assertEquals("'빨래' 할 일을 12월 25일로 미뤘어요.", result.text)
+        assertEquals("POSTPONE_TASK", result.kind)
+    }
+
+    @Test
+    fun `날짜만 바꾸라는 일정이 없고 할 일이 있으면 할 일을 미룬다`() {
+        routines.add("빨래", due = "2026-12-23")
+
+        val result = sayOne(ActionCommand("UPDATE_EVENT", title = "빨래", date = "2026-12-23", newDate = "2026-12-25"))
+
+        assertEquals("POSTPONE_TASK", result.kind)
+        assertEquals("'빨래' 할 일을 12월 25일로 미뤘어요.", result.text)
+        assertEquals(ActionStatus.DONE, sayOne(ActionCommand("UNDO")).status)
+        assertEquals(LocalDate.of(2026, 12, 23), routines.items.single().dueOn())
+    }
+
+    @Test
+    fun `일정의 시각이나 이름을 말했거나 예정일이 말한 날짜와 다르면 할 일로 보지 않는다`() {
+        routines.add("빨래", due = "2026-12-23")
+
+        listOf(
+            ActionCommand("UPDATE_EVENT", title = "빨래", newDate = "2026-12-25", newTime = "09:00"),
+            ActionCommand("UPDATE_EVENT", title = "빨래", newDate = "2026-12-25", endTime = "09:00"),
+            ActionCommand("UPDATE_EVENT", title = "빨래", newDate = "2026-12-25", newTitle = "청소"),
+            ActionCommand("UPDATE_EVENT", title = "빨래", newDate = "2026-12-25", time = "09:00"),
+            ActionCommand("UPDATE_EVENT", title = "빨래", date = "2026-12-24", newDate = "2026-12-25"),
+        ).forEach { assertEquals(ActionStatus.NOT_FOUND, sayOne(it).status, it.toString()) }
+        assertEquals(LocalDate.of(2026, 12, 23), routines.items.single().dueOn())
+    }
+
+    @Test
+    fun `일정과 할 일에 다 있으면 고르지 않고 후보를 준다`() {
+        routines.add("요가", due = "2026-12-23")
+        calendar.add("요가", "2026-12-24", "19:00")
+
+        listOf("POSTPONE_TASK", "UPDATE_EVENT").forEach { kind ->
+            val result = sayOne(ActionCommand(kind, title = "요가", newDate = "2026-12-26"))
+
+            assertEquals(kind to ActionStatus.AMBIGUOUS, result.kind to result.status)
+            assertEquals("'요가' 할 일과 일정이 모두 있어요. 어느 것인지 알려 주세요.", result.text)
+            assertEquals(listOf("요가 (할 일 12월 23일)", "요가 (12월 24일 19:00)"), result.candidates)
+        }
+        assertEquals("2026-12-24", calendar.events.single().startDate())
+        assertEquals(LocalDate.of(2026, 12, 23), routines.items.single().dueOn())
+    }
+
+    @Test
+    fun `일정과 할 일에 다 있어도 말한 날짜가 하나에만 맞으면 그것이다`() {
+        routines.add("요가", due = "2026-12-23")
+        calendar.add("요가", "2026-12-24", "19:00")
+
+        val event = sayOne(ActionCommand("POSTPONE_TASK", title = "요가", date = "2026-12-24", newDate = "2026-12-26"))
+        val task = sayOne(ActionCommand("UPDATE_EVENT", title = "요가", date = "2026-12-23", newDate = "2026-12-27"))
+
+        assertEquals(listOf("UPDATE_EVENT", "POSTPONE_TASK"), listOf(event.kind, task.kind))
+        assertEquals("2026-12-26", calendar.events.single().startDate())
+        assertEquals(LocalDate.of(2026, 12, 27), routines.items.single().dueOn())
+    }
+
+    @Test
+    fun `시킨 종류에만 이름이 똑같은 것이 있으면 묻지 않는다`() {
+        routines.add("빨래", due = "2026-12-23")
+        calendar.add("빨래방 예약", "2026-12-24", "19:00")
+        calendar.add("치과", "2026-12-24", "15:00")
+        routines.add("치과 예약하기", due = "2026-12-23")
+
+        val task = sayOne(ActionCommand("POSTPONE_TASK", title = "빨래", newDate = "2026-12-26"))
+        val event = sayOne(ActionCommand("UPDATE_EVENT", title = "치과", newDate = "2026-12-26"))
+        val unsure = sayOne(ActionCommand("POSTPONE_TASK", title = "치과", newDate = "2026-12-27"))
+
+        assertEquals(listOf("POSTPONE_TASK", "UPDATE_EVENT"), listOf(task, event).filter { it.status == ActionStatus.DONE }.map { it.kind })
+        assertEquals(ActionStatus.AMBIGUOUS, unsure.status)
+    }
+
+    @Test
+    fun `일정으로 바꿔 다룰 때도 휴대폰 일정은 막고 여러 개면 확인한다`() {
+        calendar.add("회의", "2026-12-24", "15:00", externalId = "device-1")
+        calendar.add("요가", "2026-12-24", "19:00")
+        calendar.add("요가", "2026-12-25", "19:00")
+
+        val device = sayOne(ActionCommand("POSTPONE_TASK", title = "회의", newTime = "16:00"))
+        assertEquals(ActionStatus.NOT_ALLOWED, device.status)
+        assertTrue("휴대폰" in device.text)
+        assertEquals(ActionStatus.AMBIGUOUS, sayOne(ActionCommand("POSTPONE_TASK", title = "요가", newTime = "20:00")).status)
+
+        val asked = sayOne(ActionCommand("POSTPONE_TASK", title = "요가", newTime = "20:00", all = true))
+        assertEquals("UPDATE_EVENT" to ActionStatus.NEEDS_CONFIRM, asked.kind to asked.status)
+        assertEquals(listOf("15:00", "19:00", "19:00"), calendar.events.map { it.startTime() })
+        assertEquals(ActionStatus.DONE, sayOne(ActionCommand("CONFIRM")).status)
+        assertEquals(listOf("15:00", "20:00", "20:00"), calendar.events.map { it.startTime() })
+    }
+
+    @Test
+    fun `캘린더 동의가 없으면 일정을 보지 않고 할 일만 미룬다`() {
+        calendar.add("요가", "2026-12-24", "19:00")
+        routines.add("빨래", due = "2026-12-23")
+        val asked = requireNotNull(sayOne(ActionCommand("POSTPONE_TASK", title = "요가", newTime = "20:00")).actionId)
+        calendar.integrated = false
+
+        assertEquals(ActionStatus.NOT_ALLOWED, service.undo(ME, asked).status)
+        assertEquals(ActionStatus.NOT_ALLOWED, sayOne(ActionCommand("POSTPONE_TASK", title = "요가", newTime = "21:00")).status)
+        assertEquals(ActionStatus.NOT_FOUND, sayOne(ActionCommand("POSTPONE_TASK", title = "요가", newDate = "2026-12-26")).status)
+        assertEquals(ActionStatus.NOT_ALLOWED, sayOne(ActionCommand("UPDATE_EVENT", title = "요가", newDate = "2026-12-26")).status)
+        assertEquals("20:00", calendar.events.single().startTime())
+        assertEquals("POSTPONE_TASK", sayOne(ActionCommand("UPDATE_EVENT", title = "빨래", newDate = "2026-12-25")).kind)
+    }
+
+    @Test
+    fun `지우기와 완료는 종류를 바꾸지 않고 다른 회원의 일정과 할 일은 찾지 않는다`() {
+        calendar.add("요가", "2026-12-24", "19:00")
+        routines.add("빨래", due = "2026-12-23")
+
+        listOf(
+            ActionCommand("DELETE_TASK", title = "요가"),
+            ActionCommand("COMPLETE_TASK", title = "요가"),
+            ActionCommand("DELETE_EVENT", title = "빨래"),
+        ).forEach { assertEquals(ActionStatus.NOT_FOUND, sayOne(it).status) }
+        listOf(
+            ActionCommand("POSTPONE_TASK", title = "요가", newTime = "20:00"),
+            ActionCommand("UPDATE_EVENT", title = "빨래", newDate = "2026-12-25"),
+        ).forEach { assertEquals(ActionStatus.NOT_FOUND, say(it, memberId = OTHER).single().status) }
+    }
+
     // 확인
 
     @Test

@@ -71,7 +71,7 @@ data class ActionCommand(
 )
 
 data class ActionResult(
-    @Schema(description = "받은 명령의 kind입니다.")
+    @Schema(description = "한 일의 kind입니다. 하지 못했으면 받은 명령의 kind입니다.")
     val kind: String,
     val status: ActionStatus,
     @Schema(description = "무엇을 했는지 사실만 적은 한국어 글입니다.")

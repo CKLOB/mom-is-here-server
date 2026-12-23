@@ -97,12 +97,17 @@ class ActionText(
 ) {
     fun date(date: LocalDate): String = (if (date.year == today.year) "" else "${date.year}년 ") + "${date.monthValue}월 ${date.dayOfMonth}일"
 
-    /** 이름이 같은 일정과 장보기 항목을 구분할 수 있게 날짜와 수량을 붙인다. */
-    fun candidates(targets: List<ActionTarget>): List<String> =
-        targets.take(MAX_NAMES).map { target ->
-            val hint = target.event?.let { "(${start(it)})" } ?: target.shopping?.quantity
+    /** 이름이 같은 일정과 장보기 항목을 구분할 수 있게 날짜와 수량을 붙인다. 할 일은 일정과 함께 있을 때만 붙인다. */
+    fun candidates(targets: List<ActionTarget>): List<String> {
+        val mixed = targets.any { it.event != null } && targets.any { it.task != null }
+        return targets.take(MAX_NAMES).map { target ->
+            val hint =
+                target.event?.let { "(${start(it)})" }
+                    ?: target.task?.takeIf { mixed }?.let { "(할 일 ${due(listOf(target))})" }
+                    ?: target.shopping?.quantity
             listOfNotNull(short(target.name()), hint).joinToString(" ")
         }
+    }
 
     fun names(targets: List<ActionTarget>): String =
         targets.take(MAX_NAMES).joinToString { "'${short(it.name())}'" + it.event?.let { event -> "(${period(event)})" }.orEmpty() } +
