@@ -1,5 +1,10 @@
 package com.cklob.momishere.domain.knowhow.tip
 
+import com.cklob.momishere.domain.auth.MemberLanguage
+import com.cklob.momishere.domain.auth.MemberService
+import com.cklob.momishere.domain.notification.NotificationKind
+import com.cklob.momishere.domain.notification.NotificationService
+import com.cklob.momishere.global.InMemoryTransactionManager
 import com.cklob.momishere.global.exception.ExpectedException
 import org.mockito.BDDMockito.given
 import org.mockito.Mockito.any
@@ -8,13 +13,15 @@ import org.mockito.Mockito.anyLong
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.never
 import org.mockito.Mockito.verify
+import org.mockito.Mockito.verifyNoInteractions
 import org.springframework.data.domain.PageImpl
 import org.springframework.data.domain.PageRequest
 import org.springframework.http.HttpStatus
-import java.util.Optional
+import org.springframework.transaction.support.TransactionTemplate
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
 class TipServiceImplTest {
@@ -22,7 +29,20 @@ class TipServiceImplTest {
     private val tipSaveRepository = mock(TipSaveRepository::class.java)
     private val tipReportRepository = mock(TipReportRepository::class.java)
 
-    private val service = TipServiceImpl(tipRepository, tipSaveRepository, tipReportRepository)
+    private val notificationService = mock(NotificationService::class.java)
+    private val memberService =
+        mock(MemberService::class.java).apply { given(findLanguage(anyLong())).willReturn(MemberLanguage.KO) }
+
+    private val service =
+        TipServiceImpl(
+            tipRepository = tipRepository,
+            tipSaveRepository = tipSaveRepository,
+            tipReportRepository = tipReportRepository,
+            notificationService = notificationService,
+            memberService = memberService,
+            tipProperties = TipProperties(operatorMemberIds = setOf(100L)),
+            transactionTemplate = TransactionTemplate(InMemoryTransactionManager()),
+        )
 
     @Test
     fun `내가 쓴 팁 목록은 검토 상태와 무관하게 최신순으로 반환하고 숨김 사유와 저장 횟수를 포함한다`() {
@@ -102,7 +122,7 @@ class TipServiceImplTest {
     @Test
     fun `운영자 검토에서 숨김 사유를 함께 저장하고 응답에 포함한다`() {
         val tip = Tip(memberId = 2L, title = "제목", body = "본문", source = null, id = 7L)
-        given(tipRepository.findById(7L)).willReturn(Optional.of(tip))
+        given(tipRepository.findLockedById(7L)).willReturn(tip)
 
         val res =
             service.review(
@@ -114,6 +134,125 @@ class TipServiceImplTest {
 
         assertEquals(TipReviewStatus.HIDDEN, res.reviewStatus)
         assertEquals("개인정보 포함", res.hiddenReason)
+        assertNull(tip.nextModerationAt)
+        verify(notificationService).saveNotice(
+            2L,
+            "엄빠",
+            "팁을 공개하지 않았어요. 내가 쓴 팁에서 이유를 확인해 주세요.",
+            NotificationKind.AI,
+            "/knowhow/mine",
+        )
+    }
+
+    @Test
+    fun `AI가 숨긴 팁을 고치면 검토 대기로 돌아가 다시 판정을 기다린다`() {
+        val tip = Tip(memberId = 1L, title = "제목", body = "본문", source = null, id = 7L)
+        tip.hideByAi("홍보성 내용")
+        given(tipRepository.findLockedById(7L)).willReturn(tip)
+
+        val res = service.update(UpdateTipCommand(7L, 1L, CreateTipReqDto(title = " 새 제목 ", body = "새 본문", source = " ")))
+
+        assertEquals("새 제목", res.title)
+        assertEquals(TipReviewStatus.PENDING, res.reviewStatus)
+        assertEquals(true, res.unverified)
+        assertNull(res.hiddenReason)
+        assertNull(res.source)
+        assertNotNull(tip.nextModerationAt)
+    }
+
+    @Test
+    fun `바뀐 내용 없이 다시 보낸 팁은 숨긴 상태로 남고 다시 판정하지 않는다`() {
+        val tip = Tip(memberId = 1L, title = "제목", body = "본문", source = null, id = 7L)
+        tip.review(TipReviewStatus.HIDDEN, unverified = null, hiddenReason = "홍보성 내용")
+        given(tipRepository.findLockedById(7L)).willReturn(tip)
+
+        val res = service.update(UpdateTipCommand(7L, 1L, CreateTipReqDto(title = "제목 ", body = "본문")))
+
+        assertEquals(TipReviewStatus.HIDDEN, res.reviewStatus)
+        assertNull(tip.nextModerationAt)
+    }
+
+    @Test
+    fun `남의 팁은 고칠 수 없고 개인정보가 있으면 거절한다`() {
+        val tip = Tip(memberId = 2L, title = "제목", body = "본문", source = null, id = 7L)
+        given(tipRepository.findLockedById(7L)).willReturn(tip)
+
+        fun statusOf(body: String) =
+            assertFailsWith<ExpectedException> {
+                service.update(UpdateTipCommand(7L, 1L, CreateTipReqDto(title = "제목", body = body)))
+            }.status
+
+        assertEquals(HttpStatus.NOT_FOUND, statusOf("새 본문"))
+        assertEquals(HttpStatus.BAD_REQUEST, statusOf("010-1234-5678로 연락 주세요"))
+        assertEquals("본문", tip.body)
+    }
+
+    @Test
+    fun `출처에 있는 개인정보도 쓰기와 고치기에서 거절한다`() {
+        val tip = Tip(memberId = 1L, title = "제목", body = "본문", source = null, id = 7L)
+        given(tipRepository.findLockedById(7L)).willReturn(tip)
+        val reqDto = CreateTipReqDto(title = "제목", body = "본문", source = "옆집 010-1234-5678")
+
+        listOf(
+            { service.create(CreateTipCommand(1L, reqDto)) },
+            { service.update(UpdateTipCommand(7L, 1L, reqDto)) },
+        ).forEach { assertEquals(HttpStatus.BAD_REQUEST, assertFailsWith<ExpectedException> { it() }.status) }
+
+        verify(tipRepository, never()).save(anyTip())
+        assertNull(tip.source)
+    }
+
+    @Test
+    fun `신고가 세 건 쌓이면 AI가 게시한 팁을 게시한 채로 다시 판정하고 운영자에게 알린다`() {
+        val tip = publishedTip(byOperator = false)
+
+        report(tip, reportCount = 2)
+        assertNull(tip.nextModerationAt)
+        verifyNoInteractions(notificationService)
+
+        report(tip, reportCount = 3)
+        assertEquals(TipReviewStatus.PUBLISHED, tip.reviewStatus)
+        assertEquals(true, tip.rechecking)
+        assertNotNull(tip.nextModerationAt)
+        verify(notificationService).saveNotice(100L, "엄빠", "신고가 3건 쌓인 팁을 확인해 주세요. (팁 번호 7)", NotificationKind.AI, null)
+    }
+
+    @Test
+    fun `운영자가 게시한 팁은 신고가 쌓여도 내리지 않고 운영자에게만 알린다`() {
+        val tip = publishedTip(byOperator = true)
+
+        report(tip, reportCount = 3)
+
+        assertEquals(TipReviewStatus.PUBLISHED, tip.reviewStatus)
+        assertNull(tip.nextModerationAt)
+        verify(notificationService).saveNotice(100L, "엄빠", "신고가 3건 쌓인 팁을 확인해 주세요. (팁 번호 7)", NotificationKind.AI, null)
+    }
+
+    @Test
+    fun `글쓴이가 자기 팁을 신고해도 다시 판정하지 않는다`() {
+        val tip = publishedTip(byOperator = false)
+
+        report(tip, reportCount = 3, reporterId = tip.memberId)
+
+        assertNull(tip.nextModerationAt)
+        verifyNoInteractions(notificationService)
+    }
+
+    private fun publishedTip(byOperator: Boolean) =
+        Tip(memberId = 2L, title = "제목", body = "본문", source = null, id = 7L).apply {
+            if (byOperator) review(TipReviewStatus.PUBLISHED, unverified = null) else publishByAi()
+        }
+
+    private fun report(
+        tip: Tip,
+        reportCount: Long,
+        reporterId: Long = 9L,
+    ) {
+        given(tipRepository.findLockedById(7L)).willReturn(tip)
+        given(tipReportRepository.save(any(TipReport::class.java)))
+            .willReturn(TipReport(tipId = 7L, memberId = reporterId, reason = "광고", id = 1L))
+        given(tipReportRepository.countByTipIdAndMemberIdNot(7L, 2L)).willReturn(reportCount)
+        service.report(ReportTipCommand(tipId = 7L, memberId = reporterId, reason = "광고"))
     }
 
     private fun saveCount(

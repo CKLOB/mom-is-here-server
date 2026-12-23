@@ -25,14 +25,31 @@ interface FamilyRecipeService {
         recipeId: Long,
     ): FamilyRecipeResDto
 
+    /** 본인 글의 내용을 모두 바꾼다. 바뀌면 승인을 거두고 색인에서 뺀 뒤 다시 승인받는다. 존재하지 않거나 본인 글이 아니면 404다. */
+    fun update(
+        memberId: Long,
+        recipeId: Long,
+        reqDto: CreateFamilyRecipeReqDto,
+    ): FamilyRecipeResDto
+
+    /** 본인 글을 지우고 색인에서도 뺀다. 존재하지 않거나 본인 글이 아니면 404다. */
+    fun delete(
+        memberId: Long,
+        recipeId: Long,
+    )
+
+    /** [version]은 승인하는 사람이 본 내용의 버전이다. 지금 내용과 다르면 409다. 없으면 1로 봐서, 보내지 않는 옛 앱은 고치지 않은 레시피만 승인할 수 있다. */
     fun approve(
         memberId: Long,
         recipeId: Long,
+        version: Int? = null,
     ): FamilyRecipeResDto
 
+    /** [version]은 [approve]와 같다. */
     fun reject(
         memberId: Long,
         recipeId: Long,
+        version: Int? = null,
     ): FamilyRecipeResDto
 
     /** 추천용. 본인과 연결된 가족의 승인된 레시피 중 보유 재료가 많이 들어간 것부터 돌려준다. */

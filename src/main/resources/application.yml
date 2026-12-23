@@ -26,8 +26,8 @@ spring:
   task:
     scheduling:
       pool:
-        # @Scheduled 작업 수(10개)와 같다. 작업마다 스레드가 하나씩 있어 서로 기다리지 않는다. 같은 작업은 겹쳐 돌지 않는다.
-        size: 10
+        # @Scheduled 작업 수(11개)와 같다. 작업마다 스레드가 하나씩 있어 서로 기다리지 않는다. 같은 작업은 겹쳐 돌지 않는다.
+        size: 11
   servlet:
     multipart:
       # 앱 전체 업로드 한도다. 음성(MAX_AUDIO_BYTES 10MB)과 공유 이미지(MAX_IMAGE_BYTES 5MB)는 각 도메인이 따로 확인한다.
@@ -98,6 +98,10 @@ knowhow:
   tip:
     # 운영자 팁 검토 API(/v1/admin/tips). 운영자 권한이 아직 없어 기본은 꺼 둔다. 켜면 로그인한 모든 회원이 호출할 수 있다.
     review-api-enabled: ${TIP_REVIEW_API_ENABLED:false}
+    # AI 자동 판정(#208). false면 판정하지 않고 모두 검토 대기로 둔다. 다시 켜면 그동안 쌓인 팁부터 판정한다.
+    auto-review-enabled: ${TIP_AUTO_REVIEW_ENABLED:true}
+    # 신고가 쌓인 팁을 알림으로 받을 운영자 회원 ID(쉼표로 여러 개). 비어 있으면 경고 로그만 남긴다.
+    operator-member-ids: ${TIP_OPERATOR_MEMBER_IDS:}
 
 # 기상청 단기예보 공공 API (ADR 0020, docs/setup/weather.md). service-key가 비어 있으면 날씨 조회는 null을 반환한다.
 weather:
