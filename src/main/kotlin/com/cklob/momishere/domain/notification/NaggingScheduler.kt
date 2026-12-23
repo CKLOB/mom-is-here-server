@@ -18,7 +18,7 @@ class NaggingScheduler(
     @Scheduled(cron = "0 0 * * * *")
     fun sendDueNagging() {
         val now = Instant.now()
-        activityPatternRepository.findAllByNextDueAtLessThanEqual(now).forEach {
+        activityPatternRepository.findAllByNextDueAtLessThanEqualAndNotificationEnabledTrue(now).forEach {
             val nextDueAt = it.nextDueAt
             val overdueDays = if (nextDueAt == null) 0 else ChronoUnit.DAYS.between(nextDueAt, now).toInt()
             try {

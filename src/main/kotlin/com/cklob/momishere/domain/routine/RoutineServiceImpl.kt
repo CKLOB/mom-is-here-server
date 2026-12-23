@@ -18,11 +18,17 @@ class RoutineServiceImpl(
         memberId: Long,
         reqDto: CreateRoutineReqDto,
     ): RoutineResDto {
+        if ((reqDto.initialCycleDays == null) == (reqDto.weekdays == null)) {
+            throw ExpectedException("initialCycleDays와 weekdays 중 하나만 보내야 합니다.", HttpStatus.BAD_REQUEST)
+        }
         val routine =
             routineTaskRepository.save(
                 RoutineTask(memberId = memberId, name = reqDto.name, category = reqDto.category),
             )
-        val pattern = patternService.setUserCycle(memberId, activityKeyFor(requireNotNull(routine.id)), reqDto.initialCycleDays)
+        val activityKey = activityKeyFor(requireNotNull(routine.id))
+        val pattern =
+            reqDto.weekdays?.let { patternService.setWeekdays(memberId, activityKey, it) }
+                ?: patternService.setUserCycle(memberId, activityKey, requireNotNull(reqDto.initialCycleDays))
         return routine.toResDto(pattern)
     }
 
@@ -36,6 +42,54 @@ class RoutineServiceImpl(
         memberId: Long,
         routineId: Long,
     ): RoutineResDto = findOwnedRoutine(memberId, routineId).toResDto(patternService.getPattern(memberId, activityKeyFor(routineId)))
+
+    @Transactional
+    override fun updateRoutine(
+        memberId: Long,
+        routineId: Long,
+        reqDto: UpdateRoutineReqDto,
+    ): RoutineResDto {
+        if (reqDto.cycleDays != null && reqDto.weekdays != null) {
+            throw ExpectedException("cycleDays와 weekdays는 함께 보낼 수 없습니다.", HttpStatus.BAD_REQUEST)
+        }
+        val routine = findOwnedRoutine(memberId, routineId)
+        val activityKey = activityKeyFor(routineId)
+        val current = patternService.getPattern(memberId, activityKey)
+        reqDto.name?.let { routine.name = it }
+        // 반복이 그대로면 미뤄 둔 예정일을 지키도록 다시 계산하지 않는다.
+        reqDto.cycleDays?.takeIf { it != current.cycleDays }?.let { patternService.setUserCycle(memberId, activityKey, it) }
+        reqDto.weekdays?.takeIf { it != current.weekdays.toSet() }?.let { patternService.setWeekdays(memberId, activityKey, it) }
+        reqDto.notificationEnabled?.let { patternService.setNotificationEnabled(memberId, activityKey, it) }
+        return routine.toResDto(patternService.getPattern(memberId, activityKey))
+    }
+
+    @Transactional
+    override fun acceptCycleSuggestion(
+        memberId: Long,
+        routineId: Long,
+        cycleDays: Int,
+    ): RoutineResDto {
+        val routine = findOwnedRoutine(memberId, routineId)
+        val activityKey = activityKeyFor(routineId)
+        val current = routine.toResDto(patternService.getPattern(memberId, activityKey))
+        if (current.cycleDays == cycleDays) return current
+        if (current.cycleSuggestion?.suggestedCycleDays != cycleDays) {
+            throw ExpectedException("지금은 없는 제안입니다. 루틴을 다시 불러와 주세요.", HttpStatus.CONFLICT)
+        }
+        return routine.toResDto(patternService.setUserCycle(memberId, activityKey, cycleDays))
+    }
+
+    @Transactional
+    override fun rejectCycleSuggestion(
+        memberId: Long,
+        routineId: Long,
+    ): RoutineResDto {
+        val routine = findOwnedRoutine(memberId, routineId)
+        val activityKey = activityKeyFor(routineId)
+        val current = routine.toResDto(patternService.getPattern(memberId, activityKey))
+        if (current.cycleSuggestion == null) return current
+        return routine.toResDto(patternService.rejectCycleSuggestion(memberId, activityKey))
+    }
 
     @Transactional
     override fun completeRoutine(

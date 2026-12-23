@@ -1,6 +1,7 @@
 package com.cklob.momishere.domain.pattern
 
 import jakarta.persistence.Column
+import jakarta.persistence.Convert
 import jakarta.persistence.Entity
 import jakarta.persistence.EnumType
 import jakarta.persistence.Enumerated
@@ -8,6 +9,7 @@ import jakarta.persistence.GeneratedValue
 import jakarta.persistence.GenerationType
 import jakarta.persistence.Id
 import jakarta.persistence.Table
+import java.time.DayOfWeek
 import java.time.Instant
 
 /** 회원·활동별 추정한 반복 주기. memberId + activityKey당 하나다. */
@@ -29,6 +31,15 @@ class ActivityPattern(
     var nextDueAt: Instant? = null,
     @Column(nullable = false)
     var updatedAt: Instant = Instant.now(),
+    /** 반복 요일. 있으면 cycleDays 대신 이 요일로 다음 예정일을 정한다. */
+    @Convert(converter = WeekdaysConverter::class)
+    @Column(length = 60)
+    var weekdays: Set<DayOfWeek>? = null,
+    @Column(nullable = false)
+    var notificationEnabled: Boolean = true,
+    /** 회원이 주기를 정하거나 주기 제안에 답한 시각. 그 뒤 완료 기록이 쌓여야 다시 제안한다. */
+    @Column
+    var cycleDecidedAt: Instant? = null,
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     val id: Long? = null,

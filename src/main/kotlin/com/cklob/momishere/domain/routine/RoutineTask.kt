@@ -17,7 +17,7 @@ class RoutineTask(
     @Column(nullable = false)
     val memberId: Long,
     @Column(nullable = false, length = 50)
-    val name: String,
+    var name: String,
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     val category: RoutineCategory,

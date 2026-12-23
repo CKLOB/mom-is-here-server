@@ -5,6 +5,7 @@ import com.cklob.momishere.domain.routine.RoutineCategory
 import com.cklob.momishere.domain.routine.RoutineResDto
 import com.cklob.momishere.global.exception.ExpectedException
 import org.springframework.http.HttpStatus
+import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
@@ -190,6 +191,24 @@ class CalendarSupportTest {
             )
 
         assertEquals(emptyList(), calculateChoreDueDatesInMonth(routine, YearMonth.of(2026, 12), zone))
+    }
+
+    @Test
+    fun `요일 반복이면 기준 예정일 뒤로 그 요일마다 계산하고 미룬 예정일도 넣는다`() {
+        val weekdays = listOf(DayOfWeek.TUESDAY, DayOfWeek.FRIDAY)
+        val postponed =
+            routine(id = 1L, name = "분리수거", cycleDays = null, lastCompletedAt = null, nextDueAt = atSeoul(2026, 12, 16))
+                .copy(weekdays = weekdays)
+
+        assertEquals(
+            listOf(16, 18, 22, 25, 29).map { LocalDate.of(2026, 12, it) },
+            calculateChoreDueDatesInMonth(postponed, YearMonth.of(2026, 12), zone),
+        )
+        assertEquals(
+            listOf(1, 5, 8, 12, 15, 19, 22, 26, 29).map { LocalDate.of(2027, 1, it) },
+            calculateChoreDueDatesInMonth(postponed, YearMonth.of(2027, 1), zone),
+        )
+        assertEquals(emptyList(), calculateChoreDueDatesInMonth(postponed, YearMonth.of(2026, 11), zone))
     }
 
     @Test
