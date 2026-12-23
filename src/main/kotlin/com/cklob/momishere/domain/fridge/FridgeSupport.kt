@@ -13,6 +13,8 @@ private const val MAX_FAMILY_RECIPES = 20
 fun toAiRecipeRequest(
     ingredients: List<String>,
     familyRecipes: List<FamilyRecipeResDto>,
+    excludeTitles: List<String> = emptyList(),
+    maxCookMinutes: Int? = null,
 ): RecipeRequest =
     RecipeRequest(
         ingredients = ingredients.map { Amount(name = it) },
@@ -28,6 +30,8 @@ fun toAiRecipeRequest(
                         steps = recipe.steps,
                     )
                 },
+        excludeTitles = excludeTitles.ifEmpty { null },
+        maxCookMinutes = maxCookMinutes,
     )
 
 /** AI가 돌려준 요리를 앱 응답으로 바꾼다. 가족 레시피는 제목이 같은 가족 레시피 ID를 붙인다. */
@@ -44,8 +48,15 @@ fun toRecommendations(
             ingredients = dish.ingredients.map { it.toResDto() },
             missingIngredients = dish.missingIngredients.map { it.toResDto() },
             steps = dish.steps,
+            cookMinutes = dish.cookMinutes,
         )
     }
+
+/** 시간을 모르는 요리는 조건에 맞는다고 말할 수 없어 뺀다. 시간 조건을 모르는 옛 AI의 응답은 모두 빠진다. */
+fun fitsCookTime(
+    dish: Dish,
+    maxCookMinutes: Int?,
+): Boolean = maxCookMinutes == null || dish.cookMinutes.let { it != null && it <= maxCookMinutes }
 
 /** 같은 요리도 AI가 띄어쓰기를 다르게 쓸 수 있어 공백과 대소문자를 무시하고 비교한다. */
 fun isExcludedDish(

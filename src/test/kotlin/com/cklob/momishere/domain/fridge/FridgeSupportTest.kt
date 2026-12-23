@@ -4,8 +4,10 @@ import com.cklob.momishere.domain.knowhow.family.ApprovalStatus
 import com.cklob.momishere.domain.knowhow.family.FamilyRecipeIngredientDto
 import com.cklob.momishere.domain.knowhow.family.FamilyRecipeKind
 import com.cklob.momishere.domain.knowhow.family.FamilyRecipeResDto
+import com.cklob.momishere.global.ai.aiObjectMapper
 import com.cklob.momishere.global.ai.client.models.Amount
 import com.cklob.momishere.global.ai.client.models.Dish
+import com.fasterxml.jackson.databind.JsonNode
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -47,6 +49,20 @@ class FridgeSupportTest {
                 .ingredients
                 .map { it.name },
         )
+    }
+
+    @Test
+    fun `최대 조리 시간과 뺄 요리를 AI 요청에 담고 없으면 필드를 보내지 않는다`() {
+        fun json(
+            excludeTitles: List<String>,
+            maxCookMinutes: Int?,
+        ) = aiObjectMapper.valueToTree<JsonNode>(toAiRecipeRequest(listOf("두부"), emptyList(), excludeTitles, maxCookMinutes))
+
+        val request = json(listOf("김치볶음밥"), 10)
+        assertEquals(10, request["maxCookMinutes"].intValue())
+        assertEquals(listOf("김치볶음밥"), request["excludeTitles"].map { it.textValue() })
+
+        assertEquals(setOf("ingredients", "familyRecipes"), json(emptyList(), null).fieldNames().asSequence().toSet())
     }
 
     @Test

@@ -19,10 +19,11 @@ interface FridgeService {
         ingredients: List<String>,
     ): FridgeScanResDto
 
-    /** 사진 없이 재료만으로도 쓸 수 있다. 승인된 가족 레시피(KNW-03)를 먼저 주고, 남는 자리는 공통 요리 지식(KNW-01)으로 채운다. [excludeTitles]의 요리는 뺀다. */
+    /** 사진 없이 재료만으로도 쓸 수 있다. 승인된 가족 레시피(KNW-03)를 먼저 주고, 남는 자리는 공통 요리 지식(KNW-01)으로 채운다. [excludeTitles]의 요리와 [maxCookMinutes]를 넘거나 시간을 모르는 요리는 뺀다. */
     fun recommend(
         memberId: Long,
         ingredients: List<String>,
         excludeTitles: List<String> = emptyList(),
+        maxCookMinutes: Int? = null,
     ): List<RecipeRecommendationResDto>
 }

@@ -59,9 +59,17 @@
 
 ## 5. 요리 추천
 
-`POST /v1/fridge/recommendations` `{ ingredients, excludeTitles? }`
+`POST /v1/fridge/recommendations` `{ ingredients, excludeTitles?, maxCookMinutes? }` → `[{ source, familyRecipeId, title, ingredients, missingIngredients, steps, cookMinutes }]`
 
 - `ingredients`는 1~100개, 이름은 100자까지다.
-- `excludeTitles`(50개까지)에 최근 추천한 요리 이름을 넣으면 결과에서 뺀다. 띄어쓰기와 대소문자는 무시한다. 서버는 추천 이력을 저장하지 않는다.
-- 가족 레시피는 AI에 보내기 전에 빼고, 일반 요리는 AI 응답에서 뺀다. 그래서 뺀 만큼 결과가 줄고 모두 빠지면 빈 배열이다.
-- "10분 안에" 같은 조리 시간 조건은 없다. AI 계약(`/v1/recipes`)에 시간 조건과 요리별 조리 시간이 없어 지킬 수 없다.
+- `excludeTitles`(50개까지, 각 200자까지)에 최근 추천한 요리 이름을 넣으면 결과에서 뺀다. 띄어쓰기와 대소문자는 무시한다. 서버는 추천 이력을 저장하지 않는다.
+- `maxCookMinutes`(5~1440)는 손질부터 완성까지 걸리는 최대 시간(분)이다. 범위를 벗어나면 AI를 부르지 않고 400이다. 이 시간을 넘거나 시간을 모르는 요리는 뺀다. 가족 레시피도 같다.
+- `cookMinutes`는 AI가 어림한 대략의 시간(분)이다. 모르면 `null`이다. 가족 레시피도 가족이 적은 `cookMinutes`가 아니라 AI가 어림한 값이다. 앱은 "약 N분"으로 보여 준다.
+- 조건에 맞는 요리가 모자라도 채우지 않는다. 하나도 없으면 빈 배열이다.
+
+두 조건은 AI(`/v1/recipes`)에도 넘기고, 서버가 응답을 받은 뒤 한 번 더 거른다. 조건을 보내지 않으면 AI 요청에도 넣지 않는다.
+
+AI가 이 조건을 모르는 옛 버전이면 새 필드를 무시하고 `cookMinutes`를 주지 않는다. 그때는 다음과 같다.
+
+- `maxCookMinutes`를 보내면 모든 요리의 시간을 모르므로 항상 빈 배열이다. 그래서 AI, 서버, 앱 순서로 배포한다.
+- `excludeTitles`만 보내면 서버가 받은 뒤에 뺀다.

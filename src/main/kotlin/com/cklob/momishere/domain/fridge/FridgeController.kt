@@ -57,5 +57,5 @@ class FridgeController(
     fun recommend(
         @AuthenticationPrincipal memberId: Long,
         @Valid @RequestBody reqDto: RecommendRecipeReqDto,
-    ): List<RecipeRecommendationResDto> = fridgeService.recommend(memberId, reqDto.ingredients, reqDto.excludeTitles)
+    ): List<RecipeRecommendationResDto> = fridgeService.recommend(memberId, reqDto.ingredients, reqDto.excludeTitles, reqDto.maxCookMinutes)
 }
