@@ -151,19 +151,46 @@ fun usedCloneId(
 ): Long? = cloneId ?: counterpart?.substringAfter("CLONE:", "")?.toLongOrNull()
 
 /**
- * AI에 보낼 이력에서 더는 쓸 수 없는 클론의 답변을 뺀다. 상대를 남기지 않은 답변은 [keepUnknown]일 때만 넣는다.
+ * AI에 보낼 이력에서 더는 쓸 수 없는 클론의 답변과 [revokedFamily](지금 쓸 수 없는 가족 팁·레시피의 말이 든 답변)를 뺀다. 상대를 남기지 않은 답변은 [keepUnknown]일 때만 넣는다.
  * 사용자의 질문은 남긴다. AI가 지난 질문에서도 위험 신호를 찾는다.
  */
 fun dropUnusableAnswers(
     history: List<AiMessage>,
     usableCloneIds: Set<Long>,
     keepUnknown: Boolean,
+    revokedFamily: Set<AiMessage>,
 ): List<AiMessage> =
     history.filter { message ->
         val cloneId = usedCloneId(message.cloneId, message.counterpart)
         message.role == ChatRole.USER ||
-            ((cloneId == null || cloneId in usableCloneIds) && (message.counterpart != null || keepUnknown))
+            (
+                (cloneId == null || cloneId in usableCloneIds) &&
+                    (message.counterpart != null || keepUnknown) &&
+                    message !in revokedFamily
+            )
     }
+
+/**
+ * [messages]에서 지금 쓸 수 없는 가족 팁·레시피의 말이 들었거나 그럴 수 있는 답변.
+ * 근거 ID가 없던 때의 답변은 [untrackedFrom]번부터 누구의 글이 들었는지 모른다. 이런 답변이 없으면 null이다.
+ */
+fun findRevokedFamilyAnswers(
+    messages: List<AiMessage>,
+    usableItemIds: Set<Long>,
+    untrackedFrom: Long?,
+): Set<AiMessage> =
+    messages
+        .filter { message ->
+            val itemIds = message.familyItemIds
+            message.role == ChatRole.ASSISTANT &&
+                if (itemIds !=
+                    null
+                ) {
+                    !usableItemIds.containsAll(itemIds)
+                } else {
+                    untrackedFrom != null && requireNotNull(message.id) >= untrackedFrom
+                }
+        }.toSet()
 
 /** 이어받은 [history]에 다른 상대나 누구인지 모르는 답변이 있으면 그 말이 섞일 수 있다. 이런 답변은 통화가 이어받지 않는다. */
 fun isSoleCounterpart(
@@ -174,12 +201,13 @@ fun isSoleCounterpart(
 /**
  * 통화가 이어받을 이력. 이번 통화와 같은 상대([cloneId])가 답한 질문만 오래된 순으로 남긴다.
  *
- * AI 답변은 [counterpart]가 같을 때만 줄여서 넣는다. 다른 상대가 한 말을 이번 상대가 한 말처럼 이어받지 않게 한다.
+ * AI 답변은 [counterpart]가 같고 [revokedFamily]([findRevokedFamilyAnswers])가 아닐 때만 줄여서 넣는다. 다른 상대가 한 말을 이번 상대가 한 말처럼 이어받지 않게 한다.
  */
 fun toCallHistory(
     newestFirst: List<AiMessage>,
     cloneId: Long?,
     counterpart: String,
+    revokedFamily: Set<AiMessage>,
 ): List<ChatTurn> =
     newestFirst
         .zipWithNext()
@@ -190,7 +218,7 @@ fun toCallHistory(
             listOfNotNull(
                 ChatTurn(role = ChatTurn.Role.USER, content = question.content.take(MAX_TURN_LENGTH)),
                 answer
-                    .takeIf { it.counterpart == counterpart }
+                    .takeIf { it.counterpart == counterpart && it !in revokedFamily }
                     ?.let { ChatTurn(role = ChatTurn.Role.ASSISTANT, content = it.content.take(MAX_CALL_ANSWER_LENGTH)) },
             )
         }
@@ -261,6 +289,9 @@ fun toRecipeSources(lifeContext: LifeContext?): List<ChatSource> =
     lifeContext?.lookup?.recipes.orEmpty().map {
         ChatSource(title = it.title, name = FAMILY_RECIPE, url = "", origin = SourceOrigin.FAMILY)
     }
+
+/** AI가 답변의 근거로 찾은 가족 팁·레시피의 ID. 읽을 수 없는 ID는 없는 글(0)로 남겨 다음 이력에서 빠지게 한다. */
+fun toFamilyItemIds(done: ChatDoneEvent): List<Long> = done.family.map { it.id.toLongOrNull() ?: 0L }
 
 /** AI 답변이 쓴 부모 프로필 항목만 출처로 남긴다. 보낸 프로필에 없는 id는 버린다. 부모가 승인한 원문 인용만 담는다. */
 fun citedFamilySources(

@@ -21,7 +21,7 @@ private const val MAX_NAMED_EVENTS = 10
 private const val MAX_NEXT_EVENTS = 5
 private const val MAX_FOUND_PURCHASES = 10
 private const val MAX_FOUND_COMPLETIONS = 5
-private const val MAX_FOUND_RECIPES = 2
+const val MAX_FOUND_RECIPES = 2
 private const val MAX_RECIPE_CONTENT = 300
 private const val MAX_RECIPE_INGREDIENTS = 30
 private const val MAX_RECIPE_INGREDIENT = 100
@@ -302,7 +302,7 @@ fun toLifeCompletions(routines: List<RoutineResDto>): List<LifeCompletion> =
         toLifeText(routine.name)?.let { LifeCompletion(title = it, lastDoneOn = routine.lastCompletedAt?.toKstDate()) }
     }
 
-fun toLifeRecipes(recipes: List<FamilyRecipeResDto>): List<LifeRecipe> = recipes.mapNotNull { it.toLifeRecipe() }.take(MAX_FOUND_RECIPES)
+fun toLifeRecipes(recipes: List<FamilyRecipeResDto>): List<LifeRecipe> = recipes.mapNotNull { it.toLifeRecipe() }
 
 fun FamilyRecipeResDto.toLifeRecipe(): LifeRecipe? {
     val content = listOfNotNull(cookMinutes?.let { "조리 시간 ${it}분" }, body).joinToString(" ")
