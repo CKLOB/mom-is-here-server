@@ -41,6 +41,7 @@ fun isWithinMonthRange(
 /**
  * 루틴의 예정일(nextDueAt, 없으면 lastCompletedAt + cycleDays)과 주기(cycleDays)를 기준으로
  * [targetMonth] 안에 들어오는 집안일 예정일 목록을 계산한다.
+ * 요일 반복이면 기준 예정일 뒤로 그 요일마다 예정일이 된다.
  * 기준 예정일 이전 날짜로는 역산하지 않는다.
  */
 fun calculateChoreDueDatesInMonth(
@@ -64,6 +65,12 @@ fun calculateChoreDueDatesInMonth(
 
     if (anchorDate.isAfter(monthEnd)) {
         return emptyList()
+    }
+    if (routine.weekdays.isNotEmpty()) {
+        // 미룬 예정일은 반복 요일이 아닐 수 있어 따로 넣는다.
+        return (1..targetMonth.lengthOfMonth())
+            .map(targetMonth::atDay)
+            .filter { it == anchorDate || (it.isAfter(anchorDate) && it.dayOfWeek in routine.weekdays) }
     }
     if (cycleDays == null) {
         return if (!anchorDate.isBefore(monthStart)) listOf(anchorDate) else emptyList()
