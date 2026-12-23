@@ -78,6 +78,13 @@ class LifePatternControllerTest {
                 .perform(post("/v1/life-patterns/busy-day/accept").contentType(MediaType.APPLICATION_JSON).content(it))
                 .andExpect(status().isBadRequest)
         }
+        listOf("accept", "reject").forEach { answer ->
+            listOf("{}", """{"purchaseId":null}""").forEach {
+                mockMvc
+                    .perform(post("/v1/life-patterns/repurchase/$answer").contentType(MediaType.APPLICATION_JSON).content(it))
+                    .andExpect(status().isBadRequest)
+            }
+        }
         verifyNoInteractions(service)
     }
 }

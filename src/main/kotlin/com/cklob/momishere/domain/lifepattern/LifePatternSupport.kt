@@ -5,6 +5,7 @@ import com.cklob.momishere.domain.pattern.MIN_POSTPONE_COUNT
 import com.cklob.momishere.domain.pattern.PostponementSummary
 import com.cklob.momishere.domain.routine.RoutineCategory
 import com.cklob.momishere.domain.routine.RoutineRecord
+import com.cklob.momishere.domain.shopping.RepurchaseCandidate
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
@@ -180,6 +181,22 @@ fun suggestCycleChange(
     )
 }
 
+/** 후보는 근거가 많은 순서라 첫 번째 물품 하나만 고른다. */
+fun suggestRepurchase(
+    candidates: List<RepurchaseCandidate>,
+    language: MemberLanguage,
+): LifeSuggestionResDto? =
+    candidates.firstOrNull()?.let {
+        LifeSuggestionResDto(
+            type = LifeSuggestionType.REPURCHASE,
+            message = repurchaseMessage(it.name, it.daysSincePurchase, language),
+            reason = repurchaseReason(it.purchaseCount, it.cycleDays, language),
+            recordCount = it.purchaseCount,
+            purchaseId = it.purchaseId,
+            itemName = it.name,
+        )
+    }
+
 /** 지난주보다 적으면 견주지 않고 한 일만 말한다. */
 fun weeklySummaryMessage(
     count: Int,
@@ -336,4 +353,26 @@ private fun postponeReason(
         MemberLanguage.KO -> "최근 다른 날로 옮긴 ${postponeCount}번 기준이에요."
         MemberLanguage.EN -> "Based on $postponeCount recent times you moved it to another day."
         MemberLanguage.JA -> "最近別の日に移した${postponeCount}回をもとにしています。"
+    }
+
+private fun repurchaseMessage(
+    name: String,
+    daysSincePurchase: Int,
+    language: MemberLanguage,
+): String =
+    when (language) {
+        MemberLanguage.KO -> "$name, 산 지 ${daysSincePurchase}일 됐어요. 장보기에 넣을까요?"
+        MemberLanguage.EN -> "$name: last bought $daysSincePurchase day(s) ago. Add it to your shopping list?"
+        MemberLanguage.JA -> "$name、前に買ってから${daysSincePurchase}日たちました。買い物リストに入れますか？"
+    }
+
+private fun repurchaseReason(
+    purchaseCount: Int,
+    cycleDays: Int,
+    language: MemberLanguage,
+): String =
+    when (language) {
+        MemberLanguage.KO -> "최근 구매 ${purchaseCount}번 기준이에요. 보통 ${cycleDays}일마다 샀어요."
+        MemberLanguage.EN -> "Based on your last $purchaseCount purchases, usually $cycleDays day(s) apart."
+        MemberLanguage.JA -> "最近の購入${purchaseCount}回をもとにしています。だいたい${cycleDays}日ごとに買っています。"
     }
