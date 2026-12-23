@@ -106,6 +106,9 @@ class VoiceCloneServiceImpl(
         return clone!!.providerVoiceId
     }
 
+    override fun isRegisteredVoice(providerVoiceId: String): Boolean =
+        voiceCloneRepository.existsByProviderVoiceId(providerVoiceId) || voiceDeletionRepository.existsByProviderVoiceId(providerVoiceId)
+
     // AI 서비스 호출(최대 60초) 동안 DB 트랜잭션을 잡지 않는다. 횟수 기록은 recordCloneSynthesis가 먼저 커밋한다.
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     override fun synthesize(reqDto: SynthesizeClonedSpeechReqDto): SynthesizedSpeechResDto {

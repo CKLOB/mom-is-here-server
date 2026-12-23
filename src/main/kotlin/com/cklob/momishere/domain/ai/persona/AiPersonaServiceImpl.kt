@@ -1,5 +1,8 @@
 package com.cklob.momishere.domain.ai.persona
 
+import com.cklob.momishere.domain.ai.call.CallPersona
+import com.cklob.momishere.domain.ai.call.callPersonaFor
+import com.cklob.momishere.domain.ai.voice.DefaultVoiceProperties
 import com.cklob.momishere.domain.auth.MemberWithdrawnEvent
 import com.cklob.momishere.global.exception.ExpectedException
 import org.springframework.context.event.EventListener
@@ -13,12 +16,14 @@ import java.time.Instant
 class AiPersonaServiceImpl(
     private val aiPersonaRepository: AiPersonaRepository,
     private val aiPersonaPhotoRepository: AiPersonaPhotoRepository,
+    private val defaultVoices: DefaultVoiceProperties,
 ) : AiPersonaService {
     @Transactional
     override fun create(reqDto: CreateAiPersonaReqDto): AiPersonaResDto {
         val name = normalizeRequiredText(reqDto.name, "이름", MAX_PERSONA_NAME_LENGTH)
         val relationLabel = normalizeRequiredText(reqDto.relationLabel, "관계 호칭", MAX_PERSONA_RELATION_LABEL_LENGTH)
         val traits = normalizeOptionalTraits(reqDto.traits)
+        val voiceKey = reqDto.voiceKey?.let(::selectableVoiceKey)
         if (aiPersonaRepository.countByMemberId(reqDto.memberId) >= MAX_PERSONAS_PER_MEMBER) {
             throw ExpectedException("페르소나는 최대 ${MAX_PERSONAS_PER_MEMBER}개까지 만들 수 있습니다.", HttpStatus.CONFLICT)
         }
@@ -31,17 +36,18 @@ class AiPersonaServiceImpl(
                     relationLabel = relationLabel,
                     traits = traits,
                     tonePreset = reqDto.tonePreset,
+                    voiceKey = voiceKey,
                     createdAt = now,
                     updatedAt = now,
                 ),
             )
-        return saved.toResDto()
+        return saved.toResDto(defaultVoices)
     }
 
     override fun list(memberId: Long): List<AiPersonaResDto> =
-        aiPersonaRepository.findAllByMemberIdOrderByCreatedAtAscIdAsc(memberId).map { it.toResDto() }
+        aiPersonaRepository.findAllByMemberIdOrderByCreatedAtAscIdAsc(memberId).map { it.toResDto(defaultVoices) }
 
-    override fun get(reqDto: AiPersonaIdReqDto): AiPersonaResDto = findOwned(reqDto.personaId, reqDto.memberId).toResDto()
+    override fun get(reqDto: AiPersonaIdReqDto): AiPersonaResDto = findOwned(reqDto.personaId, reqDto.memberId).toResDto(defaultVoices)
 
     @Transactional
     override fun update(reqDto: UpdateAiPersonaReqDto): AiPersonaResDto {
@@ -56,8 +62,14 @@ class AiPersonaServiceImpl(
             traitsProvided = reqDto.traits != null,
             tonePreset = reqDto.tonePreset,
             tonePresetProvided = reqDto.tonePreset != null || reqDto.clearTonePreset,
+            voiceKey =
+                if (reqDto.voiceKey != null) {
+                    selectableVoiceKey(reqDto.voiceKey)
+                } else {
+                    persona.voiceKey?.takeIf { relationLabel == null || suitsNewRelation(it, persona.relationLabel, relationLabel) }
+                },
         )
-        return aiPersonaRepository.save(persona).toResDto()
+        return aiPersonaRepository.save(persona).toResDto(defaultVoices)
     }
 
     @Transactional
@@ -93,7 +105,7 @@ class AiPersonaServiceImpl(
             )
         }
         persona.markPhotoAttached(now)
-        return aiPersonaRepository.save(persona).toResDto()
+        return aiPersonaRepository.save(persona).toResDto(defaultVoices)
     }
 
     override fun getPhoto(reqDto: AiPersonaIdReqDto): AiPersonaPhotoContent {
@@ -124,6 +136,7 @@ class AiPersonaServiceImpl(
             relationLabel = persona.relationLabel,
             traits = persona.traits,
             tonePreset = persona.tonePreset,
+            voiceKey = persona.voiceKey,
         )
     }
 
@@ -138,6 +151,22 @@ class AiPersonaServiceImpl(
             aiPersonaPhotoRepository.deleteAllByPersonaIdIn(personaIds)
         }
         aiPersonaRepository.deleteAllByMemberId(event.memberId)
+    }
+
+    /** 빈 문자열은 기본 음성으로 되돌린다는 뜻이라 null이다. */
+    private fun selectableVoiceKey(raw: String): String? {
+        val key = raw.trim().ifEmpty { return null }
+        return defaultVoices.find(key)?.key ?: throw ExpectedException("고를 수 없는 목소리입니다. 목록에서 다시 골라 주세요.", HttpStatus.BAD_REQUEST)
+    }
+
+    /** 엄마를 아빠로 바꿨는데 엄마 목소리가 남지 않게 한다. 같은 쪽 관계로 바꾸면 고른 목소리를 유지한다. */
+    private fun suitsNewRelation(
+        voiceKey: String,
+        oldLabel: String,
+        newLabel: String,
+    ): Boolean {
+        val group = callPersonaFor(newLabel, CallPersona.MOM)
+        return group == callPersonaFor(oldLabel, CallPersona.MOM) || defaultVoices.find(voiceKey)?.persona == group
     }
 
     // 다른 사용자의 페르소나는 존재 여부를 드러내지 않도록 404로 응답한다.

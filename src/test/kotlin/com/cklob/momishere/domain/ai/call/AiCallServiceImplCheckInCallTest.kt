@@ -13,7 +13,9 @@ import com.cklob.momishere.domain.ai.clone.ParentLabel
 import com.cklob.momishere.domain.ai.context.LifeContextService
 import com.cklob.momishere.domain.ai.memory.MemoryService
 import com.cklob.momishere.domain.ai.persona.AiPersonaService
+import com.cklob.momishere.domain.ai.voice.DefaultVoiceProperties
 import com.cklob.momishere.domain.ai.voiceclone.VoiceCloneService
+import com.cklob.momishere.domain.ai.voiceclone.VoiceSource
 import com.cklob.momishere.domain.auth.MemberLanguage
 import com.cklob.momishere.domain.auth.MemberService
 import com.cklob.momishere.domain.checkincall.CheckInCallResDto
@@ -24,6 +26,7 @@ import com.cklob.momishere.domain.connect.ConnectService
 import com.cklob.momishere.domain.routine.RoutineService
 import com.cklob.momishere.global.ai.AiServiceProperties
 import com.cklob.momishere.global.ai.CallTicketIssuer
+import com.cklob.momishere.global.ai.CallVoice
 import com.cklob.momishere.global.ai.IssuedCallTicket
 import com.cklob.momishere.global.ai.client.models.CallContext
 import com.cklob.momishere.global.ai.client.models.CallTicket
@@ -93,6 +96,7 @@ class AiCallServiceImplCheckInCallTest {
             callTicketIssuer = callTicketIssuer,
             properties = properties,
             transactionTemplate = transactionTemplate,
+            defaultVoices = DefaultVoiceProperties(),
         )
 
     @Test
@@ -112,7 +116,7 @@ class AiCallServiceImplCheckInCallTest {
                 callSessionId = "900",
                 context = CallContext(style = CallContext.Style.GENTLE, parentProfile = null, familyId = null),
                 persona = CallTicket.Persona.MOM,
-                voiceId = null,
+                voice = null,
                 checkIn = true,
             ),
         ).willReturn(IssuedCallTicket(ticket = "ticket-1", expiresAt = now.plusSeconds(60), context = "{}"))
@@ -141,7 +145,7 @@ class AiCallServiceImplCheckInCallTest {
                 callSessionId = "903",
                 context = CallContext(style = CallContext.Style.GENTLE, parentProfile = null, familyId = null),
                 persona = CallTicket.Persona.DAD,
-                voiceId = "dad-voice",
+                voice = CallVoice("dad-voice", VoiceSource.CLONED),
                 checkIn = true,
             ),
         ).willReturn(IssuedCallTicket(ticket = "ticket-3", expiresAt = now.plusSeconds(60), context = "{}"))
@@ -166,7 +170,7 @@ class AiCallServiceImplCheckInCallTest {
                 callSessionId = "901",
                 context = CallContext(style = CallContext.Style.GENTLE, parentProfile = null, familyId = null),
                 persona = CallTicket.Persona.MOM,
-                voiceId = null,
+                voice = null,
             ),
         ).willReturn(IssuedCallTicket(ticket = "ticket-2", expiresAt = now.plusSeconds(60), context = "{}"))
 

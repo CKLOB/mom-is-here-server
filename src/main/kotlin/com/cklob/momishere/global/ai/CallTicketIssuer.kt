@@ -1,5 +1,6 @@
 package com.cklob.momishere.global.ai
 
+import com.cklob.momishere.domain.ai.voiceclone.VoiceSource
 import com.cklob.momishere.domain.auth.MemberLanguage
 import com.cklob.momishere.global.ai.client.models.CallContext
 import com.cklob.momishere.global.ai.client.models.CallTicket
@@ -26,11 +27,17 @@ data class IssuedCallTicket(
     val expiresAt: Instant,
 )
 
+/** 티켓에 담을 음성. 출처가 CLONED면 AI 서비스가 시작 안내에서 합성 음성임을 밝힌다. 등록한 음색에 DEFAULT를 넣지 않는다. */
+data class CallVoice(
+    val voiceId: String,
+    val source: VoiceSource,
+)
+
 /**
  * AI 서비스 `/v1/calls` WebSocket 통화 티켓을 발급한다 (ai ADR 0002 §2, ai docs/api/calls-websocket.md).
  *
  * HS256 JWT이고 클레임은 생성 모델 `CallTicket`이다. `ctxHash`는 `context` 문자열 UTF-8 바이트의 SHA-256이라,
- * 앱은 `context`를 다시 직렬화하지 않고 그대로 첫 메시지로 보내야 한다. `persona`는 통화 페르소나이고, `voiceId`는 동의받은 복제 음색일 때만 넣는다. 1회용(jti) 검사는 AI 서비스가 한다.
+ * 앱은 `context`를 다시 직렬화하지 않고 그대로 첫 메시지로 보내야 한다. `persona`는 통화 페르소나이고, `voice`는 동의받은 복제 음색이나 고른 기본 목소리가 있을 때만 넣는다. 1회용(jti) 검사는 AI 서비스가 한다.
  * CALL_TICKET_SECRET이 비어 있으면 503이다.
  */
 @Component
@@ -52,7 +59,7 @@ class CallTicketIssuer(
         callSessionId: String,
         context: CallContext,
         persona: CallTicket.Persona?,
-        voiceId: String?,
+        voice: CallVoice?,
         language: MemberLanguage = MemberLanguage.KO,
         checkIn: Boolean = false,
         keepMemo: Boolean = false,
@@ -76,9 +83,11 @@ class CallTicketIssuer(
                 exp = BigDecimal.valueOf(expiresAt.epochSecond),
                 ctxHash = sha256Hex(contextJson),
                 persona = persona,
-                voiceId = voiceId,
+                voiceId = voice?.voiceId,
             )
         val claimsNode = withLanguage(claims, language)
+        // 복제 음색과 기본 목소리를 구분한다. AI 서비스는 값이 없으면 복제 음색으로 본다.
+        if (voice != null) claimsNode.put("voiceSource", voice.source.name.lowercase())
         // 안부 전화일 때만 넣는 선택 클레임이다. AI 서비스는 모르는 클레임을 무시한다.
         if (checkIn) claimsNode.put("checkIn", true)
         // 요약을 남길 통화일 때만 넣는다. AI 서비스가 통화가 끝난 뒤 요약을 잠시 들고 있는다.
