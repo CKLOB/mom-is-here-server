@@ -52,7 +52,7 @@
 { "name": "분리수거", "category": "RECYCLING", "weekdays": ["TUESDAY", "FRIDAY"] }
 ```
 
-`initialCycleDays`(1 이상)와 `weekdays`(1개 이상) 중 하나만 보낸다. 둘 다 있거나 둘 다 없으면 `400`이다.
+`initialCycleDays`(1 이상)와 `weekdays`(1개 이상) 중 하나만 보낸다. 둘 다 있거나 둘 다 없으면 `400`이다. `weekdays`가 비었거나 `null`이 섞여 있어도 `400`이다(수정도 같다).
 
 ### 수정
 

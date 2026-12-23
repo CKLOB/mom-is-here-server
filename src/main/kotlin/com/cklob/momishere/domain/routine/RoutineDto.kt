@@ -3,6 +3,8 @@ package com.cklob.momishere.domain.routine
 import com.cklob.momishere.domain.pattern.CycleSource
 import com.cklob.momishere.domain.pattern.CycleSuggestionResDto
 import com.cklob.momishere.domain.pattern.PatternResDto
+import com.fasterxml.jackson.annotation.JsonSetter
+import com.fasterxml.jackson.annotation.Nulls
 import io.swagger.v3.oas.annotations.media.Schema
 import jakarta.validation.constraints.Min
 import jakarta.validation.constraints.NotBlank
@@ -23,6 +25,7 @@ data class CreateRoutineReqDto(
     val initialCycleDays: Int? = null,
     @Schema(description = "반복할 요일입니다. initialCycleDays와 둘 중 하나만 보냅니다.", example = "[\"TUESDAY\", \"FRIDAY\"]")
     @field:Size(min = 1, message = "weekdays는 하나 이상이어야 합니다.")
+    @param:JsonSetter(contentNulls = Nulls.FAIL)
     val weekdays: Set<DayOfWeek>? = null,
 )
 
@@ -36,6 +39,7 @@ data class UpdateRoutineReqDto(
     val cycleDays: Int? = null,
     @Schema(description = "반복할 요일입니다. 생략하면 유지합니다. cycleDays와 함께 보낼 수 없습니다.")
     @field:Size(min = 1, message = "weekdays는 하나 이상이어야 합니다.")
+    @param:JsonSetter(contentNulls = Nulls.FAIL)
     val weekdays: Set<DayOfWeek>? = null,
     @Schema(description = "이 루틴의 잔소리를 받을지입니다. 생략하면 유지합니다.")
     val notificationEnabled: Boolean? = null,

@@ -87,10 +87,26 @@ class RoutineControllerTest {
     }
 
     @Test
-    fun `빈 이름, 빈 요일, 0일 주기는 400이다`() {
-        listOf("""{"name":" "}""", """{"weekdays":[]}""", """{"cycleDays":0}""").forEach {
+    fun `빈 이름과 0일 주기는 400이다`() {
+        listOf("""{"name":" "}""", """{"cycleDays":0}""").forEach {
             mockMvc
                 .perform(patch("/v1/routines/3").contentType(MediaType.APPLICATION_JSON).content(it))
+                .andExpect(status().isBadRequest)
+        }
+        verifyNoInteractions(routineService)
+    }
+
+    @Test
+    fun `요일 목록이 비었거나 null이 섞이면 생성과 수정 모두 400이다`() {
+        listOf("[]", "[null]", """["FRIDAY",null]""").forEach { weekdays ->
+            mockMvc
+                .perform(
+                    post("/v1/routines")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""{"name":"분리수거","category":"RECYCLING","weekdays":$weekdays}"""),
+                ).andExpect(status().isBadRequest)
+            mockMvc
+                .perform(patch("/v1/routines/3").contentType(MediaType.APPLICATION_JSON).content("""{"weekdays":$weekdays}"""))
                 .andExpect(status().isBadRequest)
         }
         verifyNoInteractions(routineService)

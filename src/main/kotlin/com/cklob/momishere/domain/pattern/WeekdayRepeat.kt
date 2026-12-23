@@ -10,13 +10,16 @@ import java.time.ZoneId
 /** 요일 반복의 예정 시각. 이 시각 전까지는 브리핑이 놓친 일로 보지 않고, 잔소리는 당일 저녁에 나간다. */
 val WEEKDAY_DUE_TIME: LocalTime = LocalTime.of(18, 0)
 
-/** [from]을 포함해 가장 가까운 반복 요일의 예정 시각. */
+private const val DAYS_IN_WEEK = 7L
+
+/** [from]을 포함해 가장 가까운 반복 요일의 예정 시각. 요일은 7일 안에 반드시 돌아오므로 그 안에 없으면 오류로 끝낸다. */
 fun nextWeekdayDueAt(
     weekdays: Set<DayOfWeek>,
     from: LocalDate,
     zone: ZoneId,
 ): Instant =
-    generateSequence(from) { it.plusDays(1) }
+    (0L until DAYS_IN_WEEK)
+        .map(from::plusDays)
         .first { it.dayOfWeek in weekdays }
         .atTime(WEEKDAY_DUE_TIME)
         .atZone(zone)

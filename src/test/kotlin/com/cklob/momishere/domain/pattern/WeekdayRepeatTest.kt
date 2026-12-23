@@ -5,6 +5,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 
 class WeekdayRepeatTest {
@@ -22,6 +23,17 @@ class WeekdayRepeatTest {
     fun `반복 요일이 아니면 다음 반복 요일로 넘어가고 주가 바뀌어도 이어진다`() {
         assertEquals(LocalDate.of(2026, 12, 25), dueDate(LocalDate.of(2026, 12, 23)))
         assertEquals(LocalDate.of(2026, 12, 29), dueDate(LocalDate.of(2026, 12, 26)))
+    }
+
+    @Test
+    fun `맞는 요일이 하나도 없으면 끝없이 찾지 않고 오류로 끝난다`() {
+        val from = LocalDate.of(2026, 12, 23)
+
+        @Suppress("UNCHECKED_CAST")
+        val onlyNull = setOf<DayOfWeek?>(null) as Set<DayOfWeek>
+
+        assertFailsWith<NoSuchElementException> { nextWeekdayDueAt(emptySet(), from, zone) }
+        assertFailsWith<NoSuchElementException> { nextWeekdayDueAt(onlyNull, from, zone) }
     }
 
     @Test
