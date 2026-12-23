@@ -20,8 +20,8 @@ class RoutineServiceImpl(
         memberId: Long,
         reqDto: CreateRoutineReqDto,
     ): RoutineResDto {
-        if ((reqDto.initialCycleDays == null) == (reqDto.weekdays == null)) {
-            throw ExpectedException("initialCycleDays와 weekdays 중 하나만 보내야 합니다.", HttpStatus.BAD_REQUEST)
+        if (listOfNotNull(reqDto.initialCycleDays, reqDto.weekdays, reqDto.dueOn).size != 1) {
+            throw ExpectedException("initialCycleDays, weekdays, dueOn 중 하나만 보내야 합니다.", HttpStatus.BAD_REQUEST)
         }
         val routine =
             routineTaskRepository.save(
@@ -29,7 +29,8 @@ class RoutineServiceImpl(
             )
         val activityKey = activityKeyFor(requireNotNull(routine.id))
         val pattern =
-            reqDto.weekdays?.let { patternService.setWeekdays(memberId, activityKey, it) }
+            reqDto.dueOn?.let { patternService.setOnce(memberId, activityKey, it) }
+                ?: reqDto.weekdays?.let { patternService.setWeekdays(memberId, activityKey, it) }
                 ?: patternService.setUserCycle(memberId, activityKey, requireNotNull(reqDto.initialCycleDays))
         return routine.toResDto(pattern)
     }
@@ -37,14 +38,15 @@ class RoutineServiceImpl(
     override fun listRoutines(memberId: Long): List<RoutineResDto> {
         val routines = routineTaskRepository.findAllByMemberId(memberId)
         val patterns = patternService.getPatterns(memberId, routines.map { activityKeyFor(requireNotNull(it.id)) })
-        return routines.map { it.toResDto(patterns.getValue(activityKeyFor(requireNotNull(it.id)))) }
+        return routines.map { it.toResDto(patterns.getValue(activityKeyFor(requireNotNull(it.id)))) }.filterNot { it.isFinished() }
     }
 
     override fun listRoutineRecords(memberId: Long): List<RoutineRecord> {
         val routines = routineTaskRepository.findAllByMemberId(memberId)
         val patterns = patternService.getPatterns(memberId, routines.map { activityKeyFor(requireNotNull(it.id)) })
-        return routines.map {
+        return routines.mapNotNull {
             val pattern = patterns.getValue(activityKeyFor(requireNotNull(it.id)))
+            if (pattern.oneTime) return@mapNotNull null
             RoutineRecord(
                 routine = it.toResDto(pattern),
                 completedAt = pattern.recentCompletedAt.filter(it::isActualCompletion),
@@ -57,6 +59,14 @@ class RoutineServiceImpl(
         memberId: Long,
         routineId: Long,
     ): RoutineResDto = findOwnedRoutine(memberId, routineId).toResDto(patternService.getPattern(memberId, activityKeyFor(routineId)))
+
+    override fun findRoutine(
+        memberId: Long,
+        routineId: Long,
+    ): RoutineResDto? =
+        routineTaskRepository
+            .findByIdAndMemberId(routineId, memberId)
+            ?.toResDto(patternService.getPattern(memberId, activityKeyFor(routineId)))
 
     @Transactional
     override fun updateRoutine(

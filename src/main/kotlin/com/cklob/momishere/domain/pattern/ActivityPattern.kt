@@ -43,4 +43,7 @@ class ActivityPattern(
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     val id: Long? = null,
-)
+) {
+    /** 회원이 반복 없이 날짜만 정한 일인지. 완료하면 다음 예정일이 없다. */
+    fun isOneTime(): Boolean = source == CycleSource.OBSERVED && cycleDays == null && weekdays == null
+}

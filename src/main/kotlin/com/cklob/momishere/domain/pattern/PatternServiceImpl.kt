@@ -43,8 +43,10 @@ class PatternServiceImpl(
         activityKey: String,
         completedAt: Instant,
     ): PatternResDto {
-        activityCompletionRepository.save(ActivityCompletion(memberId = memberId, activityKey = activityKey, completedAt = completedAt))
         val pattern = findOrCreatePattern(memberId, activityKey)
+        // 한 번만 할 일은 두 번 눌러도 완료 기록이 하나다.
+        if (pattern.isOneTime() && pattern.nextDueAt == null) return toResDto(pattern)
+        activityCompletionRepository.save(ActivityCompletion(memberId = memberId, activityKey = activityKey, completedAt = completedAt))
 
         val cycleDays =
             if (pattern.source == CycleSource.OBSERVED) {
@@ -74,10 +76,13 @@ class PatternServiceImpl(
         cycleDays: Int,
     ): PatternResDto {
         val pattern = findOrCreatePattern(memberId, activityKey)
+        val keepsDueAt = pattern.isOneTime() && pattern.nextDueAt != null
         pattern.source = CycleSource.OBSERVED
         pattern.cycleDays = cycleDays
         pattern.weekdays = null
         pattern.cycleDecidedAt = clock.instant()
+        // 아직 하지 않은 한 번만 할 일을 반복으로 바꾸면 정해 둔 날이 첫 예정일이다.
+        if (keepsDueAt) return save(pattern)
         // 처음 주기를 정하는 시점이면 지금을 기준으로 다음 예정일을 바로 계산한다.
         if (pattern.lastCompletedAt == null) pattern.lastCompletedAt = clock.instant()
         pattern.nextDueAt = pattern.lastCompletedAt?.let { nextDueAt(it, cycleDays) }
@@ -97,8 +102,22 @@ class PatternServiceImpl(
         // lastCompletedAt은 주기를 처음 정한 시각일 수도 있어 실제 완료 기록으로 오늘 했는지 본다.
         val today = LocalDate.now(clock)
         val doneToday = findRecentCompletions(memberId, listOf(activityKey))[activityKey].orEmpty().any { dateOf(it) == today }
-        val skipToday = doneToday || !LocalTime.now(clock).isBefore(WEEKDAY_DUE_TIME)
+        val skipToday = doneToday || !LocalTime.now(clock).isBefore(DAY_DUE_TIME)
         pattern.nextDueAt = nextWeekdayDueAt(weekdays, if (skipToday) today.plusDays(1) else today, clock.zone)
+        return save(pattern)
+    }
+
+    @Transactional
+    override fun setOnce(
+        memberId: Long,
+        activityKey: String,
+        dueOn: LocalDate,
+    ): PatternResDto {
+        val pattern = findOrCreatePattern(memberId, activityKey)
+        pattern.source = CycleSource.OBSERVED
+        pattern.cycleDays = null
+        pattern.weekdays = null
+        pattern.nextDueAt = dueOn.atTime(DAY_DUE_TIME).atZone(clock.zone).toInstant()
         return save(pattern)
     }
 
