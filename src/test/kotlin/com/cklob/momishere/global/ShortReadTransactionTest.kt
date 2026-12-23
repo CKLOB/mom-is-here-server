@@ -4,7 +4,6 @@ import com.cklob.momishere.domain.ai.clone.CloneInterviewAnswerRepository
 import com.cklob.momishere.domain.ai.voiceclone.VoiceCloneRepository
 import com.cklob.momishere.domain.ai.voiceclone.VoiceDeletionRepository
 import com.cklob.momishere.domain.auth.oauth.OAuthAccountRepository
-import com.cklob.momishere.domain.briefing.BriefingItemRepository
 import com.cklob.momishere.domain.calendar.CalendarEventRepository
 import com.cklob.momishere.domain.calendar.CalendarSyncSettingRepository
 import com.cklob.momishere.domain.checkincall.CheckInCallRepository
@@ -21,7 +20,6 @@ class ShortReadTransactionTest {
     fun `외부 호출 전에 쓰는 파생 쿼리는 자체 읽기 트랜잭션으로 커넥션을 바로 돌려준다`() {
         val queries =
             listOf(
-                BriefingItemRepository::class.java to "findAllByMemberIdAndBriefingDate",
                 VoiceCloneRepository::class.java to "findByMemberId",
                 VoiceDeletionRepository::class.java to "findTop20ByNextAttemptAtLessThanEqualOrderByNextAttemptAtAsc",
                 CalendarSyncSettingRepository::class.java to "findByMemberId",

@@ -184,6 +184,14 @@ class NotificationServiceImpl(
         }
     }
 
+    override fun canSendCare(
+        memberId: Long,
+        now: Instant,
+    ): Boolean {
+        val setting = notificationSettingRepository.findByMemberId(memberId) ?: NotificationSetting(memberId = memberId)
+        return setting.enabled && !isPushSuppressed(memberId, setting, NotificationKind.CARE, now)
+    }
+
     override fun isPaused(
         memberId: Long,
         now: Instant,

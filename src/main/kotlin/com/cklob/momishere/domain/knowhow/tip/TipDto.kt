@@ -15,13 +15,19 @@ data class CreateTipReqDto(
     @field:NotBlank(message = "본문을 입력해야 합니다.")
     @field:Size(max = 5000, message = "본문은 5000자 이하여야 합니다.")
     val body: String,
-    @Schema(description = "출처입니다. 책 이름이나 주소 등을 적습니다. 없으면 비웁니다.")
+    @Schema(description = "출처입니다. 책 이름이나 주소 등을 적습니다. 없으면 비웁니다. 전화번호나 이메일 주소가 있으면 거절합니다.")
     @field:Size(max = 500, message = "출처는 500자 이하여야 합니다.")
     val source: String? = null,
 )
 
 /** 컨트롤러가 요청 본문에 호출자를 붙여 서비스로 넘긴다. */
 data class CreateTipCommand(
+    val memberId: Long,
+    val reqDto: CreateTipReqDto,
+)
+
+data class UpdateTipCommand(
+    val tipId: Long,
     val memberId: Long,
     val reqDto: CreateTipReqDto,
 )
@@ -94,7 +100,7 @@ data class TipResDto(
     val body: String,
     @Schema(description = "출처입니다. 없으면 null입니다.")
     val source: String?,
-    @Schema(description = "운영자 검토 상태입니다. 공개 검색에는 PUBLISHED만 나옵니다.")
+    @Schema(description = "검토 상태입니다. 공개 검색에는 PUBLISHED만 나옵니다.")
     val reviewStatus: TipReviewStatus,
     @Schema(description = "신뢰성이 확인되지 않은 팁이면 true입니다. 앱은 구분해서 표시합니다.")
     val unverified: Boolean,
@@ -111,7 +117,7 @@ data class MyTipResDto(
     val body: String,
     @Schema(description = "출처입니다. 없으면 null입니다.")
     val source: String?,
-    @Schema(description = "운영자 검토 상태입니다.")
+    @Schema(description = "검토 상태입니다.")
     val reviewStatus: TipReviewStatus,
     @Schema(description = "신뢰성이 확인되지 않은 팁이면 true입니다. 앱은 구분해서 표시합니다.")
     val unverified: Boolean,

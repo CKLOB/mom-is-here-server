@@ -55,6 +55,12 @@ interface NotificationService {
         now: Instant,
     ): Boolean
 
+    /** 지금 생활 알림(CARE) 푸시를 보내도 되는지. 전체 끄기, 생활 알림 끄기, 조용한 시간, 미루기를 모두 본다. */
+    fun canSendCare(
+        memberId: Long,
+        now: Instant,
+    ): Boolean
+
     fun listNotifications(
         memberId: Long,
         reqDto: QueryNotificationHistoryReqDto,

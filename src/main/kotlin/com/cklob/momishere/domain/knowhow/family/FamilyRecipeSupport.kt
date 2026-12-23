@@ -77,11 +77,15 @@ fun toIndexItem(
             AppKnowledgeSchemasFamilyRecipe(
                 kind = AppKnowledgeSchemasFamilyRecipe.Kind.RECIPE,
                 title = recipe.title,
-                content = recipe.body.ifBlank { recipe.title },
+                content = indexContent(recipe),
                 ingredients = ingredients.map { Ingredient(name = it.name, amount = it.quantity) },
                 steps = steps.sortedBy { it.stepOrder }.map { it.content },
             )
     }
+
+/** AI 레시피 항목에는 조리 시간 필드가 없어 설명 앞에 적는다. AI가 받는 길이(5000자)를 넘으면 뒤를 자른다. */
+private fun indexContent(recipe: FamilyRecipe): String =
+    listOfNotNull(recipe.cookMinutes?.let { "조리 시간 ${it}분" }, recipe.body.ifBlank { recipe.title }).joinToString("\n").take(5000)
 
 /** 색인 작업 재시도 간격: 30초에서 시작해 두 배씩, 최대 1시간. */
 fun indexRetryDelay(attempts: Int): Duration = Duration.ofSeconds(30L shl attempts.coerceIn(0, 7)).coerceAtMost(Duration.ofHours(1))
@@ -97,6 +101,17 @@ fun recipeRequestedMessage(
         MemberLanguage.KO -> "${authorName?.let { "${it}님" } ?: "가족"}이 '$title' 레시피를 올렸어요. 노하우 탭의 레시피에서 승인해 주세요."
         MemberLanguage.EN -> "${authorName ?: "Your family"} added a recipe, \"$title\". Review it under recipes in the Know-how tab."
         MemberLanguage.JA -> "${authorName?.let { "${it}さん" } ?: "ご家族"}がレシピ「$title」を登録しました。ノウハウタブのレシピで承認してください。"
+    }
+
+fun recipeEditedMessage(
+    language: MemberLanguage,
+    authorName: String?,
+    title: String,
+): String =
+    when (language) {
+        MemberLanguage.KO -> "${authorName?.let { "${it}님" } ?: "가족"}이 '$title' 레시피를 고쳤어요. 노하우 탭의 레시피에서 다시 승인해 주세요."
+        MemberLanguage.EN -> "${authorName ?: "Your family"} edited the recipe \"$title\". Review it again in the Know-how tab."
+        MemberLanguage.JA -> "${authorName?.let { "${it}さん" } ?: "ご家族"}がレシピ「$title」を変更しました。ノウハウタブのレシピでもう一度承認してください。"
     }
 
 fun recipeReviewedMessage(

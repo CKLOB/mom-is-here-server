@@ -3,14 +3,28 @@ package com.cklob.momishere.domain.pattern
 import org.springframework.data.domain.PageRequest
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
+import java.time.Clock
+import java.time.DayOfWeek
 import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
 
 @Service
 @Transactional(readOnly = true)
 class PatternServiceImpl(
     private val activityPatternRepository: ActivityPatternRepository,
     private val activityCompletionRepository: ActivityCompletionRepository,
+    private val clock: Clock = Clock.systemDefaultZone(),
 ) : PatternService {
+    override fun listCompletedKeys(
+        memberId: Long,
+        from: Instant,
+        to: Instant,
+    ): List<String> =
+        activityCompletionRepository
+            .findAllByMemberIdAndCompletedAtGreaterThanEqualAndCompletedAtLessThanEqual(memberId, from, to)
+            .map { it.activityKey }
+
     @Transactional
     override fun recordCompletion(
         memberId: Long,
@@ -33,9 +47,12 @@ class PatternServiceImpl(
 
         pattern.cycleDays = cycleDays
         pattern.lastCompletedAt = completedAt
-        pattern.nextDueAt = cycleDays?.let { nextDueAt(completedAt, it) }
-        pattern.updatedAt = Instant.now()
-        return activityPatternRepository.save(pattern).toResDto()
+        pattern.nextDueAt =
+            pattern.weekdays?.let {
+                // 지난 완료를 나중에 적어도 이미 지나간 요일로 돌아가지 않는다.
+                nextWeekdayDueAt(it, maxOf(dateOf(completedAt).plusDays(1), LocalDate.now(clock)), clock.zone)
+            } ?: cycleDays?.let { nextDueAt(completedAt, it) }
+        return save(pattern)
     }
 
     @Transactional
@@ -47,19 +64,57 @@ class PatternServiceImpl(
         val pattern = findOrCreatePattern(memberId, activityKey)
         pattern.source = CycleSource.OBSERVED
         pattern.cycleDays = cycleDays
+        pattern.weekdays = null
+        pattern.cycleDecidedAt = clock.instant()
         // 처음 주기를 정하는 시점이면 지금을 기준으로 다음 예정일을 바로 계산한다.
-        if (pattern.lastCompletedAt == null) pattern.lastCompletedAt = Instant.now()
+        if (pattern.lastCompletedAt == null) pattern.lastCompletedAt = clock.instant()
         pattern.nextDueAt = pattern.lastCompletedAt?.let { nextDueAt(it, cycleDays) }
-        pattern.updatedAt = Instant.now()
-        return activityPatternRepository.save(pattern).toResDto()
+        return save(pattern)
+    }
+
+    @Transactional
+    override fun setWeekdays(
+        memberId: Long,
+        activityKey: String,
+        weekdays: Set<DayOfWeek>,
+    ): PatternResDto {
+        val pattern = findOrCreatePattern(memberId, activityKey)
+        pattern.source = CycleSource.OBSERVED
+        pattern.cycleDays = null
+        pattern.weekdays = weekdays
+        // lastCompletedAt은 주기를 처음 정한 시각일 수도 있어 실제 완료 기록으로 오늘 했는지 본다.
+        val today = LocalDate.now(clock)
+        val doneToday = findRecentCompletions(memberId, listOf(activityKey))[activityKey].orEmpty().any { dateOf(it) == today }
+        val skipToday = doneToday || !LocalTime.now(clock).isBefore(WEEKDAY_DUE_TIME)
+        pattern.nextDueAt = nextWeekdayDueAt(weekdays, if (skipToday) today.plusDays(1) else today, clock.zone)
+        return save(pattern)
+    }
+
+    @Transactional
+    override fun setNotificationEnabled(
+        memberId: Long,
+        activityKey: String,
+        enabled: Boolean,
+    ): PatternResDto {
+        val pattern = findOrCreatePattern(memberId, activityKey)
+        pattern.notificationEnabled = enabled
+        return save(pattern)
+    }
+
+    @Transactional
+    override fun rejectCycleSuggestion(
+        memberId: Long,
+        activityKey: String,
+    ): PatternResDto {
+        val pattern = findOrCreatePattern(memberId, activityKey)
+        pattern.cycleDecidedAt = clock.instant()
+        return save(pattern)
     }
 
     override fun getPattern(
         memberId: Long,
         activityKey: String,
-    ): PatternResDto =
-        (activityPatternRepository.findByMemberIdAndActivityKey(memberId, activityKey) ?: ActivityPattern(memberId, activityKey))
-            .toResDto()
+    ): PatternResDto = toResDto(findOrCreatePattern(memberId, activityKey))
 
     override fun getPatterns(
         memberId: Long,
@@ -70,7 +125,10 @@ class PatternServiceImpl(
             activityPatternRepository
                 .findAllByMemberIdAndActivityKeyIn(memberId, activityKeys)
                 .associateBy { it.activityKey }
-        return activityKeys.associateWith { (patterns[it] ?: ActivityPattern(memberId, it)).toResDto() }
+        val completions = findRecentCompletions(memberId, activityKeys)
+        return activityKeys.associateWith {
+            (patterns[it] ?: ActivityPattern(memberId, it)).toResDto(completions[it].orEmpty(), clock.zone)
+        }
     }
 
     @Transactional
@@ -80,10 +138,10 @@ class PatternServiceImpl(
         days: Int,
     ): PatternResDto {
         val pattern = findOrCreatePattern(memberId, activityKey)
-        val base = pattern.nextDueAt ?: pattern.lastCompletedAt ?: Instant.now()
-        pattern.nextDueAt = nextDueAt(base, days)
-        pattern.updatedAt = Instant.now()
-        return activityPatternRepository.save(pattern).toResDto()
+        // 이미 밀린 예정일에서 미루면 여전히 밀린 상태일 수 있어 지금부터 센다.
+        val now = clock.instant()
+        pattern.nextDueAt = nextDueAt(maxOf(pattern.nextDueAt ?: now, now), days)
+        return save(pattern)
     }
 
     @Transactional
@@ -99,4 +157,25 @@ class PatternServiceImpl(
         activityKey: String,
     ) = activityPatternRepository.findByMemberIdAndActivityKey(memberId, activityKey)
         ?: ActivityPattern(memberId = memberId, activityKey = activityKey)
+
+    private fun save(pattern: ActivityPattern): PatternResDto {
+        pattern.updatedAt = clock.instant()
+        return toResDto(activityPatternRepository.save(pattern))
+    }
+
+    private fun toResDto(pattern: ActivityPattern): PatternResDto =
+        pattern.toResDto(
+            findRecentCompletions(pattern.memberId, listOf(pattern.activityKey))[pattern.activityKey].orEmpty(),
+            clock.zone,
+        )
+
+    private fun findRecentCompletions(
+        memberId: Long,
+        activityKeys: Collection<String>,
+    ): Map<String, List<Instant>> =
+        activityCompletionRepository
+            .findRecent(memberId, activityKeys, ESTIMATION_WINDOW)
+            .groupBy({ it.activityKey }, { it.completedAt })
+
+    private fun dateOf(instant: Instant): LocalDate = instant.atZone(clock.zone).toLocalDate()
 }

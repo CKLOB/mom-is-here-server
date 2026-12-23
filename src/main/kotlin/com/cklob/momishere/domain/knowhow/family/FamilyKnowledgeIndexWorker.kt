@@ -8,6 +8,7 @@ import org.slf4j.LoggerFactory
 import org.springframework.boot.ApplicationArguments
 import org.springframework.boot.ApplicationRunner
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
+import org.springframework.http.MediaType
 import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Component
 import java.time.Instant
@@ -83,6 +84,8 @@ class FamilyKnowledgeIndexWorker(
                 it
                     .put()
                     .uri("/v1/knowledge/family/{familyId}/items/{itemId}", familyId.toString(), itemId)
+                    // 정하지 않으면 클래스패스의 YAML 변환기가 먼저 잡혀 AI가 읽지 못한다.
+                    .contentType(MediaType.APPLICATION_JSON)
                     .body(item)
                     .retrieve()
                     .toBodilessEntity()

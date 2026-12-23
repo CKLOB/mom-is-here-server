@@ -18,6 +18,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import org.springframework.test.web.servlet.setup.MockMvcBuilders
@@ -111,6 +112,25 @@ class TipControllerTest {
             .perform(get("/v1/tips/mine").param("size", "101"))
             .andExpect(status().isBadRequest)
             .andExpect(jsonPath("$.status").value(400))
+    }
+
+    @Test
+    fun `팁 수정은 본문을 검증하고 고친 팁을 반환한다`() {
+        val reqDto = CreateTipReqDto(title = "새 제목", body = "새 본문")
+        given(tipService.update(UpdateTipCommand(tipId = 42L, memberId = 1L, reqDto = reqDto))).willReturn(
+            Tip(memberId = 1L, title = "새 제목", body = "새 본문", source = null, id = 42L).toResDto(),
+        )
+
+        mockMvc
+            .perform(
+                put("/v1/tips/42").contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(reqDto)),
+            ).andExpect(status().isOk)
+            .andExpect(jsonPath("$.title").value("새 제목"))
+            .andExpect(jsonPath("$.reviewStatus").value("PENDING"))
+
+        mockMvc
+            .perform(put("/v1/tips/42").contentType(MediaType.APPLICATION_JSON).content("""{"title":" ","body":"본문"}"""))
+            .andExpect(status().isBadRequest)
     }
 
     @Test

@@ -2,6 +2,7 @@ package com.cklob.momishere.domain.knowhow.guide
 
 import com.cklob.momishere.domain.routine.RoutineCategory
 import io.swagger.v3.oas.annotations.media.Schema
+import jakarta.validation.constraints.Max
 import jakarta.validation.constraints.Min
 import jakarta.validation.constraints.NotNull
 import jakarta.validation.constraints.Size
@@ -19,6 +20,14 @@ data class CreateGuideReqDto(
     @Schema(description = "관련 경험입니다. 예: 처음 해 봄, 지난번에 얼룩이 남음")
     @field:Size(max = 500, message = "experience는 500자 이하여야 합니다.")
     val experience: String? = null,
+)
+
+data class QueryGuideReqDto(
+    @field:Min(0, message = "page는 0 이상이어야 합니다.")
+    val page: Int = 0,
+    @field:Min(1, message = "size는 1 이상이어야 합니다.")
+    @field:Max(100, message = "size는 100 이하여야 합니다.")
+    val size: Int = 20,
 )
 
 data class SetGuideItemCheckedReqDto(
@@ -47,6 +56,14 @@ data class GuideSourceResDto(
     val sourceUrl: String,
 )
 
+data class GuideSummaryResDto(
+    val id: Long,
+    val title: String,
+    @Schema(description = "가이드를 받은 예정 작업이나 가이드에서 만든 작업의 루틴 ID입니다.")
+    val routineTaskId: Long?,
+    val createdAt: Instant,
+)
+
 data class GuideResDto(
     val id: Long,
     val title: String,
@@ -71,6 +88,9 @@ fun LifeGuideItem.toResDto() =
     )
 
 fun LifeGuideSource.toResDto() = GuideSourceResDto(title = title, category = category, sourceName = sourceName, sourceUrl = sourceUrl)
+
+fun LifeGuide.toSummaryResDto() =
+    GuideSummaryResDto(id = requireNotNull(id), title = title, routineTaskId = routineTaskId, createdAt = createdAt)
 
 fun LifeGuide.toResDto(
     items: List<LifeGuideItem>,

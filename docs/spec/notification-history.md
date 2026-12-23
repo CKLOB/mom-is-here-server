@@ -6,7 +6,7 @@
 
 - 모든 알림은 발송 시점(`NotificationService.sendNagging`, `NotificationService.saveNotice`)에 `notification_history` 테이블에 저장한다.
 - **알림 전체 끄기(`enabled = false`)** 인 회원에게는 푸시를 보내지 않고 이력에도 저장하지 않는다.
-- **종류별 받기 설정(`careEnabled = false`, `familyEnabled = false`)** 이 꺼진 종류는 기기 푸시만 생략하고, **알림 이력에는 남긴다** (이슈 #161). `AI`, `ROUTINE`은 현재 발송처가 없어 별도 토글을 두지 않으며, 안부 전화는 `check_in_call_setting`에서 따로 관리한다.
+- **종류별 받기 설정(`careEnabled = false`, `familyEnabled = false`)** 이 꺼진 종류는 기기 푸시만 생략하고, **알림 이력에는 남긴다** (이슈 #161). `AI`, `ROUTINE`은 별도 토글을 두지 않으며, 안부 전화는 `check_in_call_setting`에서 따로 관리한다.
 - **방해 금지 시간(조용한 시간) 또는 스누즈(미루기)** 중 처리는 알림에 따라 다르다 (이슈 #175).
   - `saveNotice`(가족 알림 등): 기기 푸시만 생략하고, **알림 이력에는 남긴다**.
   - `sendNagging`(잔소리): 푸시·이력·중복 방지 기록을 모두 남기지 않고 건너뛴다. 방해 금지·스누즈가 끝난 뒤 첫 매시 정각 실행에서 푸시와 이력을 함께 남긴다. 단, `careEnabled = false`인 회원은 미룰 푸시가 없으므로 바로 이력만 남긴다.
@@ -29,7 +29,7 @@
 | --- | --- |
 | `CARE` | 생활 케어 잔소리 알림 (`sendNagging`) |
 | `FAMILY` | 가족 질문·답변 등 가족 연결 알림 |
-| `AI` | AI 엄빠 관련 알림 |
+| `AI` | AI 엄빠 관련 알림, 공유 팁 검토 결과와 운영자용 신고 알림 |
 | `ROUTINE` | 루틴 관련 알림 |
 
 ### `deepLink` (이동 경로)
@@ -40,6 +40,7 @@
   - 가족 질문 등록·답변(`FAMILY`): `"/family/questions/{questionId}"`
   - 초대 수락·거절, 연결 끊김, 새 소식(`FAMILY`): `"/family"`
   - 가족 레시피 승인 요청·승인·거절(`FAMILY`): `"/knowhow/recipes"`
+  - 공유 팁 게시·숨김(`AI`): `"/knowhow/mine"`
 
 ## 4. 푸시 data
 

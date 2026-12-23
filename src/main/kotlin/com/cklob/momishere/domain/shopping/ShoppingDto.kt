@@ -5,6 +5,7 @@ import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.NotEmpty
 import jakarta.validation.constraints.Size
 import java.time.Instant
+import java.time.LocalDate
 
 data class CreateShoppingItemReqDto(
     @field:NotBlank(message = "name은 필수입니다.")
@@ -38,6 +39,13 @@ data class CreateOwnedItemReqDto(
     @field:NotBlank(message = "name은 필수입니다.")
     @field:Size(max = 100, message = "name은 100자 이하여야 합니다.")
     val name: String,
+    @Schema(description = "유통기한(yyyy-MM-dd)입니다. 모르면 비워 둡니다. 적으면 전날과 당일 저녁에 알립니다.")
+    val expiresOn: LocalDate? = null,
+)
+
+data class UpdateOwnedItemExpiryReqDto(
+    @Schema(description = "유통기한(yyyy-MM-dd)입니다. null이면 지웁니다.")
+    val expiresOn: LocalDate?,
 )
 
 data class ShoppingItemResDto(
@@ -67,6 +75,7 @@ data class OwnedItemResDto(
     val id: Long,
     val name: String,
     val confirmedAt: Instant,
+    val expiresOn: LocalDate? = null,
 )
 
 fun OwnedItem.toResDto() =
@@ -74,6 +83,7 @@ fun OwnedItem.toResDto() =
         id = requireNotNull(id),
         name = name,
         confirmedAt = confirmedAt,
+        expiresOn = expiresOn,
     )
 
 data class PantrySuggestionResDto(

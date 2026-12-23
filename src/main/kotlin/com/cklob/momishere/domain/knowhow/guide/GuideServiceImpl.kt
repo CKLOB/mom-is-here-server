@@ -11,6 +11,8 @@ import com.cklob.momishere.global.ai.client.models.GuideDone
 import com.cklob.momishere.global.ai.client.models.GuideRequest
 import com.cklob.momishere.global.ai.withLanguage
 import com.cklob.momishere.global.exception.ExpectedException
+import org.springframework.data.domain.Page
+import org.springframework.data.domain.PageRequest
 import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Propagation
@@ -88,6 +90,21 @@ class GuideServiceImpl(
             },
         )
     }
+
+    override fun queryGuides(
+        memberId: Long,
+        reqDto: QueryGuideReqDto,
+    ): Page<GuideSummaryResDto> =
+        lifeGuideRepository
+            .findByMemberIdOrderByIdDesc(memberId, PageRequest.of(reqDto.page, reqDto.size))
+            .map { it.toSummaryResDto() }
+
+    // 항목과 출처는 ON DELETE CASCADE로 함께 지워진다.
+    @Transactional
+    override fun deleteGuide(
+        memberId: Long,
+        guideId: Long,
+    ) = lifeGuideRepository.delete(findOwnedGuide(memberId, guideId))
 
     override fun getGuide(
         memberId: Long,

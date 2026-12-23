@@ -15,6 +15,26 @@ interface RoutineService {
         routineId: Long,
     ): RoutineResDto
 
+    /** 이름, 반복(며칠마다 또는 요일), 알림을 보낸 것만 바꾼다. */
+    fun updateRoutine(
+        memberId: Long,
+        routineId: Long,
+        reqDto: UpdateRoutineReqDto,
+    ): RoutineResDto
+
+    /** 주기 제안을 수락해 주기와 다음 예정일을 바꾼다. 이미 그 주기면 그대로 돌려준다. */
+    fun acceptCycleSuggestion(
+        memberId: Long,
+        routineId: Long,
+        cycleDays: Int,
+    ): RoutineResDto
+
+    /** 주기 제안을 거절한다. 주기는 그대로고, 새 완료 기록이 쌓일 때까지 다시 제안하지 않는다. */
+    fun rejectCycleSuggestion(
+        memberId: Long,
+        routineId: Long,
+    ): RoutineResDto
+
     /** 완료로 기록하면 다음 예정일이 다시 계산된다. */
     fun completeRoutine(
         memberId: Long,
@@ -22,7 +42,7 @@ interface RoutineService {
         completedAt: Instant,
     ): RoutineResDto
 
-    /** 완료로 치지 않고 다음 예정일만 미룬다. */
+    /** 완료로 치지 않고 다음 예정일만 미룬다. 이미 밀린 예정일은 지금부터 센다. */
     fun postponeRoutine(
         memberId: Long,
         routineId: Long,
@@ -33,4 +53,16 @@ interface RoutineService {
         memberId: Long,
         routineId: Long,
     )
+
+    /** 두 시각 사이에 완료한 루틴을 이름별 횟수로, 많이 한 순서로 돌려준다. 지운 루틴은 뺀다. */
+    fun countCompletions(
+        memberId: Long,
+        from: Instant,
+        to: Instant,
+    ): List<RoutineCount>
 }
+
+data class RoutineCount(
+    val name: String,
+    val count: Int,
+)

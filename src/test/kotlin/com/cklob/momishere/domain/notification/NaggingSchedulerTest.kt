@@ -19,7 +19,7 @@ class NaggingSchedulerTest {
     @Test
     fun `한 회원의 잔소리가 실패해도 뒤 회원에게 계속 보낸다`() {
         val dueAt = Instant.now().minus(1, ChronoUnit.DAYS)
-        given(patternRepository.findAllByNextDueAtLessThanEqual(anyInstant())).willReturn(
+        given(patternRepository.findAllByNextDueAtLessThanEqualAndNotificationEnabledTrue(anyInstant())).willReturn(
             listOf(
                 ActivityPattern(memberId = 1L, activityKey = "빨래", nextDueAt = dueAt),
                 ActivityPattern(memberId = 2L, activityKey = "설거지", nextDueAt = dueAt),

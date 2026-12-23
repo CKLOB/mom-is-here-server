@@ -5,6 +5,7 @@ import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.time.Clock
+import java.time.LocalDate
 
 @Service
 @Transactional(readOnly = true)
@@ -78,13 +79,39 @@ class ShoppingServiceImpl(
     override fun addOwnedItem(
         memberId: Long,
         reqDto: CreateOwnedItemReqDto,
-    ): OwnedItemResDto = ownedItemRepository.save(OwnedItem(memberId = memberId, name = reqDto.name)).toResDto()
+    ): OwnedItemResDto =
+        ownedItemRepository.save(OwnedItem(memberId = memberId, name = reqDto.name, expiresOn = reqDto.expiresOn)).toResDto()
 
     @Transactional
     override fun deleteOwnedItem(
         memberId: Long,
         ownedItemId: Long,
     ) {
+        ownedItemRepository.delete(findPantryItem(memberId, ownedItemId))
+    }
+
+    @Transactional
+    override fun updateOwnedItemExpiry(
+        memberId: Long,
+        ownedItemId: Long,
+        expiresOn: LocalDate?,
+    ): OwnedItemResDto {
+        val ownedItem = findPantryItem(memberId, ownedItemId)
+        ownedItem.expiresOn = expiresOn
+        return ownedItemRepository.save(ownedItem).toResDto()
+    }
+
+    override fun findExpiring(
+        memberId: Long,
+        from: LocalDate,
+        to: LocalDate,
+    ): List<OwnedItemResDto> =
+        ownedItemRepository.findAllByMemberIdAndExpiresOnBetweenOrderByExpiresOnAscIdAsc(memberId, from, to).map { it.toResDto() }
+
+    private fun findPantryItem(
+        memberId: Long,
+        ownedItemId: Long,
+    ): OwnedItem {
         val ownedItem =
             ownedItemRepository.findById(ownedItemId).orElseThrow {
                 ExpectedException("존재하지 않는 보유 물품입니다.", HttpStatus.NOT_FOUND)
@@ -92,7 +119,7 @@ class ShoppingServiceImpl(
         if (ownedItem.memberId != memberId) {
             throw ExpectedException("본인의 보유 물품만 바꿀 수 있습니다.", HttpStatus.FORBIDDEN)
         }
-        ownedItemRepository.delete(ownedItem)
+        return ownedItem
     }
 
     override fun listPantrySuggestions(memberId: Long): List<PantrySuggestionResDto> {

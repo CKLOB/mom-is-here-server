@@ -42,6 +42,17 @@ class FamilyKnowledgeIndexSupportTest {
     }
 
     @Test
+    fun `조리 시간은 내용 앞에 적고 AI가 받는 길이를 넘지 않는다`() {
+        fun contentOf(body: String) =
+            assertIs<AppKnowledgeSchemasFamilyRecipe>(
+                toIndexItem(FamilyRecipe(1, FamilyRecipeKind.RECIPE, "된장찌개", body, cookMinutes = 20), emptyList(), emptyList()),
+            ).content
+
+        assertEquals("조리 시간 20분\n된장찌개", contentOf(""))
+        assertEquals(5000, contentOf("가".repeat(5000)).length)
+    }
+
+    @Test
     fun `재시도 간격은 두 배씩 늘고 1시간을 넘지 않는다`() {
         assertEquals(Duration.ofSeconds(60), indexRetryDelay(1))
         assertEquals(Duration.ofSeconds(120), indexRetryDelay(2))

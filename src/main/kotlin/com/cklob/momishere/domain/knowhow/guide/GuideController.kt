@@ -4,9 +4,13 @@ import com.cklob.momishere.domain.routine.RoutineResDto
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.tags.Tag
 import jakarta.validation.Valid
+import org.springdoc.core.annotations.ParameterObject
+import org.springframework.data.web.PagedModel
 import org.springframework.http.HttpStatus
 import org.springframework.security.core.annotation.AuthenticationPrincipal
+import org.springframework.web.bind.annotation.DeleteMapping
 import org.springframework.web.bind.annotation.GetMapping
+import org.springframework.web.bind.annotation.ModelAttribute
 import org.springframework.web.bind.annotation.PatchMapping
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
@@ -31,6 +35,21 @@ class GuideController(
         @AuthenticationPrincipal memberId: Long,
         @Valid @RequestBody reqDto: CreateGuideReqDto,
     ): GuideResDto = guideService.createGuide(memberId, reqDto)
+
+    @Operation(summary = "내 가이드 목록", description = "내가 만든 가이드를 최신순으로 돌려줍니다. 항목과 출처는 가이드 조회로 받습니다.")
+    @GetMapping
+    fun query(
+        @AuthenticationPrincipal memberId: Long,
+        @ParameterObject @Valid @ModelAttribute reqDto: QueryGuideReqDto,
+    ): PagedModel<GuideSummaryResDto> = PagedModel(guideService.queryGuides(memberId, reqDto))
+
+    @Operation(summary = "가이드 삭제", description = "본인의 가이드만 삭제할 수 있습니다. 가이드에서 만든 작업은 지우지 않습니다.")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @DeleteMapping("/{guideId}")
+    fun delete(
+        @AuthenticationPrincipal memberId: Long,
+        @PathVariable guideId: Long,
+    ) = guideService.deleteGuide(memberId, guideId)
 
     @Operation(summary = "가이드 조회")
     @GetMapping("/{guideId}")
