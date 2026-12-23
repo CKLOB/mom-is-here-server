@@ -66,6 +66,7 @@ allOpen {
 // 질문에 맞춰 더 찾은 기록(lifeContext.lookup)만 mom-is-here-ai@61e343aafffeb0c75e5ccb5f64deaf82486b222079c119f7bb9908a322b4e2f6에서 더했다 (#227).
 // 오래 기억할 사실(remember, memories, MemoryFact)만 mom-is-here-ai@cf7fd1a91831d63c3c58ed5531de5d74dff0479307902166dedeaa77930b4371에서 더했다 (#227).
 // 이 커밋은 아직 머지되지 않은 mom-is-here-ai#189의 head다. 머지되면 develop의 커밋으로 바꾼다.
+// 요리마다 쓴 재료(usedIngredients)와 음식이 아닌 재료(notFoodIngredients)만 mom-is-here-ai@3fd3da58b3db15dcf51a2c743d8c4eac712c2064fac1e75214f501ec04c80fab에서 더했다 (#269).
 // 통화 요약의 가족 글 근거(CallMemo.familyItemIds)만 mom-is-here-ai@c910d0693a690eb5159a6535adbfc20c7f8ae47f0fc726a4c8b6fb000ec552e1에서 더했다 (#227).
 // 이 커밋도 아직 머지되지 않은 mom-is-here-ai#213의 head다. 머지되면 develop의 커밋으로 바꾼다.
 // 올릴 때는 그 커밋의 openapi.json으로 src/main/openapi/ai-openapi.json을 바꾸고 위 커밋을 고친다.

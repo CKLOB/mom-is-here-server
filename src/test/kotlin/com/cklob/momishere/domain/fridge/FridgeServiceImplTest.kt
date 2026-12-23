@@ -32,6 +32,8 @@ class FridgeServiceImplTest {
         )
     }
     private var dishes = emptyList<Dish>()
+    private var notFood: List<String>? = null
+    private var language = MemberLanguage.KO
     private var saved = emptyList<FridgeScanIngredient>()
 
     private val transactionManager = InMemoryTransactionManager()
@@ -67,12 +69,12 @@ class FridgeServiceImplTest {
                 familyRecipeService = mock(FamilyRecipeService::class.java),
                 memberService =
                     mock(MemberService::class.java).apply {
-                        given(findLanguage(MEMBER_ID)).willReturn(MemberLanguage.KO)
+                        given(findLanguage(MEMBER_ID)).willAnswer { language }
                     },
                 aiServiceClient =
                     mock(AiServiceClient::class.java) {
                         calls += "ai" to currentTxState()
-                        RecipeResponse(dishes = dishes)
+                        RecipeResponse(dishes = dishes, notFoodIngredients = notFood)
                     },
                 transactionTemplate = TransactionTemplate(transactionManager),
             ),
@@ -166,6 +168,50 @@ class FridgeServiceImplTest {
         val result = service.recommend(MEMBER_ID, listOf("두부"))
 
         assertEquals(listOf("계란말이" to 10, "된장찌개" to null), result.map { it.title to it.cookMinutes })
+    }
+
+    @Test
+    fun `추천한 요리마다 쓴 재료와 안 쓴 재료를 이유와 함께 준다`() {
+        dishes = listOf(dish("계란말이", 10).copy(usedIngredients = listOf("계란")))
+        notFood = listOf("똥")
+
+        val result = service.recommend(MEMBER_ID, listOf("계란", "두부", "똥")).single()
+
+        assertEquals(listOf("계란"), result.usedIngredients)
+        assertEquals(
+            listOf(UnusedIngredientResDto("두부", UnusedReason.NOT_USED), UnusedIngredientResDto("똥", UnusedReason.NOT_FOOD)),
+            result.unusedIngredients,
+        )
+    }
+
+    @Test
+    fun `적은 것이 모두 음식이 아니면 회원 언어로 다시 적어 달라는 422를 주고 아무것도 저장하지 않는다`() {
+        notFood = listOf("똥", "ㅁㄴㅇ")
+
+        val messages =
+            MemberLanguage.entries.map {
+                language = it
+                assertFailsWith<ExpectedException> { service.recommend(MEMBER_ID, listOf("똥", "ㅁㄴㅇ", "똥")) }
+                    .also { e -> assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, e.status) }
+                    .message
+            }
+
+        assertEquals(
+            listOf(
+                "적은 것 중에 음식 재료가 없습니다. 집에 있는 음식 재료를 적어 주세요.",
+                "None of these look like food ingredients. Please enter food you have at home.",
+                "食材が見つかりませんでした。家にある食材を入力してください。",
+            ),
+            messages,
+        )
+        assertEquals(setOf("ai" to TxState.NONE), calls.toSet())
+    }
+
+    @Test
+    fun `음식이 하나라도 있으면 맞는 요리가 없어도 빈 목록이다`() {
+        notFood = listOf("똥")
+
+        assertEquals(emptyList(), service.recommend(MEMBER_ID, listOf("똥", "두부")))
     }
 
     @Test
