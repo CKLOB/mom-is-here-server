@@ -25,7 +25,7 @@ class FridgeController(
 ) {
     @Operation(
         summary = "냉장고 사진 분석",
-        description = "보이는 식재료 후보를 추정합니다. 사진은 저장하지 않습니다. 인식이 비어도 스캔은 만들어지며, 재료는 나중에 직접 입력할 수 있습니다.",
+        description = "보이는 식재료 후보를 추정합니다. 사진은 저장하지 않습니다. 인식이 비거나 실패해도(recognitionFailed) 스캔은 만들어지며, 재료는 나중에 직접 입력할 수 있습니다.",
     )
     @ResponseStatus(HttpStatus.CREATED)
     @PostMapping("/scans", consumes = [MediaType.MULTIPART_FORM_DATA_VALUE])
@@ -41,7 +41,7 @@ class FridgeController(
         @PathVariable scanId: Long,
     ): FridgeScanResDto = fridgeService.getScan(memberId, scanId)
 
-    @Operation(summary = "재료 후보 확인·수정", description = "현재 재료 목록을 통째로 바꿉니다. 사진 없이 직접 입력할 때도 씁니다.")
+    @Operation(summary = "재료 후보 확인·수정", description = "현재 재료 목록을 통째로 바꿉니다. 이름이 같은 재료의 분량은 남고 불확실 표시는 풀립니다. 사진 없이 직접 입력할 때도 씁니다.")
     @PutMapping("/scans/{scanId}/ingredients")
     fun updateIngredients(
         @AuthenticationPrincipal memberId: Long,
@@ -57,5 +57,5 @@ class FridgeController(
     fun recommend(
         @AuthenticationPrincipal memberId: Long,
         @Valid @RequestBody reqDto: RecommendRecipeReqDto,
-    ): List<RecipeRecommendationResDto> = fridgeService.recommend(memberId, reqDto.ingredients)
+    ): List<RecipeRecommendationResDto> = fridgeService.recommend(memberId, reqDto.ingredients, reqDto.excludeTitles)
 }

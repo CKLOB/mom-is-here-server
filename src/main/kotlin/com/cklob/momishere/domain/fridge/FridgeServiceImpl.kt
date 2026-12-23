@@ -7,6 +7,7 @@ import com.cklob.momishere.global.ai.AiServiceClient
 import com.cklob.momishere.global.ai.client.models.RecipeResponse
 import com.cklob.momishere.global.ai.withLanguage
 import com.cklob.momishere.global.exception.ExpectedException
+import com.cklob.momishere.global.exception.requireTexts
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
 import org.springframework.stereotype.Service
@@ -16,6 +17,8 @@ import org.springframework.transaction.support.TransactionTemplate
 
 // AI 서비스 familyRecipes 최대 개수
 private const val FAMILY_RECIPE_LIMIT = 20
+private const val MAX_INGREDIENT_NAME_LENGTH = 100
+private const val MAX_EXCLUDE_TITLE_LENGTH = 200
 
 @Service
 @Transactional(readOnly = true)
@@ -37,10 +40,18 @@ class FridgeServiceImpl(
         val candidates = visionAnalyzer.analyze(memberId, image, memberService.findLanguage(memberId))
         return requireNotNull(
             transactionTemplate.execute {
-                val scan = fridgeScanRepository.save(FridgeScan(memberId = memberId))
+                val scan = fridgeScanRepository.save(FridgeScan(memberId = memberId, recognitionFailed = candidates == null))
                 val ingredients =
                     fridgeScanIngredientRepository.saveAll(
-                        candidates.map { FridgeScanIngredient(scanId = requireNotNull(scan.id), name = it) },
+                        candidates.orEmpty().map {
+                            FridgeScanIngredient(
+                                scanId = requireNotNull(scan.id),
+                                name = it.name,
+                                quantity = it.quantity,
+                                unit = it.unit,
+                                uncertain = it.uncertain,
+                            )
+                        },
                     )
                 scan.toResDto(ingredients)
             },
@@ -62,8 +73,15 @@ class FridgeServiceImpl(
         ingredients: List<String>,
     ): FridgeScanResDto {
         val scan = findOwnedScan(memberId, scanId)
+        requireTexts("ingredients", ingredients, MAX_INGREDIENT_NAME_LENGTH)
+        val previous = fridgeScanIngredientRepository.findAllByScanId(scanId).associateBy { it.name }
         fridgeScanIngredientRepository.deleteAllByScanId(scanId)
-        val saved = fridgeScanIngredientRepository.saveAll(ingredients.map { FridgeScanIngredient(scanId = scanId, name = it) })
+        val saved =
+            fridgeScanIngredientRepository.saveAll(
+                ingredients.map {
+                    FridgeScanIngredient(scanId = scanId, name = it, quantity = previous[it]?.quantity, unit = previous[it]?.unit)
+                },
+            )
         return scan.toResDto(saved)
     }
 
@@ -72,11 +90,19 @@ class FridgeServiceImpl(
     override fun recommend(
         memberId: Long,
         ingredients: List<String>,
+        excludeTitles: List<String>,
     ): List<RecipeRecommendationResDto> {
+        requireTexts("ingredients", ingredients, MAX_INGREDIENT_NAME_LENGTH)
+        requireTexts("excludeTitles", excludeTitles, MAX_EXCLUDE_TITLE_LENGTH)
         val familyRecipes =
-            familyRecipeService.findApprovedFor(
-                FindApprovedFamilyRecipesReqDto(memberId = memberId, ingredients = ingredients, limit = FAMILY_RECIPE_LIMIT),
-            )
+            familyRecipeService
+                .findApprovedFor(
+                    FindApprovedFamilyRecipesReqDto(
+                        memberId = memberId,
+                        ingredients = ingredients,
+                        limit = FAMILY_RECIPE_LIMIT + excludeTitles.size,
+                    ),
+                ).filterNot { isExcludedDish(it.title.take(100), excludeTitles) }
         val language = memberService.findLanguage(memberId)
         // AI 서비스가 내려가 있으면 AiServiceClient가 503을 던진다.
         val response =
@@ -89,7 +115,8 @@ class FridgeServiceImpl(
                     .retrieve()
                     .body(RecipeResponse::class.java)
             } ?: throw aiServiceClient.failed()
-        return toRecommendations(response.dishes, familyRecipes)
+        // AI 계약에 제외 조건이 없어 일반 요리는 받은 뒤에 뺀다.
+        return toRecommendations(response.dishes.filterNot { isExcludedDish(it.name, excludeTitles) }, familyRecipes)
     }
 
     private fun findOwnedScan(
@@ -112,4 +139,6 @@ private fun FridgeScan.toResDto(ingredients: List<FridgeScanIngredient>) =
         id = requireNotNull(id),
         ingredients = ingredients.map { it.name },
         createdAt = createdAt,
+        candidates = ingredients.map { FridgeCandidateResDto(it.name, it.quantity, it.unit, it.uncertain) },
+        recognitionFailed = recognitionFailed,
     )

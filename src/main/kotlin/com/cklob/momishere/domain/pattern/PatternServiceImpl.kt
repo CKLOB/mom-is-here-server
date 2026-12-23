@@ -8,22 +8,34 @@ import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
+import java.time.temporal.ChronoUnit
 
 @Service
 @Transactional(readOnly = true)
 class PatternServiceImpl(
     private val activityPatternRepository: ActivityPatternRepository,
     private val activityCompletionRepository: ActivityCompletionRepository,
+    private val activityPostponementRepository: ActivityPostponementRepository,
+    private val patternAnalysisSettingRepository: PatternAnalysisSettingRepository,
     private val clock: Clock = Clock.systemDefaultZone(),
 ) : PatternService {
-    override fun listCompletedKeys(
+    override fun listCompletions(
         memberId: Long,
         from: Instant,
         to: Instant,
-    ): List<String> =
+    ): List<CompletedActivity> =
         activityCompletionRepository
             .findAllByMemberIdAndCompletedAtGreaterThanEqualAndCompletedAtLessThanEqual(memberId, from, to)
-            .map { it.activityKey }
+            .map { CompletedActivity(it.activityKey, it.completedAt) }
+
+    @Transactional
+    override fun setAnalysisEnabled(
+        memberId: Long,
+        enabled: Boolean,
+    ) {
+        patternAnalysisSettingRepository.saveEnabled(memberId, enabled)
+        if (!enabled) activityPostponementRepository.deleteAllByMemberId(memberId)
+    }
 
     @Transactional
     override fun recordCompletion(
@@ -125,10 +137,7 @@ class PatternServiceImpl(
             activityPatternRepository
                 .findAllByMemberIdAndActivityKeyIn(memberId, activityKeys)
                 .associateBy { it.activityKey }
-        val completions = findRecentCompletions(memberId, activityKeys)
-        return activityKeys.associateWith {
-            (patterns[it] ?: ActivityPattern(memberId, it)).toResDto(completions[it].orEmpty(), clock.zone)
-        }
+        return toResDtos(memberId, activityKeys.map { patterns[it] ?: ActivityPattern(memberId, it) }).associateBy { it.activityKey }
     }
 
     @Transactional
@@ -141,6 +150,22 @@ class PatternServiceImpl(
         // 이미 밀린 예정일에서 미루면 여전히 밀린 상태일 수 있어 지금부터 센다.
         val now = clock.instant()
         pattern.nextDueAt = nextDueAt(maxOf(pattern.nextDueAt ?: now, now), days)
+        if (isAnalysisEnabled(memberId)) {
+            activityPostponementRepository.save(
+                ActivityPostponement(memberId = memberId, activityKey = activityKey, postponedAt = now, days = days),
+            )
+        }
+        return save(pattern)
+    }
+
+    @Transactional
+    override fun advance(
+        memberId: Long,
+        activityKey: String,
+        days: Int,
+    ): PatternResDto {
+        val pattern = findOrCreatePattern(memberId, activityKey)
+        pattern.nextDueAt = pattern.nextDueAt?.minus(days.toLong(), ChronoUnit.DAYS)
         return save(pattern)
     }
 
@@ -150,6 +175,7 @@ class PatternServiceImpl(
         activityKey: String,
     ) {
         activityPatternRepository.findByMemberIdAndActivityKey(memberId, activityKey)?.let { activityPatternRepository.delete(it) }
+        activityPostponementRepository.deleteAllByMemberIdAndActivityKey(memberId, activityKey)
     }
 
     private fun findOrCreatePattern(
@@ -163,11 +189,32 @@ class PatternServiceImpl(
         return toResDto(activityPatternRepository.save(pattern))
     }
 
-    private fun toResDto(pattern: ActivityPattern): PatternResDto =
-        pattern.toResDto(
-            findRecentCompletions(pattern.memberId, listOf(pattern.activityKey))[pattern.activityKey].orEmpty(),
-            clock.zone,
-        )
+    private fun toResDto(pattern: ActivityPattern): PatternResDto = toResDtos(pattern.memberId, listOf(pattern)).single()
+
+    private fun toResDtos(
+        memberId: Long,
+        patterns: List<ActivityPattern>,
+    ): List<PatternResDto> {
+        val activityKeys = patterns.map { it.activityKey }
+        val now = clock.instant()
+        val completions = findRecentCompletions(memberId, activityKeys)
+        val postponements =
+            if (isAnalysisEnabled(memberId)) {
+                activityPostponementRepository
+                    .findAllByMemberIdAndActivityKeyInAndPostponedAtGreaterThanEqual(
+                        memberId,
+                        activityKeys,
+                        now.minus(POSTPONEMENT_WINDOW_DAYS, ChronoUnit.DAYS),
+                    ).groupBy { it.activityKey }
+            } else {
+                null
+            }
+        return patterns.map {
+            it.toResDto(completions[it.activityKey].orEmpty(), postponements?.let { all -> all[it.activityKey].orEmpty() }, now, clock.zone)
+        }
+    }
+
+    private fun isAnalysisEnabled(memberId: Long): Boolean = patternAnalysisSettingRepository.findByMemberId(memberId)?.enabled ?: true
 
     private fun findRecentCompletions(
         memberId: Long,

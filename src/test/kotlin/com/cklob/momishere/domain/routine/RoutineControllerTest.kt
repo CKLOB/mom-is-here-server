@@ -112,6 +112,16 @@ class RoutineControllerTest {
         verifyNoInteractions(routineService)
     }
 
+    @Test
+    fun `미루는 일수는 1일부터 365일까지다`() {
+        listOf(0, 366).forEach {
+            mockMvc
+                .perform(post("/v1/routines/3/postpone").contentType(MediaType.APPLICATION_JSON).content("""{"days":$it}"""))
+                .andExpect(status().isBadRequest)
+        }
+        verifyNoInteractions(routineService)
+    }
+
     private fun routineRes(cycleDays: Int?) =
         RoutineResDto(
             id = 3L,

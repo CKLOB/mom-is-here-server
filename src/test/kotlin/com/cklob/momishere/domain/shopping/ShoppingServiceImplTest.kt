@@ -17,6 +17,7 @@ class ShoppingServiceImplTest {
         ShoppingServiceImpl(
             shoppingItemRepository = shoppingItemRepository,
             ownedItemRepository = ownedItemRepository,
+            purchaseRepository = mock(PurchaseRepository::class.java),
             clock = Clock.fixed(now, ZoneOffset.UTC),
         )
 

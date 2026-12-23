@@ -21,6 +21,12 @@ const val MAX_REGULAR_SPREAD = 0.25
 /** 지금 주기와 이 비율 이상 차이 날 때만 바꾸자고 제안한다. */
 const val MIN_SUGGESTION_DIFF_RATIO = 0.2
 
+/** 미룬 기록을 볼 기간(일). */
+const val POSTPONEMENT_WINDOW_DAYS = 90L
+
+/** 자주 미룬다고 보는 데 필요한 최소 횟수. */
+const val MIN_POSTPONE_COUNT = 3
+
 /** 완료 시각들의 연속 간격을 평균 내 주기(일)를 추정한다. 간격이 없으면(기록 1개 이하) null. */
 fun estimateCycleDays(completedAtList: List<Instant>): Int? {
     if (completedAtList.size < 2) return null
@@ -62,6 +68,53 @@ fun suggestCycle(
     val diff = abs(recorded.cycleDays - current)
     if (diff == 0 || diff.toDouble() / current < MIN_SUGGESTION_DIFF_RATIO) return null
     return CycleSuggestionResDto(currentCycleDays = current, suggestedCycleDays = recorded.cycleDays, intervalCount = recorded.gapCount)
+}
+
+data class PostponementSummary(
+    /** 미룬 날 수. 같은 날 여러 번 미루면 한 번으로 본다. */
+    val postponeCount: Int,
+    /** 같은 기간에 완료한 날 수. */
+    val completionCount: Int,
+    val frequent: Boolean,
+    /** 자주 미룰 때 제안하는 주기(일). 완료 기록으로 만든 주기 제안이 있으면 그쪽을 따르고 null이다. */
+    val suggestedCycleDays: Int?,
+)
+
+/**
+ * 최근에 미룬 기록을 센다. 완료한 날보다 적게 미뤘으면 자주 미루는 일로 보지 않는다.
+ * 제안하는 주기는 지금 주기에 한 번 완료할 때까지 미룬 일수의 중앙값을 더한 값이고, 지금 주기의 두 배를 넘지 않는다.
+ * 회원이 주기를 정하거나 제안에 답하면 그 뒤 기록만 센다.
+ */
+fun summarizePostponements(
+    pattern: ActivityPattern,
+    postponements: List<ActivityPostponement>,
+    completedAtList: List<Instant>,
+    now: Instant,
+    zone: ZoneId,
+): PostponementSummary {
+    val since =
+        listOfNotNull(
+            now.minus(POSTPONEMENT_WINDOW_DAYS, ChronoUnit.DAYS),
+            pattern.cycleDecidedAt,
+            // 완료 기록은 최근 것만 읽으므로 그보다 앞서 미룬 기록과는 견줄 수 없다.
+            completedAtList.minOrNull()?.takeIf { completedAtList.size >= ESTIMATION_WINDOW },
+        ).max()
+    val postponed = postponements.filter { it.postponedAt >= since }
+    val completed = completedAtList.filter { it >= since }
+    val postponeCount = postponed.distinctBy { it.postponedAt.atZone(zone).toLocalDate() }.size
+    val completionCount = completed.distinctBy { it.atZone(zone).toLocalDate() }.size
+    val frequent = postponeCount >= MIN_POSTPONE_COUNT && postponeCount >= completionCount
+    val current = pattern.cycleDays?.takeIf { frequent && pattern.source == CycleSource.OBSERVED }
+    return PostponementSummary(
+        postponeCount = postponeCount,
+        completionCount = completionCount,
+        frequent = frequent,
+        suggestedCycleDays =
+            current?.takeIf { suggestCycle(pattern, completedAtList, zone) == null }?.let {
+                val delays = postponed.groupBy { item -> completed.count { done -> done <= item.postponedAt } }.values
+                it + median(delays.map { round -> round.sumOf(ActivityPostponement::days).toDouble() }).roundToInt().coerceIn(1, it)
+            },
+    )
 }
 
 private fun median(values: List<Double>): Double {

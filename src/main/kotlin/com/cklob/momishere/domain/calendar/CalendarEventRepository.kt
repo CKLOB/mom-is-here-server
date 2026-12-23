@@ -1,6 +1,7 @@
 package com.cklob.momishere.domain.calendar
 
 import org.springframework.data.jpa.repository.JpaRepository
+import org.springframework.data.jpa.repository.Query
 import org.springframework.transaction.annotation.Transactional
 import java.time.Instant
 
@@ -18,6 +19,13 @@ interface CalendarEventRepository : JpaRepository<CalendarEvent, Long> {
         startAtFrom: Instant,
         startAtToExclusive: Instant,
     ): List<CalendarEvent>
+
+    @Query("SELECT e.startAt FROM CalendarEvent e WHERE e.memberId = :memberId AND e.startAt >= :from AND e.startAt < :toExclusive")
+    fun findStartTimes(
+        memberId: Long,
+        from: Instant,
+        toExclusive: Instant,
+    ): List<Instant>
 
     fun findByIdAndMemberId(
         id: Long,
