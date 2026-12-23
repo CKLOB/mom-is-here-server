@@ -1,5 +1,6 @@
 package com.cklob.momishere.domain.checkincall
 
+import com.cklob.momishere.domain.auth.MemberLanguage
 import com.cklob.momishere.domain.notification.isWithinQuietHours
 import com.cklob.momishere.global.exception.ExpectedException
 import org.springframework.http.HttpStatus
@@ -77,3 +78,10 @@ fun isCheckInCallDue(
     val targetTime = scheduledTimeFor(setting.memberId, today, setting.preferredWindowStart, setting.preferredWindowEnd)
     return !nowTime.isBefore(targetTime) && nowTime.isBefore(setting.preferredWindowEnd)
 }
+
+fun missedCallMessage(language: MemberLanguage): String =
+    when (language) {
+        MemberLanguage.KO -> "안부 전화를 놓쳤어요. 이야기하고 싶을 때 엄빠 AI에게 먼저 전화해 보세요."
+        MemberLanguage.EN -> "You missed a check-in call. Call your AI parent whenever you want to talk."
+        MemberLanguage.JA -> "見守りコールに出られませんでした。話したいときにAIの親へ電話してみてください。"
+    }

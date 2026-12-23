@@ -1,5 +1,6 @@
 package com.cklob.momishere.domain.checkincall
 
+import com.cklob.momishere.domain.ai.clone.CloneResDto
 import com.cklob.momishere.domain.ai.clone.CloneService
 import com.cklob.momishere.domain.ai.clone.CloneStatus
 import com.cklob.momishere.domain.ai.clone.ListClonesReqDto
@@ -8,9 +9,13 @@ import com.cklob.momishere.domain.auth.MemberLanguage
 import com.cklob.momishere.domain.auth.MemberService
 import com.cklob.momishere.domain.notification.DeviceToken
 import com.cklob.momishere.domain.notification.DeviceTokenRepository
+import com.cklob.momishere.domain.notification.NotificationKind
+import com.cklob.momishere.domain.notification.NotificationService
 import com.cklob.momishere.domain.notification.Platform
 import com.cklob.momishere.domain.notification.PushSender
 import com.cklob.momishere.domain.notification.VoipPushSender
+import com.cklob.momishere.domain.notification.defaultNotificationTitle
+import com.cklob.momishere.domain.notification.saveThenPush
 import com.cklob.momishere.global.exception.ExpectedException
 import org.slf4j.LoggerFactory
 import org.springframework.dao.DataIntegrityViolationException
@@ -33,6 +38,7 @@ class CheckInCallServiceImpl(
     private val voipPushSender: VoipPushSender,
     private val cloneService: CloneService,
     private val memberService: MemberService,
+    private val notificationService: NotificationService,
     private val properties: CheckInCallProperties,
     private val transactionTemplate: TransactionTemplate,
 ) : CheckInCallService {
@@ -106,6 +112,10 @@ class CheckInCallServiceImpl(
                         checkInCallRepository.findTopByMemberIdOrderByScheduledAtDesc(setting.memberId)?.scheduledDate
                     }
                 if (!isCheckInCallDue(setting, now, zoneId, lastScheduledDate, alreadyCalledToday)) {
+                    return@forEach
+                }
+                // 알림 설정의 조용한 시간과 '오늘 그만'도 지킨다. 선호 시간대가 남아 있으면 끝난 뒤 건다
+                if (notificationService.isPaused(setting.memberId, now)) {
                     return@forEach
                 }
 
@@ -191,7 +201,7 @@ class CheckInCallServiceImpl(
         tokens.forEach { deviceToken ->
             when (deviceToken.platform) {
                 Platform.IOS_VOIP -> voipPushSender.sendVoip(deviceToken.token, payload, expirationEpochSeconds)
-                Platform.ANDROID -> pushSender.sendData(deviceToken.token, Platform.ANDROID, payload)
+                Platform.ANDROID -> pushSender.sendData(deviceToken.token, Platform.ANDROID, payload, ringTimeoutSeconds())
                 Platform.IOS -> Unit
             }
         }
@@ -227,19 +237,43 @@ class CheckInCallServiceImpl(
             },
         )
 
-    @Transactional
-    override fun markMissedCheckInCalls(now: Instant): Int {
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    override fun markMissedCheckInCalls(now: Instant): Int =
+        transactionTemplate.saveThenPush(notificationService) {
+            val missed = markMissed(now)
+            missed.size to
+                missed.mapNotNull {
+                    val language = memberService.findLanguage(it.memberId)
+                    notificationService.saveNotice(
+                        memberId = it.memberId,
+                        title = defaultNotificationTitle(language),
+                        body = missedCallMessage(language),
+                        kind = NotificationKind.AI,
+                    )
+                }
+        }
+
+    private fun markMissed(now: Instant): List<CheckInCall> {
         val timedOut =
             checkInCallRepository.findLockedAllByStatusAndScheduledAtLessThanEqual(CheckInCallStatus.REQUESTED, ringCutoff(now))
         timedOut.forEach { it.markMissed(now) }
         if (timedOut.isNotEmpty()) {
             log.info("Marked {} check-in calls as MISSED (timeout={}s)", timedOut.size, ringTimeoutSeconds())
         }
-        return timedOut.size
+        return timedOut
     }
 
     private fun resolveCallerName(memberId: Long): String {
         val language = memberService.findLanguage(memberId)
+        return callerNameFor(preferredClone(memberId)?.parentLabel, language)
+    }
+
+    override fun findCaller(memberId: Long): CheckInCaller {
+        val clone = preferredClone(memberId)
+        return CheckInCaller(clone?.parentLabel ?: ParentLabel.MOM, clone?.takeIf { it.status == CloneStatus.ACTIVE })
+    }
+
+    private fun preferredClone(memberId: Long): CloneResDto? {
         val childClones =
             try {
                 cloneService.list(ListClonesReqDto(memberId)).filter { it.childMemberId == memberId }
@@ -247,8 +281,7 @@ class CheckInCallServiceImpl(
                 log.warn("Failed to resolve callerName from clones for memberId={}", memberId, e)
                 emptyList()
             }
-        val preferred = childClones.firstOrNull { it.status == CloneStatus.ACTIVE } ?: childClones.firstOrNull()
-        return callerNameFor(preferred?.parentLabel, language)
+        return childClones.firstOrNull { it.status == CloneStatus.ACTIVE } ?: childClones.firstOrNull()
     }
 
     private fun findOwnedCall(

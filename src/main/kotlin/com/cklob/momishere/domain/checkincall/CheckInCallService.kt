@@ -1,5 +1,7 @@
 package com.cklob.momishere.domain.checkincall
 
+import com.cklob.momishere.domain.ai.clone.CloneResDto
+import com.cklob.momishere.domain.ai.clone.ParentLabel
 import java.time.Clock
 import java.time.Instant
 
@@ -35,4 +37,13 @@ interface CheckInCallService {
 
     /** 응답 대기 시간이 지난 요청을 MISSED로 전환하고, 전환 건수를 반환한다. */
     fun markMissedCheckInCalls(now: Instant = Instant.now()): Int
+
+    /** 안부 전화를 건 사람. 전화가 울릴 때 보인 호칭과 받은 뒤 말하는 AI를 맞춘다. */
+    fun findCaller(memberId: Long): CheckInCaller
 }
+
+/** clone은 활성 클론일 때만 있다. */
+data class CheckInCaller(
+    val parentLabel: ParentLabel,
+    val clone: CloneResDto?,
+)
