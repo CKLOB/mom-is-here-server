@@ -38,7 +38,7 @@ interface FamilyRecipeService {
         recipeId: Long,
     )
 
-    /** [version]은 승인하는 사람이 본 내용의 버전이다. 지금 내용과 다르면 409다. 보내지 않는 옛 앱은 확인 없이 승인한다. */
+    /** [version]은 승인하는 사람이 본 내용의 버전이다. 지금 내용과 다르면 409다. 없으면 1로 봐서, 보내지 않는 옛 앱은 고치지 않은 레시피만 승인할 수 있다. */
     fun approve(
         memberId: Long,
         recipeId: Long,

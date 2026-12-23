@@ -223,7 +223,8 @@ class FamilyRecipeServiceImpl(
         val recipe = familyRecipeRepository.findLockedById(recipeId) ?: throw notFound()
         val connections = familyConnections(memberId)
         requireReviewable(memberId, recipe.authorMemberId, connections.map { it.counterpartMemberId }, recipe.status)
-        if (version != null && version != recipe.version) {
+        // 버전을 보내지 않는 앱은 고치지 않은 레시피(버전 1)만 처리할 수 있다. 고친 레시피를 못 본 채 승인하는 일을 막는다.
+        if ((version ?: 1) != recipe.version) {
             throw ExpectedException("그사이 레시피가 바뀌었습니다. 내용을 다시 확인해 주세요.", HttpStatus.CONFLICT)
         }
         val parentMemberId = connections.first { it.counterpartMemberId == recipe.authorMemberId }.parentMemberId

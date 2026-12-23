@@ -199,11 +199,19 @@ class FamilyRecipeServiceImplTest {
     }
 
     @Test
-    fun `버전을 보내지 않는 옛 앱도 그대로 승인할 수 있다`() {
+    fun `버전을 보내지 않으면 고치지 않은 레시피만 승인하거나 거절할 수 있다`() {
         connect(2L, 1L to RelationType.PARENT)
-        given(recipes.findLockedById(7L)).willReturn(recipe().apply { version = 5 })
+        val changed = recipe().apply { version = 2 }
+        given(recipes.findLockedById(7L)).willReturn(changed)
 
+        assertEquals(HttpStatus.CONFLICT, assertFailsWith<ExpectedException> { service.approve(2L, 7L) }.status)
+        assertEquals(HttpStatus.CONFLICT, assertFailsWith<ExpectedException> { service.reject(2L, 7L) }.status)
+        assertEquals(ApprovalStatus.PENDING, changed.status)
+
+        given(recipes.findLockedById(7L)).willReturn(recipe())
         assertEquals(ApprovalStatus.APPROVED, service.approve(2L, 7L).status)
+        given(recipes.findLockedById(7L)).willReturn(recipe())
+        assertEquals(ApprovalStatus.REJECTED, service.reject(2L, 7L).status)
     }
 
     @Test

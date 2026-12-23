@@ -88,6 +88,6 @@ class FamilyRecipeController(
     ): FamilyRecipeResDto = familyRecipeService.reject(memberId, recipeId, version)
 
     private companion object {
-        const val VERSION_DESCRIPTION = "화면에 보여준 레시피의 version입니다. 비우면 확인하지 않습니다."
+        const val VERSION_DESCRIPTION = "화면에 보여준 레시피의 version입니다. 비우면 1로 봅니다."
     }
 }
