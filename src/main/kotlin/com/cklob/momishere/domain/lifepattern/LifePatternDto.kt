@@ -18,6 +18,12 @@ data class AcceptBusyDayReqDto(
     val routineId: Long?,
 )
 
+data class AnswerRepurchaseReqDto(
+    @Schema(description = "회원이 본 다시 살 때 제안의 purchaseId입니다.")
+    @field:NotNull(message = "purchaseId는 필수입니다.")
+    val purchaseId: Long?,
+)
+
 enum class AnalysisStatus {
     READY,
 
@@ -45,6 +51,9 @@ enum class LifeSuggestionType {
 
     /** 자주 미루는 일의 주기를 늘리자는 제안 */
     POSTPONE,
+
+    /** 구매 간격으로 보아 다시 살 때가 된 물품을 장보기에 담자는 제안 */
+    REPURCHASE,
 }
 
 data class LifePatternResDto(
@@ -115,16 +124,22 @@ data class BusyDayResDto(
 
 data class LifeSuggestionResDto(
     val type: LifeSuggestionType,
-    val routineId: Long,
-    val routineName: String,
+    @Schema(description = "제안한 루틴입니다. REPURCHASE면 null입니다.")
+    val routineId: Long? = null,
+    @Schema(description = "REPURCHASE면 null입니다.")
+    val routineName: String? = null,
     @Schema(description = "제안 문구입니다.")
     val message: String,
     @Schema(description = "제안한 이유입니다.")
     val reason: String,
-    @Schema(description = "근거로 쓴 기록 수입니다. BUSY_DAY는 내일 일정 수, CYCLE은 완료 횟수, POSTPONE은 미룬 날 수입니다.")
+    @Schema(description = "근거로 쓴 기록 수입니다. BUSY_DAY는 내일 일정 수, CYCLE은 완료 횟수, POSTPONE은 미룬 날 수, REPURCHASE는 산 날 수입니다.")
     val recordCount: Int,
-    @Schema(description = "BUSY_DAY면 null입니다.")
+    @Schema(description = "CYCLE과 POSTPONE에만 있습니다.")
     val currentCycleDays: Int? = null,
-    @Schema(description = "주기 제안을 수락할 때 cycleDays로 그대로 보냅니다. BUSY_DAY면 null입니다.")
+    @Schema(description = "주기 제안을 수락할 때 cycleDays로 그대로 보냅니다. CYCLE과 POSTPONE에만 있습니다.")
     val suggestedCycleDays: Int? = null,
+    @Schema(description = "제안에 답할 때 그대로 보냅니다. REPURCHASE에만 있습니다.")
+    val purchaseId: Long? = null,
+    @Schema(description = "다시 살 물품 이름입니다. REPURCHASE에만 있습니다.")
+    val itemName: String? = null,
 )

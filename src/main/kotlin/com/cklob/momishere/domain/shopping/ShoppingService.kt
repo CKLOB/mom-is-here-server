@@ -64,4 +64,19 @@ interface ShoppingService {
     )
 
     fun listPantrySuggestions(memberId: Long): List<PantrySuggestionResDto>
+
+    /** 구매 간격으로 보아 다시 살 때가 된 물품을 근거가 많은 순서로 찾는다. 장보기 목록이나 보유 물품에 있으면 뺀다. */
+    fun listRepurchaseCandidates(memberId: Long): List<RepurchaseCandidate>
+
+    /** 다시 살 때가 된 물품을 장보기 목록에 담는다. 오늘 이미 답한 구매면 아무것도 바꾸지 않고, 지금 후보가 아니면 409다. */
+    fun acceptRepurchase(
+        memberId: Long,
+        purchaseId: Long,
+    )
+
+    /** 담지 않고 한동안 다시 제안하지 않는다. 지금 후보가 아니면 아무것도 바꾸지 않는다. */
+    fun rejectRepurchase(
+        memberId: Long,
+        purchaseId: Long,
+    )
 }

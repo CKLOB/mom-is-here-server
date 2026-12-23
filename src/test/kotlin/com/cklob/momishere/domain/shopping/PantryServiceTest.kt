@@ -39,7 +39,9 @@ class PantryServiceTest {
                     when (it.method.name) {
                         "findById" -> Optional.ofNullable(items[it.getArgument<Long>(0)])
                         "findAllByMemberId" -> items.values.filter { item -> item.memberId == it.getArgument<Long>(0) }
-                        "save" -> it.getArgument<ShoppingItem>(0)
+                        "findAllByMemberIdAndCheckedFalse" ->
+                            items.values.filter { item -> item.memberId == it.getArgument<Long>(0) && !item.checked }
+                        "save" -> saveItem(it.getArgument(0))
                         "delete" -> items.remove(it.getArgument<ShoppingItem>(0).id).let { null }
                         else -> null
                     }
@@ -61,6 +63,11 @@ class PantryServiceTest {
                             purchases.values.lastOrNull { purchase -> purchase.shoppingItemId == it.getArgument<Long>(0) }
                         "findAllByMemberIdAndCategory" ->
                             purchases.values.filter { purchase -> purchase.category == it.getArgument<ItemCategory>(1) }
+                        "findAllByMemberIdAndPurchasedAtGreaterThanEqual" ->
+                            purchases.values.filter { purchase ->
+                                purchase.memberId == it.getArgument<Long>(0) && purchase.purchasedAt >= it.getArgument<Instant>(1)
+                            }
+                        "findById" -> Optional.ofNullable(purchases[it.getArgument<Long>(0)])
                         "save" -> savePurchase(it.getArgument(0))
                         "delete" -> purchases.remove(it.getArgument<Purchase>(0).id).let { null }
                         else -> null
@@ -68,6 +75,14 @@ class PantryServiceTest {
                 },
             clock = clock,
         )
+
+    private fun saveItem(item: ShoppingItem): ShoppingItem {
+        if (item.id != null) return item
+        val id = (items.keys.maxOrNull() ?: 0) + 1
+        val saved = with(item) { ShoppingItem(memberId, name, quantity, checked, source, sourceName, createdAt, category, id) }
+        items[id] = saved
+        return saved
+    }
 
     private fun saveOwned(item: OwnedItem): OwnedItem {
         val id = item.id ?: ((owned.keys.maxOrNull() ?: 0) + 1)
@@ -77,9 +92,11 @@ class PantryServiceTest {
     }
 
     private fun savePurchase(purchase: Purchase): Purchase {
-        val id = (purchases.keys.maxOrNull() ?: 0) + 1
+        val id = purchase.id ?: ((purchases.keys.maxOrNull() ?: 0) + 1)
         val saved =
-            with(purchase) { Purchase(memberId, shoppingItemId, ownedItemId, name, quantity, category, purchasedAt, id) }
+            with(
+                purchase,
+            ) { Purchase(memberId, shoppingItemId, ownedItemId, name, quantity, category, purchasedAt, repurchaseAnsweredOn, id) }
         purchases[id] = saved
         return saved
     }
@@ -217,6 +234,80 @@ class PantryServiceTest {
         assertEquals(0, owned.size)
         assertNull(items.getValue(1).category)
     }
+
+    @Test
+    fun `다시 살 때가 된 물품을 두 번 수락해도 장보기에 한 번만 담는다`() {
+        val purchaseId = buyEveryTenDays("우리집 휴지", category = ItemCategory.HOUSEHOLD)
+        assertEquals(
+            listOf(RepurchaseCandidate(purchaseId, "우리집 휴지", purchaseCount = 4, cycleDays = 10, daysSincePurchase = 12)),
+            service.listRepurchaseCandidates(MEMBER_ID),
+        )
+
+        repeat(2) { service.acceptRepurchase(MEMBER_ID, purchaseId) }
+
+        val added = items.values.single()
+        assertEquals(
+            listOf("우리집 휴지", null, false, ItemCategory.HOUSEHOLD),
+            listOf(added.name, added.quantity, added.checked, added.category),
+        )
+        assertEquals(emptyList(), service.listRepurchaseCandidates(MEMBER_ID))
+
+        // 담은 항목을 지워도 답한 제안이라 바로 다시 묻지 않는다.
+        service.deleteItem(MEMBER_ID, requireNotNull(added.id))
+        assertEquals(emptyList(), service.listRepurchaseCandidates(MEMBER_ID))
+    }
+
+    @Test
+    fun `거절하면 담지 않고 구매 간격만큼 지난 뒤에 다시 제안한다`() {
+        val purchaseId = buyEveryTenDays("휴지")
+
+        service.rejectRepurchase(MEMBER_ID, purchaseId)
+
+        assertEquals(0, items.size)
+        now += Duration.ofDays(9)
+        assertEquals(emptyList(), service.listRepurchaseCandidates(MEMBER_ID))
+        assertEquals(HttpStatus.CONFLICT, assertFailsWith<ExpectedException> { service.acceptRepurchase(MEMBER_ID, purchaseId) }.status)
+        now += Duration.ofDays(1)
+        assertEquals(listOf("휴지"), service.listRepurchaseCandidates(MEMBER_ID).map { it.name })
+    }
+
+    @Test
+    fun `이미 장보기 목록이나 보유 물품에 있으면 다시 사자고 하지 않는다`() {
+        val milk = buyEveryTenDays("Milk")
+        buyEveryTenDays("휴지")
+        saveOwned(OwnedItem(MEMBER_ID, " milk "))
+        item(1, "휴지 ")
+
+        assertEquals(emptyList(), service.listRepurchaseCandidates(MEMBER_ID))
+        assertEquals(HttpStatus.CONFLICT, assertFailsWith<ExpectedException> { service.acceptRepurchase(MEMBER_ID, milk) }.status)
+
+        // 산 항목은 목록에 남아 있어도 살 것이 아니다.
+        items.getValue(1).checked = true
+        assertEquals(listOf("휴지"), service.listRepurchaseCandidates(MEMBER_ID).map { it.name })
+    }
+
+    @Test
+    fun `다른 회원의 구매 기록은 쓰지 않고 답할 수도 없다`() {
+        val purchaseId = buyEveryTenDays("휴지", memberId = 2L)
+
+        assertEquals(emptyList(), service.listRepurchaseCandidates(MEMBER_ID))
+        assertEquals(HttpStatus.CONFLICT, assertFailsWith<ExpectedException> { service.acceptRepurchase(MEMBER_ID, purchaseId) }.status)
+        service.rejectRepurchase(MEMBER_ID, purchaseId)
+
+        assertEquals(0, items.size)
+        assertNull(purchases.getValue(purchaseId).repurchaseAnsweredOn)
+    }
+
+    /** 10일마다 네 번 샀고 마지막으로 산 지 12일 됐다. 마지막 구매의 ID를 돌려준다. */
+    private fun buyEveryTenDays(
+        name: String,
+        memberId: Long = MEMBER_ID,
+        category: ItemCategory = guessItemCategory(name),
+    ): Long =
+        listOf(42L, 32L, 22L, 12L)
+            .map { savePurchase(Purchase(memberId, null, null, name, "1개", category, now.minus(Duration.ofDays(it)))) }
+            .last()
+            .let { requireNotNull(it.id) }
 
     private companion object {
         const val MEMBER_ID = 1L

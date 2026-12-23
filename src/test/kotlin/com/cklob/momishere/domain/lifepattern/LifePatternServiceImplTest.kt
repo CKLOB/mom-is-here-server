@@ -19,6 +19,8 @@ import com.cklob.momishere.domain.routine.RoutineServiceImpl
 import com.cklob.momishere.domain.routine.RoutineTask
 import com.cklob.momishere.domain.routine.RoutineTaskRepository
 import com.cklob.momishere.domain.routine.activityKeyFor
+import com.cklob.momishere.domain.shopping.RepurchaseCandidate
+import com.cklob.momishere.domain.shopping.ShoppingService
 import com.cklob.momishere.global.exception.ExpectedException
 import org.mockito.BDDMockito.given
 import org.mockito.Mockito.any
@@ -57,11 +59,20 @@ class LifePatternServiceImplTest {
     private val settingRepository = mock(PatternAnalysisSettingRepository::class.java)
     private val calendarService = mock(CalendarService::class.java)
     private val memberService = mock(MemberService::class.java)
+    private val shoppingService = mock(ShoppingService::class.java)
     private val patternService =
         PatternServiceImpl(patternRepository, completionRepository, postponementRepository, settingRepository, clock)
     private val routineService = RoutineServiceImpl(routineRepository, patternService)
     private val service =
-        LifePatternServiceImpl(routineService, patternService, calendarService, memberService, settingRepository, clock)
+        LifePatternServiceImpl(
+            routineService,
+            patternService,
+            calendarService,
+            memberService,
+            shoppingService,
+            settingRepository,
+            clock,
+        )
 
     private val routines = mutableListOf<RoutineTask>()
     private val patterns = mutableListOf<ActivityPattern>()
@@ -293,12 +304,14 @@ class LifePatternServiceImplTest {
     }
 
     @Test
-    fun `분석을 껐으면 일정과 루틴을 읽지 않는다`() {
+    fun `분석을 껐으면 일정과 루틴, 구매 기록을 읽지 않고 다시 살 때 제안에도 답하지 않는다`() {
         settings[MEMBER_ID] = PatternAnalysisSetting(MEMBER_ID, enabled = false)
 
         service.getLifePattern(MEMBER_ID)
 
-        verifyNoInteractions(calendarService, routineRepository)
+        assertStatus(HttpStatus.CONFLICT) { service.acceptRepurchase(MEMBER_ID, 7L) }
+        assertEquals(LifePatternResDto(enabled = false), service.rejectRepurchase(MEMBER_ID, 7L))
+        verifyNoInteractions(calendarService, routineRepository, shoppingService)
     }
 
     @Test
@@ -312,6 +325,29 @@ class LifePatternServiceImplTest {
         assertStatus(HttpStatus.CONFLICT) { service.acceptBusyDay(OTHER_MEMBER_ID, 2L) }
         assertStatus(HttpStatus.FORBIDDEN) { routineService.advanceRoutine(OTHER_MEMBER_ID, 2L, 1) }
         assertEquals(at("2026-12-24T09:00"), patterns.single().nextDueAt)
+    }
+
+    @Test
+    fun `다시 살 때는 다른 제안이 없을 때만 근거 수와 함께 하나만 제안한다`() {
+        given(shoppingService.listRepurchaseCandidates(MEMBER_ID)).willReturn(
+            listOf(RepurchaseCandidate(7L, "휴지", 5, 28, 30), RepurchaseCandidate(8L, "세제", 4, 60, 70)),
+        )
+
+        assertEquals(
+            LifeSuggestionResDto(
+                type = LifeSuggestionType.REPURCHASE,
+                message = "휴지, 산 지 30일 됐어요. 장보기에 넣을까요?",
+                reason = "최근 구매 5번 기준이에요. 보통 28일마다 샀어요.",
+                recordCount = 5,
+                purchaseId = 7L,
+                itemName = "휴지",
+            ),
+            service.getLifePattern(MEMBER_ID).suggestion,
+        )
+
+        givenRoutine(1L, "청소", cycleDays = 7)
+        postponeOn(1L, "2026-12-01T09:00", "2026-12-09T09:00", "2026-12-17T09:00")
+        assertEquals(LifeSuggestionType.POSTPONE, service.getLifePattern(MEMBER_ID).suggestion?.type)
     }
 
     private fun givenRoutine(
