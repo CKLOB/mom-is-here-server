@@ -91,6 +91,7 @@ class FridgeServiceImpl(
         memberId: Long,
         ingredients: List<String>,
         excludeTitles: List<String>,
+        maxCookMinutes: Int?,
     ): List<RecipeRecommendationResDto> {
         requireTexts("ingredients", ingredients, MAX_INGREDIENT_NAME_LENGTH)
         requireTexts("excludeTitles", excludeTitles, MAX_EXCLUDE_TITLE_LENGTH)
@@ -111,12 +112,13 @@ class FridgeServiceImpl(
                     .post()
                     .uri("/v1/recipes")
                     .contentType(MediaType.APPLICATION_JSON)
-                    .body(withLanguage(toAiRecipeRequest(ingredients, familyRecipes), language))
+                    .body(withLanguage(toAiRecipeRequest(ingredients, familyRecipes, excludeTitles, maxCookMinutes), language))
                     .retrieve()
                     .body(RecipeResponse::class.java)
             } ?: throw aiServiceClient.failed()
-        // AI 계약에 제외 조건이 없어 일반 요리는 받은 뒤에 뺀다.
-        return toRecommendations(response.dishes.filterNot { isExcludedDish(it.name, excludeTitles) }, familyRecipes)
+        // AI가 옛 버전이면 두 조건을 무시하므로 받은 뒤에도 뺀다.
+        val dishes = response.dishes.filter { !isExcludedDish(it.name, excludeTitles) && fitsCookTime(it, maxCookMinutes) }
+        return toRecommendations(dishes, familyRecipes)
     }
 
     private fun findOwnedScan(
