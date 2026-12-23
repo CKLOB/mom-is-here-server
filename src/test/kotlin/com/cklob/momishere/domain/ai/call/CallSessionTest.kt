@@ -16,6 +16,16 @@ import kotlin.test.assertNull
 
 class CallSessionTest {
     @Test
+    fun `남성 호칭 페르소나는 아빠 음성, 나머지는 요청한 음성으로 말한다`() {
+        listOf("아빠", "할아버지", "오빠", "형", "큰형", "외삼촌", "Dad", "Grandpa", "Grandfather", "お父さん", "おじいちゃん", "お兄さん").forEach {
+            assertEquals(CallPersona.DAD, callPersonaFor(it, CallPersona.MOM), it)
+        }
+        listOf("엄마", "할머니", "언니", "이모", "형수", "Mom", "Grandma", "お母さん", "おばあちゃん").forEach {
+            assertEquals(CallPersona.MOM, callPersonaFor(it, CallPersona.MOM), it)
+        }
+    }
+
+    @Test
     fun `승인한 프로필을 카테고리별로 AI 서비스 프로필로 바꾸고 인용은 원문만 담는다`() {
         val items =
             listOf(

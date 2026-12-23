@@ -149,4 +149,5 @@
 - 요청 본문(`StartAiCallBodyReqDto`)에 선택 필드 `personaId: Long?`을 추가한다.
 - `personaId`가 주어졌는데 본인 소유가 아니거나 존재하지 않으면 `404 Not Found`를 반환한다.
 - 페르소나에 `tonePreset`이 설정되어 있으면 `CallContext.style`로 사용한다.
+- 기본 음성은 `relationLabel`로 고른다. 아빠·할아버지·오빠처럼 남성 호칭이면 요청의 `persona`와 상관없이 아빠 음성을 쓰고, 나머지는 요청의 `persona`를 따른다.
 - 통화 맥락 JSON(`CallContext`, `parentProfile`과 같은 레벨)에 동일한 `customPersona` 객체를 포함한다. `CallTicketIssuer`가 직렬화한 `context` 문자열의 SHA-256이 티켓 `ctxHash`에 자동으로 반영된다.

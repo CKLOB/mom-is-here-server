@@ -1,5 +1,7 @@
 package com.cklob.momishere.domain.ai.clone
 
+import com.cklob.momishere.domain.auth.MemberLanguage
+import com.cklob.momishere.domain.auth.MemberService
 import com.cklob.momishere.domain.auth.MemberWithdrawnEvent
 import com.cklob.momishere.domain.connect.ConnectService
 import com.cklob.momishere.domain.connect.ConnectionDeletedEvent
@@ -7,6 +9,10 @@ import com.cklob.momishere.domain.connect.RelationType
 import com.cklob.momishere.domain.connect.isCounterpartParent
 import com.cklob.momishere.domain.consent.ConsentService
 import com.cklob.momishere.domain.consent.ConsentType
+import com.cklob.momishere.domain.notification.NotificationKind
+import com.cklob.momishere.domain.notification.NotificationService
+import com.cklob.momishere.domain.notification.PushMessage
+import com.cklob.momishere.domain.notification.defaultNotificationTitle
 import com.cklob.momishere.global.ai.AiServiceClient
 import com.cklob.momishere.global.ai.client.apis.CloneApi
 import com.cklob.momishere.global.ai.client.models.ProfileDraftRequest
@@ -28,9 +34,35 @@ class CloneServiceImpl(
     private val consentService: ConsentService,
     private val aiServiceClient: AiServiceClient,
     private val transactionTemplate: TransactionTemplate,
+    private val notificationService: NotificationService,
+    private val memberService: MemberService,
 ) : CloneService {
-    @Transactional
-    override fun request(reqDto: RequestCloneReqDto): CloneResDto {
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    override fun request(reqDto: RequestCloneReqDto): CloneResDto = saveThenPush { saveRequest(reqDto) }
+
+    /** 상태 변경과 알림 이력을 함께 커밋한 뒤 트랜잭션 밖에서 푸시한다. 저장이 실패하면 푸시하지 않는다. */
+    private fun <T : Any> saveThenPush(save: () -> Pair<T, PushMessage?>): T {
+        val (res, push) = requireNotNull(transactionTemplate.execute { save() })
+        push?.let(notificationService::sendPush)
+        return res
+    }
+
+    // 앱은 `/family`를 가족 탭으로 연다. 부모는 거기 배너로 동의·인터뷰 화면에 들어간다.
+    private fun saveNotice(
+        memberId: Long,
+        body: (MemberLanguage) -> String,
+    ): PushMessage? {
+        val language = memberService.findLanguage(memberId)
+        return notificationService.saveNotice(
+            memberId = memberId,
+            title = defaultNotificationTitle(language),
+            body = body(language),
+            kind = NotificationKind.FAMILY,
+            deepLink = "/family",
+        )
+    }
+
+    private fun saveRequest(reqDto: RequestCloneReqDto): Pair<CloneResDto, PushMessage?> {
         consentService.requireAgreed(reqDto.childId, ConsentType.CLONE)
         val connection =
             connectService.listConnections(reqDto.childId).find { it.id == reqDto.connectionId }
@@ -42,10 +74,12 @@ class CloneServiceImpl(
         if (parentCloneRepository.existsByChildIdAndParentIdAndStatusNot(reqDto.childId, parentId, CloneStatus.RELEASED)) {
             throw ExpectedException("이미 진행 중인 클론이 있습니다.", HttpStatus.CONFLICT)
         }
-        return parentCloneRepository
-            .save(
-                ParentClone(childId = reqDto.childId, parentId = parentId, parentLabel = reqDto.parentLabel),
-            ).toResDto()
+        val clone =
+            parentCloneRepository
+                .save(
+                    ParentClone(childId = reqDto.childId, parentId = parentId, parentLabel = reqDto.parentLabel),
+                ).toResDto()
+        return clone to saveNotice(parentId, ::cloneRequestedMessage)
     }
 
     override fun list(reqDto: ListClonesReqDto): List<CloneResDto> =
@@ -114,14 +148,16 @@ class CloneServiceImpl(
 
     override fun getProfile(reqDto: CloneTargetReqDto): CloneProfileResDto = findAsParent(reqDto).toProfileResDto()
 
-    @Transactional
-    override fun approve(reqDto: ApproveProfileReqDto): CloneProfileResDto {
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    override fun approve(reqDto: ApproveProfileReqDto): CloneProfileResDto = saveThenPush { saveApproval(reqDto) }
+
+    private fun saveApproval(reqDto: ApproveProfileReqDto): Pair<CloneProfileResDto, PushMessage?> {
         val clone = findAsParent(CloneTargetReqDto(reqDto.memberId, reqDto.cloneId))
         val approved = selectApprovedItems(clone.draftProfile, reqDto.itemIds)
         clone.apply(CloneAction.APPROVE)
         clone.approvedProfile = approved
         clone.draftProfile = emptyList()
-        return clone.toProfileResDto()
+        return clone.toProfileResDto() to saveNotice(clone.childId, ::cloneApprovedMessage)
     }
 
     @Transactional

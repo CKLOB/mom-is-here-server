@@ -1,5 +1,6 @@
 package com.cklob.momishere.domain.ai.clone
 
+import com.cklob.momishere.domain.auth.MemberLanguage
 import com.cklob.momishere.global.ai.client.models.InterviewTurn
 import com.cklob.momishere.global.ai.client.models.ParentProfile
 import com.cklob.momishere.global.ai.client.models.ParentProfileItem
@@ -46,6 +47,11 @@ val INTERVIEW_QUESTIONS =
         InterviewQuestion(4, ProfileCategory.ADVICE, "자녀가 아프거나 힘들 때 해 주고 싶은 조언은 무엇인가요?"),
         InterviewQuestion(5, ProfileCategory.EXPRESSION, "자녀에게 자주 하는 말이나 잔소리가 있나요?"),
         InterviewQuestion(6, ProfileCategory.EXPRESSION, "자녀를 칭찬하거나 응원할 때 어떻게 말하나요?"),
+        // 말투는 설명보다 실제로 하는 말에서 드러나므로 상황을 주고 그대로 적게 한다.
+        InterviewQuestion(7, ProfileCategory.EXPRESSION, "자녀를 평소에 어떻게 부르나요? 전화를 받을 때와 끊을 때 하는 말도 그대로 적어 주세요."),
+        InterviewQuestion(8, ProfileCategory.EXPRESSION, "자녀가 밥을 안 먹었다고 하면 뭐라고 하나요? 평소 말투 그대로 적어 주세요."),
+        InterviewQuestion(9, ProfileCategory.EXPRESSION, "자녀가 힘들다고 전화하면 뭐라고 하나요? 평소 말투 그대로 적어 주세요."),
+        InterviewQuestion(10, ProfileCategory.EXPRESSION, "자녀가 할 일을 깜빡했을 때 뭐라고 하나요? 평소 말투 그대로 적어 주세요."),
     )
 
 fun findInterviewQuestion(no: Int): InterviewQuestion =
@@ -136,3 +142,17 @@ fun selectApprovedItems(
     }
     return draft.filter { it.id in itemIds }
 }
+
+fun cloneRequestedMessage(language: MemberLanguage): String =
+    when (language) {
+        MemberLanguage.KO -> "자녀가 부모 AI 클론을 요청했어요. 부모님 화면에서 확인해 주세요."
+        MemberLanguage.EN -> "Your child asked to make a parent AI clone. Please check your parent screen."
+        MemberLanguage.JA -> "お子さんから親のAIクローンのリクエストが届きました。親の画面で確認してください。"
+    }
+
+fun cloneApprovedMessage(language: MemberLanguage): String =
+    when (language) {
+        MemberLanguage.KO -> "부모님이 AI 클론을 승인했어요. 이제 대화하고 통화할 수 있어요."
+        MemberLanguage.EN -> "Your parent approved the AI clone. You can chat and call now."
+        MemberLanguage.JA -> "親がAIクローンを承認しました。もう会話や通話ができます。"
+    }
