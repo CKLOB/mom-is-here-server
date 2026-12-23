@@ -6,6 +6,9 @@ import com.cklob.momishere.domain.ai.AiStyleService
 import com.cklob.momishere.domain.ai.GetAiStyleReqDto
 import com.cklob.momishere.domain.auth.MemberLanguage
 import com.cklob.momishere.domain.auth.MemberService
+import com.cklob.momishere.domain.routine.RoutineCategory
+import com.cklob.momishere.domain.routine.RoutineTask
+import com.cklob.momishere.domain.routine.RoutineTaskRepository
 import com.cklob.momishere.global.InMemoryTransactionManager
 import com.cklob.momishere.global.TxState
 import com.cklob.momishere.global.ai.AiServiceClient
@@ -62,6 +65,7 @@ class NotificationServiceImplTest {
             }
         }
     private val pushSender = mock(PushSender::class.java)
+    private val routineTaskRepository = mock(RoutineTaskRepository::class.java)
     private val styleService = mock(AiStyleService::class.java)
     private val memberService =
         mock(MemberService::class.java).apply {
@@ -82,6 +86,7 @@ class NotificationServiceImplTest {
             AiServiceClient(RestClient.builder(), AiServiceProperties()),
             properties,
             TransactionTemplate(InMemoryTransactionManager()),
+            routineTaskRepository,
         )
 
     @Test
@@ -635,6 +640,105 @@ class NotificationServiceImplTest {
     }
 
     @Test
+    fun `루틴 잔소리는 ROUTINE 키를 루틴 이름으로 바꿔 기본 문구와 푸시에 쓴다`() {
+        givenNaggingTarget(awakeSetting(memberId = 1L))
+        given(routineTaskRepository.findByIdAndMemberId(12L, 1L)).willReturn(
+            RoutineTask(memberId = 1L, name = "빨래", category = RoutineCategory.LAUNDRY, id = 12L),
+        )
+
+        service.sendNagging(1L, "ROUTINE:12", 2)
+
+        val expectedBody = buildNaggingMessage("빨래", NotificationIntensity.MEDIUM)
+        verify(pushSender).send("t", Platform.IOS, "엄빠", expectedBody, pushData("/routines"))
+        val captor = ArgumentCaptor.forClass(NotificationHistory::class.java)
+        verify(historyRepository).save(captureHistory(captor))
+        assertEquals(expectedBody, captor.value.body)
+    }
+
+    @Test
+    fun `루틴 잔소리는 AI 요청의 task에도 루틴 이름을 넣고 내부 키는 넣지 않는다`() {
+        var capturedBody: String? = null
+        val server =
+            com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0).apply {
+                createContext("/v1/nags") { exchange ->
+                    capturedBody = exchange.requestBody.readAllBytes().decodeToString()
+                    val body = """{"text":"빨래 할 때가 됐어요."}""".toByteArray()
+                    exchange.responseHeaders.add("Content-Type", "application/json")
+                    exchange.sendResponseHeaders(200, body.size.toLong())
+                    exchange.responseBody.use { it.write(body) }
+                }
+                start()
+            }
+        try {
+            val aiClient =
+                AiServiceClient(
+                    RestClient.builder(),
+                    AiServiceProperties(baseUrl = "http://127.0.0.1:${server.address.port}", serviceToken = "svc-token"),
+                )
+            val svc =
+                NotificationServiceImpl(
+                    settingRepository,
+                    deviceTokenRepository,
+                    sentRepository,
+                    historyRepository,
+                    pushSender,
+                    styleService,
+                    memberService,
+                    aiClient,
+                    properties,
+                    TransactionTemplate(InMemoryTransactionManager()),
+                    routineTaskRepository,
+                )
+            givenNaggingTarget(awakeSetting(memberId = 1L))
+            given(routineTaskRepository.findByIdAndMemberId(12L, 1L)).willReturn(
+                RoutineTask(memberId = 1L, name = "빨래", category = RoutineCategory.LAUNDRY, id = 12L),
+            )
+
+            svc.sendNagging(1L, "ROUTINE:12", 2)
+
+            assertTrue(capturedBody!!.contains("\"task\":\"빨래\""))
+            assertFalse(capturedBody!!.contains("ROUTINE"))
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun `루틴을 찾지 못하거나 id를 읽을 수 없으면 잔소리를 보내지 않고 기록도 남기지 않는다`() {
+        val activityKeys =
+            listOf(
+                "ROUTINE:12", // 삭제됐거나 존재하지 않는 루틴
+                "ROUTINE:notanumber", // id를 숫자로 읽을 수 없는 키
+            )
+
+        activityKeys.forEach { activityKey ->
+            givenNaggingTarget(awakeSetting(memberId = 1L))
+
+            service.sendNagging(1L, activityKey, 2)
+
+            verifyNoInteractions(styleService)
+            verify(historyRepository, never()).save(anyHistory())
+            verify(sentRepository, never()).save(anySent())
+            verifyNoInteractions(pushSender)
+        }
+    }
+
+    @Test
+    fun `다른 회원 소유 루틴이면 잔소리를 보내지 않는다`() {
+        givenNaggingTarget(awakeSetting(memberId = 1L))
+        given(routineTaskRepository.findByIdAndMemberId(12L, 2L)).willReturn(
+            RoutineTask(memberId = 2L, name = "다른 사람 루틴", category = RoutineCategory.LAUNDRY, id = 12L),
+        )
+
+        service.sendNagging(1L, "ROUTINE:12", 2)
+
+        verifyNoInteractions(styleService)
+        verify(historyRepository, never()).save(anyHistory())
+        verify(sentRepository, never()).save(anySent())
+        verifyNoInteractions(pushSender)
+    }
+
+    @Test
     fun `AI 잔소리 요청 본문에 회원 language를 소문자로 포함한다`() {
         var capturedBody: String? = null
         val server =
@@ -666,6 +770,7 @@ class NotificationServiceImplTest {
                     aiClient,
                     properties,
                     TransactionTemplate(InMemoryTransactionManager()),
+                    routineTaskRepository,
                 )
             given(memberService.findLanguage(1L)).willReturn(MemberLanguage.EN)
             given(settingRepository.findByMemberId(1L)).willReturn(awakeSetting(memberId = 1L))
@@ -759,6 +864,7 @@ class NotificationServiceImplTest {
                 },
                 properties,
                 TransactionTemplate(transactionManager),
+                routineTaskRepository,
             ),
             transactionManager,
         )

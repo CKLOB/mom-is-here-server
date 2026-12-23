@@ -56,6 +56,9 @@ class KmaWeatherProvider internal constructor(
 
     private val restClient: RestClient? =
         if (properties.serviceKey.isBlank() || properties.baseUrl.isBlank()) {
+            if (properties.serviceKey.isBlank()) {
+                log.warn("WEATHER_KMA_SERVICE_KEY가 비어 있어 날씨 조회가 항상 null을 반환합니다")
+            }
             null
         } else {
             val httpClient = HttpClient.newBuilder().connectTimeout(properties.connectTimeout).build()
@@ -85,6 +88,9 @@ class KmaWeatherProvider internal constructor(
                 regionCode = regionCode,
                 summary = cached.summary,
                 temperatureCelsius = cached.temperatureCelsius,
+                precipitationProbability = cached.precipitationProbability,
+                todayMaxCelsius = cached.todayMaxCelsius,
+                todayMinCelsius = cached.todayMinCelsius,
             )
         }
 
@@ -100,6 +106,9 @@ class KmaWeatherProvider internal constructor(
             regionCode = regionCode,
             summary = parsed.summary,
             temperatureCelsius = parsed.temperatureCelsius,
+            precipitationProbability = parsed.precipitationProbability,
+            todayMaxCelsius = parsed.todayMaxCelsius,
+            todayMinCelsius = parsed.todayMinCelsius,
         )
     }
 

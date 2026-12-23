@@ -61,6 +61,27 @@
 - `GET /v1/calendar/today`는 저장된 `regionCode`에 해당하는 격자의 기상청 단기예보를 조회해 `weather` 필드로 반환한다.
 - 지원하지 않는 `regionCode`가 저장돼 있더라도 오류를 던지지 않고 `weather: null`을 반환한다.
 
+`weather` 필드 구조
+
+```json
+{
+  "regionCode": "서울 마포구",
+  "summary": "구름 많음",
+  "temperatureCelsius": 4.5,
+  "precipitationProbability": 60,
+  "todayMaxCelsius": 8.0,
+  "todayMinCelsius": -2.0
+}
+```
+
+| 필드 | 설명 |
+| ---- | ---- |
+| `precipitationProbability` | 강수확률(퍼센트). 알 수 없으면 `null` |
+| `todayMaxCelsius` | 오늘 최고기온. 기상청 발표 시각에 따라 아직 없으면 `null` |
+| `todayMinCelsius` | 오늘 최저기온. 기상청 발표 시각에 따라 아직 없으면 `null` |
+
+- 기상청 단기예보는 하루 최고·최저 기온(`TMX`·`TMN`)을 하루 한 번만 내려준다. 이른 새벽 발표 등 발표 시각에 따라 당일 최고·최저 기온 중 하나 또는 둘 다 아직 발표되지 않았을 수 있다. 이 경우 오류가 아니라 해당 필드가 `null`인 정상 응답이다.
+
 ## 3. 지원하는 `regionCode` 형식 및 범위
 
 ### 3-1. 구·군 단위 지원 범위 (총 106개 구·군)
