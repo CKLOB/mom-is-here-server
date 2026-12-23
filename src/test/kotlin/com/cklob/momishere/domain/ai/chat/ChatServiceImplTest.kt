@@ -20,6 +20,7 @@ import com.cklob.momishere.domain.connect.ConnectService
 import com.cklob.momishere.domain.consent.ConsentResDto
 import com.cklob.momishere.domain.consent.ConsentService
 import com.cklob.momishere.domain.consent.ConsentType
+import com.cklob.momishere.domain.knowhow.family.FamilyRecipeService
 import com.cklob.momishere.global.ai.AiServiceClient
 import com.cklob.momishere.global.ai.AiServiceProperties
 import com.cklob.momishere.global.ai.client.infrastructure.Serializer
@@ -60,6 +61,7 @@ class ChatServiceImplTest {
     private val connectService = mock(ConnectService::class.java)
     private val lifeContextService = mock(LifeContextService::class.java)
     private val consentService = mock(ConsentService::class.java)
+    private val familyRecipeService = mock(FamilyRecipeService::class.java)
     private val memberService =
         mock(MemberService::class.java).apply {
             given(findLanguage(anyLong())).willReturn(MemberLanguage.KO)
@@ -78,6 +80,7 @@ class ChatServiceImplTest {
             memberService = memberService,
             lifeContextService = lifeContextService,
             consentService = consentService,
+            familyRecipeService = familyRecipeService,
             aiServiceClient = AiServiceClient(RestClient.builder(), AiServiceProperties()),
             transactionTemplate = transactionTemplate,
             chatProperties = chatProperties,
@@ -659,6 +662,136 @@ class ChatServiceImplTest {
         org.mockito.Mockito.verifyNoInteractions(messageRepository)
     }
 
+    private val recipeSource = ChatSource("김치찌개", "가족 레시피", "", origin = SourceOrigin.FAMILY)
+
+    private fun question(
+        id: Long,
+        content: String,
+    ) = AiMessage(conversationId = 30L, role = ChatRole.USER, content = content, id = id)
+
+    private fun answer(
+        id: Long,
+        content: String,
+        familyItemIds: List<Long>? = emptyList(),
+        sources: List<ChatSource> = emptyList(),
+    ) = AiMessage(
+        conversationId = 30L,
+        role = ChatRole.ASSISTANT,
+        content = content,
+        sources = sources,
+        counterpart = "DEFAULT",
+        familyItemIds = familyItemIds,
+        id = id,
+    )
+
+    private fun givenUsableFamilyItems(vararg usable: Long) {
+        given(familyRecipeService.findUsableIdsForAi(eqLong(1L), anyIds())).willAnswer { call ->
+            call.getArgument<Collection<Long>>(1).filter { it in usable }.toSet()
+        }
+    }
+
+    private fun givenUntrackedAnswers(messages: List<AiMessage>) {
+        given(messageRepository.findAllByConversationIdAndRoleAndFamilyItemIdsIsNullOrderByIdAsc(30L, ChatRole.ASSISTANT)).willReturn(
+            messages.filter { it.role == ChatRole.ASSISTANT && it.familyItemIds == null }.map { answer ->
+                object : UntrackedAnswer {
+                    override val id = requireNotNull(answer.id)
+                    override val sources = answer.sources
+                }
+            },
+        )
+    }
+
+    private fun callHistoryOf(messages: List<AiMessage>): List<String> {
+        given(conversationRepository.findLatestWithClone(eqLong(1L), eqNullableLong(null), anyInstant()))
+            .willReturn(AiConversation(memberId = 1L, id = 30L))
+        given(messageRepository.findTop20ByConversationIdOrderByIdDesc(30L)).willReturn(messages.reversed().take(20))
+        givenUntrackedAnswers(messages)
+        return service.findCallHistory(FindCallHistoryReqDto(memberId = 1L, cloneId = null)).map { it.content }
+    }
+
+    @Test
+    fun `지금 쓸 수 없는 가족 팁과 레시피로 만든 답변은 채팅과 통화 이력에서 빼고 앱에는 그대로 보여 준다`() {
+        val messages =
+            listOf(
+                question(1L, "찌개 끓이는 법"),
+                answer(2L, "부모의 레시피로 한 답변", listOf(70L), listOf(recipeSource)),
+                question(3L, "두부는?"),
+                answer(4L, "앞 레시피와 팁이 섞인 답변", listOf(70L, 71L)),
+                question(5L, "수건은?"),
+                answer(6L, "다른 팁으로 한 답변", listOf(71L)),
+                question(7L, "안녕"),
+                answer(8L, "가족 지식 없는 답변"),
+            )
+        given(conversationRepository.existsByIdAndMemberId(30L, 1L)).willReturn(true)
+        given(messageRepository.findAllByConversationIdOrderByIdAsc(30L)).willReturn(messages)
+        givenUsableFamilyItems(70L, 71L)
+        val all = messages.map { it.content }
+        assertEquals(all, sendAndCaptureHistory(messages).contents)
+        assertEquals(all, callHistoryOf(messages))
+
+        givenUsableFamilyItems(71L)
+        val kept = all - listOf("부모의 레시피로 한 답변", "앞 레시피와 팁이 섞인 답변")
+        assertEquals(kept, sendAndCaptureHistory(messages).contents)
+        assertEquals(kept, callHistoryOf(messages))
+        val shown = service.queryMessages(QueryChatMessagesReqDto(1L, 30L))
+        assertEquals(all, shown.map { it.content })
+        assertEquals(listOf(recipeSource), shown[1].sources)
+    }
+
+    @Test
+    fun `답변에는 AI가 찾은 것과 서버가 넘긴 레시피와 이어받은 답변의 근거 ID를 함께 남긴다`() {
+        givenUsableFamilyItems(71L)
+        given(lifeContextService.build(1L, null, "이어서", "수건은?")).willAnswer { call ->
+            call.getArgument<MutableSet<Long>>(4) += 72L
+            // 늘 넣는 제목만으로는 근거로 보지 않는다.
+            LifeContext(recipes = listOf("잡채"), lookup = LifeLookup(recipes = listOf(LifeRecipe(title = "김밥"))))
+        }
+
+        val saved =
+            sendAndCaptureHistory(
+                listOf(
+                    question(1L, "찌개는?"),
+                    answer(2L, "뺀 답변", listOf(70L)),
+                    question(3L, "수건은?"),
+                    answer(4L, "이어받은 답변", listOf(71L)),
+                ),
+                doneSources =
+                    """[{"origin":"family","id":"73","kind":"tip","title":"팁"},{"origin":"family","id":"이상함","kind":"tip","title":"팁2"}]""",
+            ).savedAnswer
+
+        // 읽을 수 없는 ID는 없는 글(0)로 남겨 다음 이력에서 뺀다.
+        assertEquals(setOf(71L, 72L, 73L, 0L), saved.familyItemIds?.toSet())
+        assertEquals(
+            emptyList(),
+            sendAndCaptureHistory(listOf(question(1L, "찌개는?"), answer(2L, "뺀 답변", listOf(70L)))).savedAnswer.familyItemIds,
+        )
+    }
+
+    @Test
+    fun `근거 ID가 없던 옛 답변은 가족 출처가 있는 것과 그 뒤의 것을 이력에서 뺀다`() {
+        givenUsableFamilyItems(70L)
+        val filler = (1..10L).flatMap { listOf(question(it * 2 + 3, "질문 $it"), answer(it * 2 + 4, "섞인 답변 $it", null)) }
+        val old =
+            listOf(
+                question(1L, "첫 질문"),
+                answer(2L, "가족 지식 없는 옛 답변", null),
+                question(3L, "찌개는?"),
+                answer(4L, "누구의 레시피인지 모르는 답변", null, listOf(recipeSource)),
+            )
+        val new = listOf(question(30L, "새 질문"), answer(31L, "새 답변", listOf(70L)))
+
+        assertEquals(listOf("첫 질문", "가족 지식 없는 옛 답변", "찌개는?", "새 질문", "새 답변"), sendAndCaptureHistory(old + new).contents)
+        assertEquals(listOf("첫 질문", "가족 지식 없는 옛 답변", "찌개는?", "새 질문", "새 답변"), callHistoryOf(old + new))
+        // 가족 출처가 있는 답변이 최근 20개 밖에 있어도 같다.
+        assertEquals(emptyList(), sendAndCaptureHistory(old + filler).contents.filter { "답변" in it })
+        assertEquals(emptyList(), callHistoryOf(old + filler).filter { "답변" in it })
+    }
+
+    private fun anyIds(): Collection<Long> {
+        org.mockito.ArgumentMatchers.anyCollection<Long>()
+        return emptyList()
+    }
+
     @Test
     fun `기본 답변 뒤에 클론에게 받은 섞인 답변은 클론이 삭제되면 AI에 보내지 않는다`() {
         givenCloneConsentHistory()
@@ -770,8 +903,10 @@ class ChatServiceImplTest {
         messages: List<AiMessage>,
         cloneId: Long? = null,
         personaId: Long? = null,
+        doneSources: String = "[]",
     ): SentChat {
-        val sseBody = "event: delta\ndata: {\"text\":\"응\"}\n\nevent: done\ndata: {\"sources\":[],\"taskCandidates\":[]}\n\n"
+        val sseBody =
+            "event: delta\ndata: {\"text\":\"응\"}\n\nevent: done\ndata: {\"sources\":$doneSources,\"taskCandidates\":[]}\n\n"
         val (server, baseUrl, capturedBody) = startFakeAiChatServer(sseBody)
         try {
             val conversation = AiConversation(memberId = 1L, title = "제목", id = 30L)
@@ -794,6 +929,7 @@ class ChatServiceImplTest {
                     }
                 },
             )
+            givenUntrackedAnswers(messages)
             val saved = mutableListOf<AiMessage>()
             given(messageRepository.save(any(AiMessage::class.java))).willAnswer { invocation ->
                 val msg = invocation.getArgument<AiMessage>(0)
@@ -844,6 +980,7 @@ class ChatServiceImplTest {
             memberService = memberService,
             lifeContextService = lifeContextService,
             consentService = consentService,
+            familyRecipeService = familyRecipeService,
             aiServiceClient =
                 AiServiceClient(
                     RestClient.builder(),

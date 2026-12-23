@@ -81,6 +81,10 @@ class AiMessage(
     /** 회원의 생활 정보나 지난 통화 요약을 넣고 만든 답변인지. true면 부모에게 보내는 질문에 붙이지 않는다. */
     @Column(nullable = false)
     val personal: Boolean = false,
+    /** 근거로 쓴 가족 팁·레시피 ID. 이어받은 이전 답변의 근거도 넣는다. 사용자 질문과 이 값이 없던 때의 답변은 null이다. 앱에는 주지 않는다. */
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(columnDefinition = "jsonb")
+    val familyItemIds: List<Long>? = null,
     @Column(nullable = false)
     val createdAt: Instant = Instant.now(),
     @Id

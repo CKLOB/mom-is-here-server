@@ -38,12 +38,14 @@ class LifeContextService(
     /**
      * [usableCloneId]는 이번 대화에 실제로 쓰는 부모 클론이다. 쓰지 않으면 null이다.
      * [question]이 있으면 미리 넣는 정보에 없는 기록을 그 질문에 필요한 만큼만 더 찾는다 (ADR 0024). 통화는 시작할 때 질문을 몰라 넘기지 않는다.
+     * 본문까지 넣은 가족 레시피의 ID는 [foundRecipeIds]에 담는다. AI 요청에는 ID가 없어 답변의 근거로 남기려면 따로 받아야 한다.
      */
     fun build(
         memberId: Long,
         usableCloneId: Long?,
         question: String? = null,
         previousQuestion: String? = null,
+        foundRecipeIds: MutableSet<Long> = mutableSetOf(),
     ): LifeContext {
         val now = clock.instant()
         val weather = CompletableFuture.supplyAsync { part("weather") { calendarService.getWeather(memberId) } }
@@ -62,7 +64,14 @@ class LifeContextService(
             lookup =
                 question?.let {
                     val today = now.toKstDate()
-                    lookUp(memberId, LifeQuestion(it, previousQuestion, today), today, routines.orEmpty(), recipeTitles.orEmpty())
+                    lookUp(
+                        memberId,
+                        LifeQuestion(it, previousQuestion, today),
+                        today,
+                        routines.orEmpty(),
+                        recipeTitles.orEmpty(),
+                        foundRecipeIds,
+                    )
                 },
         )
     }
@@ -73,11 +82,16 @@ class LifeContextService(
         today: LocalDate,
         routines: List<RoutineResDto>,
         recipeTitles: List<String>,
+        foundRecipeIds: MutableSet<Long>,
     ): LifeLookup? {
         val titles = pickRecipeTitles(recipeTitles, question)
         val recipes =
             titles.takeIf { it.isNotEmpty() }?.let {
-                part("lookup recipes") { toLifeRecipes(familyRecipeService.findForAi(memberId, it)) }
+                part("lookup recipes") {
+                    val found = familyRecipeService.findForAi(memberId, it).take(MAX_FOUND_RECIPES)
+                    foundRecipeIds += found.map { recipe -> recipe.id }
+                    toLifeRecipes(found)
+                }
             }
         if (!question.asksRecord) return LifeLookup(recipes = recipes).orNullIfUnused()
 
