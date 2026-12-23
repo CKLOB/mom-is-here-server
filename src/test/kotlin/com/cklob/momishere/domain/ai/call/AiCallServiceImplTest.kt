@@ -4,6 +4,7 @@ import com.cklob.momishere.domain.ai.AiStyle
 import com.cklob.momishere.domain.ai.AiStyleResDto
 import com.cklob.momishere.domain.ai.AiStyleService
 import com.cklob.momishere.domain.ai.GetAiStyleReqDto
+import com.cklob.momishere.domain.ai.action.AiActionProperties
 import com.cklob.momishere.domain.ai.chat.ChatService
 import com.cklob.momishere.domain.ai.chat.FindCallHistoryReqDto
 import com.cklob.momishere.domain.ai.clone.CloneProfileItem
@@ -52,6 +53,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class AiCallServiceImplTest {
     private val aiCallRepository = mock(AiCallRepository::class.java)
@@ -80,7 +82,9 @@ class AiCallServiceImplTest {
         object : TransactionTemplate() {
             override fun <T> execute(action: TransactionCallback<T>): T? = action.doInTransaction(mock(TransactionStatus::class.java))
         }
-    private val service =
+    private val service = service(AiActionProperties())
+
+    private fun service(actionProperties: AiActionProperties) =
         AiCallServiceImpl(
             aiCallRepository = aiCallRepository,
             aiStyleService = aiStyleService,
@@ -97,6 +101,7 @@ class AiCallServiceImplTest {
             memoryService = memoryService,
             callTicketIssuer = callTicketIssuer,
             properties = properties,
+            actionProperties = actionProperties,
             transactionTemplate = transactionTemplate,
             defaultVoices =
                 DefaultVoiceProperties(
@@ -119,6 +124,23 @@ class AiCallServiceImplTest {
         listOf(1L, 2L, 3L).forEach {
             assertEquals(HttpStatus.NOT_FOUND, assertFailsWith<ExpectedException> { service.findOngoingMemberId(it) }.status)
         }
+    }
+
+    @Test
+    fun `말로 시킨 일을 켜고 비밀값도 있을 때만 티켓에 canAct를 넣는다`() {
+        givenBasicCall()
+
+        fun canAct(properties: AiActionProperties): Boolean {
+            val ticket = service(properties).start(StartAiCallReqDto(memberId = 1L, persona = CallPersona.MOM)).ticket
+            return Serializer.jacksonObjectMapper
+                .readTree(Base64.getUrlDecoder().decode(ticket.split(".")[1]))
+                .path("canAct")
+                .asBoolean()
+        }
+
+        assertTrue(canAct(AiActionProperties(enabled = true, token = "secret")))
+        assertFalse(canAct(AiActionProperties(enabled = true, token = " ")))
+        assertFalse(canAct(AiActionProperties(enabled = false, token = "secret")))
     }
 
     @Test

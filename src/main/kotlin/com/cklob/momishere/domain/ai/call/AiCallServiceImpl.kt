@@ -2,6 +2,7 @@ package com.cklob.momishere.domain.ai.call
 
 import com.cklob.momishere.domain.ai.AiStyleService
 import com.cklob.momishere.domain.ai.GetAiStyleReqDto
+import com.cklob.momishere.domain.ai.action.AiActionProperties
 import com.cklob.momishere.domain.ai.chat.ChatService
 import com.cklob.momishere.domain.ai.chat.FindCallHistoryReqDto
 import com.cklob.momishere.domain.ai.clone.CloneService
@@ -54,6 +55,7 @@ class AiCallServiceImpl(
     private val memoryService: MemoryService,
     private val callTicketIssuer: CallTicketIssuer,
     private val properties: AiServiceProperties,
+    private val actionProperties: AiActionProperties,
     private val transactionTemplate: TransactionTemplate,
     private val defaultVoices: DefaultVoiceProperties,
 ) : AiCallService {
@@ -132,6 +134,7 @@ class AiCallServiceImpl(
                             checkIn = reqDto.checkInCallId != null,
                             keepMemo = callMemoService.open(savedId, reqDto.memberId, usableCloneId, familyItemIds),
                             remember = remember,
+                            canAct = actionProperties.usableInCalls,
                         )
                 },
             )

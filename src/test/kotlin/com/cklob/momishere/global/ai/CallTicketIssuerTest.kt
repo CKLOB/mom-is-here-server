@@ -104,6 +104,15 @@ class CallTicketIssuerTest {
     }
 
     @Test
+    fun `말로 바꾸기를 쓸 수 있는 통화만 canAct 클레임을 넣는다`() {
+        val acting = decode(issuer.issue(7L, "call-1", context, null, null, canAct = true).ticket).second
+        val normal = decode(issuer.issue(7L, "call-1", context, null, null).ticket).second
+
+        assertEquals(true, acting["canAct"])
+        assertEquals(false, normal.containsKey("canAct"))
+    }
+
+    @Test
     fun `안부 전화만 checkIn 클레임을 넣는다`() {
         val checkIn = decode(issuer.issue(7L, "call-1", context, null, null, checkIn = true).ticket).second
         val normal = decode(issuer.issue(7L, "call-1", context, null, null).ticket).second
