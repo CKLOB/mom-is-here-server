@@ -42,12 +42,13 @@ class AiPersona(
         traits: String?,
         traitsProvided: Boolean,
         tonePreset: AiStyle?,
+        tonePresetProvided: Boolean,
         now: Instant = Instant.now(),
     ) {
         if (name != null) this.name = name
         if (relationLabel != null) this.relationLabel = relationLabel
         if (traitsProvided) this.traits = traits
-        if (tonePreset != null) this.tonePreset = tonePreset
+        if (tonePresetProvided) this.tonePreset = tonePreset
         this.updatedAt = now
     }
 

@@ -84,7 +84,8 @@
 }
 ```
 
-- 생략(`null`)한 필드는 기존 값을 유지한다.
+- 생략한 필드는 기존 값을 유지한다. `name`·`relationLabel`·`traits`는 `null`도 생략으로 본다.
+- `tonePreset`에 `null`을 보내면 말투를 지운다. 지우면 회원의 기본 AI 말투를 쓴다.
 - `traits`에 빈 문자열(`""`)을 보내면 특징을 비운다(`null`).
 - `name`이나 `relationLabel`에 공백만 보내면 `400 Bad Request`.
 - 응답: `200 OK`, `AiPersonaResDto`.
