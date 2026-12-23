@@ -19,6 +19,7 @@ class FridgeSupportTest {
         kind: FamilyRecipeKind = FamilyRecipeKind.RECIPE,
         title: String = "된장찌개",
         steps: List<String> = listOf("끓인다"),
+        cookMinutes: Int? = null,
     ) = FamilyRecipeResDto(
         id = id,
         authorMemberId = 1,
@@ -30,6 +31,7 @@ class FridgeSupportTest {
         status = ApprovalStatus.APPROVED,
         reviewedByMemberId = 2,
         createdAt = Instant.EPOCH,
+        cookMinutes = cookMinutes,
     )
 
     @Test
@@ -63,6 +65,16 @@ class FridgeSupportTest {
         assertEquals(listOf("김치볶음밥"), request["excludeTitles"].map { it.textValue() })
 
         assertEquals(setOf("ingredients", "familyRecipes"), json(emptyList(), null).fieldNames().asSequence().toSet())
+    }
+
+    @Test
+    fun `가족이 적은 조리 시간을 AI 요청에 담고 적지 않았으면 필드를 보내지 않는다`() {
+        val request =
+            aiObjectMapper.valueToTree<JsonNode>(
+                toAiRecipeRequest(listOf("두부"), listOf(recipe(1, cookMinutes = 60), recipe(2))),
+            )
+
+        assertEquals(listOf(60, null), request["familyRecipes"].map { it["cookMinutes"]?.intValue() })
     }
 
     @Test

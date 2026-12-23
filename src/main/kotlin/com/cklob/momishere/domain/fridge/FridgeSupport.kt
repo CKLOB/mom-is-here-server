@@ -28,6 +28,7 @@ fun toAiRecipeRequest(
                         title = recipe.title.take(100),
                         ingredients = recipe.ingredients.map { Amount(name = it.name) },
                         steps = recipe.steps,
+                        cookMinutes = recipe.cookMinutes,
                     )
                 },
         excludeTitles = excludeTitles.ifEmpty { null },

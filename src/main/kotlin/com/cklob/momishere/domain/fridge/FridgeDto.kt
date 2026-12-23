@@ -70,6 +70,6 @@ data class RecipeRecommendationResDto(
     val missingIngredients: List<RecipeAmountResDto>,
     @Schema(description = "조리 단계입니다. 순서대로입니다.")
     val steps: List<String>,
-    @Schema(description = "손질부터 완성까지 걸리는 대략의 시간입니다. 단위는 분입니다. AI가 어림한 값이며 모르면 비어 있습니다.")
+    @Schema(description = "손질부터 완성까지 걸리는 대략의 시간입니다. 단위는 분입니다. 가족이 적은 시간이 있으면 그 값이고 없으면 AI가 어림한 값입니다. 모르면 비어 있습니다.")
     val cookMinutes: Int? = null,
 )
