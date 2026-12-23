@@ -19,6 +19,8 @@ import com.cklob.momishere.domain.ai.persona.AiPersonaService
 import com.cklob.momishere.domain.auth.MemberLanguage
 import com.cklob.momishere.domain.auth.MemberService
 import com.cklob.momishere.domain.connect.ConnectService
+import com.cklob.momishere.domain.connect.ConnectionResDto
+import com.cklob.momishere.domain.connect.RelationType
 import com.cklob.momishere.domain.consent.ConsentResDto
 import com.cklob.momishere.domain.consent.ConsentService
 import com.cklob.momishere.domain.consent.ConsentType
@@ -1033,6 +1035,7 @@ class ChatServiceImplTest {
     private class SentChat(
         val contents: List<String>,
         val savedAnswer: AiMessage,
+        val familyId: String?,
     )
 
     private fun givenUsableClone(cloneId: Long) {
@@ -1047,6 +1050,7 @@ class ChatServiceImplTest {
         cloneId: Long? = null,
         personaId: Long? = null,
         doneSources: String = "[]",
+        connections: List<ConnectionResDto> = emptyList(),
     ): SentChat {
         val sseBody =
             "event: delta\ndata: {\"text\":\"응\"}\n\nevent: done\ndata: {\"sources\":$doneSources,\"taskCandidates\":[]}\n\n"
@@ -1059,7 +1063,7 @@ class ChatServiceImplTest {
                     AiPersonaPromptData(name = "할머니", relationLabel = "할머니", traits = null, tonePreset = null),
                 )
             }
-            given(connectService.listConnections(1L)).willReturn(emptyList())
+            given(connectService.listConnections(1L)).willReturn(connections)
             given(conversationRepository.existsByIdAndMemberId(30L, 1L)).willReturn(true)
             given(conversationRepository.findByIdAndMemberId(30L, 1L)).willReturn(conversation)
             given(conversationRepository.save(anyConversation())).willReturn(conversation)
@@ -1084,8 +1088,12 @@ class ChatServiceImplTest {
                 SendChatQuestionReqDto(memberId = 1L, conversationId = 30L, question = "이어서", cloneId = cloneId, personaId = personaId),
             )
 
-            val history = Serializer.jacksonObjectMapper.readTree(capturedBody.toString()).path("history")
-            return SentChat(history.map { it.path("content").asText() }, saved.last())
+            val body = Serializer.jacksonObjectMapper.readTree(capturedBody.toString())
+            return SentChat(
+                body.path("history").map { it.path("content").asText() },
+                saved.last(),
+                body.path("familyId").asText(null),
+            )
         } finally {
             server.stop(0)
         }
@@ -1181,5 +1189,19 @@ class ChatServiceImplTest {
     private fun capturePageable(captor: ArgumentCaptor<Pageable>): Pageable {
         captor.capture()
         return PageRequest.of(0, 1)
+    }
+
+    @Test
+    fun `부모가 클론을 끄면 그 부모의 가족 지식을 찾지 않고 다음에 연결된 부모의 것을 찾는다`() {
+        val connections =
+            listOf(2L, 3L).map { ConnectionResDto(it, it, RelationType.PARENT, canShareDaily = true, parentMemberId = it) }
+
+        assertEquals("2", sendAndCaptureHistory(emptyList(), cloneId = 7L, connections = connections).familyId)
+        given(cloneService.findPausedParentIds(1L)).willReturn(setOf(2L))
+        val paused = sendAndCaptureHistory(emptyList(), cloneId = 7L, connections = connections)
+        assertEquals("3", paused.familyId)
+        assertNull(paused.savedAnswer.cloneId)
+        given(cloneService.findPausedParentIds(1L)).willReturn(setOf(2L, 3L))
+        assertNull(sendAndCaptureHistory(emptyList(), cloneId = 7L, connections = connections).familyId)
     }
 }

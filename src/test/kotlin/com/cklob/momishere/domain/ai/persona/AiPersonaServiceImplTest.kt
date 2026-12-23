@@ -143,6 +143,23 @@ class AiPersonaServiceImplTest {
     }
 
     @Test
+    fun `수정 시 말투를 생략하면 유지하고 지우라고 하면 null로 비운다`() {
+        val persona =
+            AiPersona(
+                memberId = 1L,
+                name = "엄마",
+                relationLabel = "엄마",
+                tonePreset = AiStyle.GENTLE,
+                id = 5L,
+            )
+        given(personaRepository.findByIdAndMemberId(5L, 1L)).willReturn(persona)
+        given(personaRepository.save(persona)).willReturn(persona)
+
+        assertEquals(AiStyle.GENTLE, service.update(UpdateAiPersonaReqDto(1L, 5L, name = "새 이름")).tonePreset)
+        assertNull(service.update(UpdateAiPersonaReqDto(1L, 5L, clearTonePreset = true)).tonePreset)
+    }
+
+    @Test
     fun `사진을 등록하고 조회하고 삭제하면 hasPhoto와 사진 데이터가 갱신된다`() {
         val persona = AiPersona(memberId = 1L, name = "엄마", relationLabel = "엄마", hasPhoto = false, id = 7L)
         given(personaRepository.findByIdAndMemberId(7L, 1L)).willReturn(persona)

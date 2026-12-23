@@ -23,6 +23,8 @@ import com.cklob.momishere.domain.auth.MemberLanguage
 import com.cklob.momishere.domain.auth.MemberService
 import com.cklob.momishere.domain.checkincall.CheckInCallService
 import com.cklob.momishere.domain.connect.ConnectService
+import com.cklob.momishere.domain.connect.ConnectionResDto
+import com.cklob.momishere.domain.connect.RelationType
 import com.cklob.momishere.domain.routine.RoutineService
 import com.cklob.momishere.global.ai.AiServiceProperties
 import com.cklob.momishere.global.ai.CallTicketIssuer
@@ -304,5 +306,27 @@ class AiCallServiceImplTest {
     private fun anyCall(): AiCall {
         any(AiCall::class.java)
         return AiCall(memberId = 0L, persona = CallPersona.MOM, model = "ai-service", setupLatencyMs = 0)
+    }
+
+    @Test
+    fun `부모가 클론을 끄면 통화도 그 부모의 가족 지식을 찾지 않는다`() {
+        givenBasicCall()
+        given(connectService.listConnections(1L)).willReturn(
+            listOf(2L, 3L).map { ConnectionResDto(it, it, RelationType.PARENT, canShareDaily = true, parentMemberId = it) },
+        )
+
+        fun familyId(): String? {
+            val res = service.start(StartAiCallReqDto(memberId = 1L, persona = CallPersona.MOM, cloneId = 7L))
+            return Serializer.jacksonObjectMapper
+                .readTree(res.context)
+                .path("familyId")
+                .asText(null)
+        }
+
+        assertEquals("2", familyId())
+        given(cloneService.findPausedParentIds(1L)).willReturn(setOf(2L))
+        assertEquals("3", familyId())
+        given(cloneService.findPausedParentIds(1L)).willReturn(setOf(2L, 3L))
+        assertEquals(null, familyId())
     }
 }

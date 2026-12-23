@@ -147,7 +147,7 @@ server는 `sample` 크기·형식 → `VOICE_CLONE` 동의 → `selfVoiceConfirm
 - 요청 (`application/json`): `{ "text": "...", "aiMessageId": 123 }` — `text`(최대 1000자)와 `aiMessageId` 중 **하나만** 보낸다.
 - 응답 `200` (`audio/mpeg`): MP3 바이너리.
   - `X-Synthetic-Voice: true` (항상 포함. 앱은 재생 시 합성 음성임을 화면에 표시해야 한다.)
-  - `X-Voice-Source: CLONED | DEFAULT` (등록 음색 사용 여부. 음색이 없거나 동의가 철회됐으면 `DEFAULT`로 전환한다.)
+  - `X-Voice-Source: CLONED | DEFAULT` (등록 음색 사용 여부. 음색이 없거나 동의가 철회됐거나 부모가 이 자녀의 클론을 껐으면([ai-clone.md](ai-clone.md)) `DEFAULT`로 전환한다.)
 
 #### 합성 오류 응답
 

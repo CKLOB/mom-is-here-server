@@ -179,17 +179,20 @@ class AiCallServiceImpl(
             null
         }
 
-    // familyId: 클론을 쓰면 그 클론의 부모, 아니면 가장 먼저 연결된 부모다. 부모 연결이 없으면 null이라 공통 지식만 쓴다.
+    // familyId: 클론을 쓰면 그 클론의 부모, 아니면 클론을 끄지 않은 부모 중 가장 먼저 연결된 부모다. 그런 부모가 없으면 null이라 공통 지식만 쓴다.
     private fun findFamilyParentId(
         memberId: Long,
         usableCloneId: Long?,
-    ): Long? =
-        usableCloneId?.let { id -> cloneService.list(ListClonesReqDto(memberId)).firstOrNull { it.id == id }?.parentMemberId }
+    ): Long? {
+        val pausedParentIds = cloneService.findPausedParentIds(memberId)
+        return usableCloneId?.let { id -> cloneService.list(ListClonesReqDto(memberId)).firstOrNull { it.id == id }?.parentMemberId }
             ?: connectService
                 .listConnections(memberId)
                 .filter { it.relationType == RelationType.PARENT && it.parentMemberId == it.counterpartMemberId }
+                .filter { it.counterpartMemberId !in pausedParentIds }
                 .minByOrNull { it.id }
                 ?.counterpartMemberId
+    }
 
     @Transactional
     override fun end(reqDto: EndAiCallReqDto): AiCallResDto {
