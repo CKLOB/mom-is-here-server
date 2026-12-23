@@ -184,6 +184,7 @@ class InviteLinkSupportTest {
     @Test
     fun `초대 관계마다 다른 초대장 이미지를 쓰고 쓸 수 없는 초대는 서비스 배너를 쓴다`() {
         val props = InviteLinkProperties(baseUrl = "https://ummawatda.com")
+
         fun image(
             status: InvitePageStatus,
             relation: RelationType?,
