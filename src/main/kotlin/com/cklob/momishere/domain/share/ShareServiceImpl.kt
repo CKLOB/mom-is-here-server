@@ -19,6 +19,11 @@ import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
 import org.springframework.transaction.support.TransactionTemplate
+import java.time.Duration
+import java.time.Instant
+
+/** 신고한 때부터 신고 기록을 보관하는 기간. 소식을 지워도 이 기간까지 남긴다. */
+private val SHARED_POST_REPORT_RETENTION: Duration = Duration.ofDays(90)
 
 @Service
 @Transactional(readOnly = true)
@@ -111,12 +116,30 @@ class ShareServiceImpl(
         postId: Long,
         reqDto: ReportPostReqDto,
     ): SharedPostReportResDto {
-        val post = findSummary(postId)
-        if (post.authorMemberId == memberId) throw ExpectedException("받은 소식만 신고할 수 있습니다.", HttpStatus.FORBIDDEN)
-        requireVisible(memberId, post.authorMemberId, targetIdsOf(postId), connectService.listConnections(memberId))
+        val authorMemberId = findSummary(postId).authorMemberId
+        if (authorMemberId == memberId) throw ExpectedException("받은 소식만 신고할 수 있습니다.", HttpStatus.FORBIDDEN)
+        requireVisible(memberId, authorMemberId, targetIdsOf(postId), connectService.listConnections(memberId))
+        // 사진은 최대 5MB라서 신고할 수 있는지 확인한 뒤에 읽는다. 글과 사진은 한 번에 읽어 같은 때의 것을 남긴다.
+        val post = findById(postId)
         return sharedPostReportRepository
-            .save(SharedPostReport(postId = postId, memberId = memberId, reason = reqDto.reason.trim(), caption = post.caption))
-            .toResDto()
+            .save(
+                SharedPostReport(
+                    postId = postId,
+                    authorMemberId = authorMemberId,
+                    memberId = memberId,
+                    reason = reqDto.reason.trim(),
+                    caption = post.caption,
+                    imageData = post.imageData,
+                    imageContentType = post.imageContentType,
+                ),
+            ).toResDto()
+    }
+
+    @Transactional
+    override fun deleteExpiredReports(): Int {
+        val deleted = sharedPostReportRepository.deleteAllByCreatedAtBefore(Instant.now() - SHARED_POST_REPORT_RETENTION)
+        if (deleted > 0) log.info("Deleted {} expired shared post reports", deleted)
+        return deleted
     }
 
     @Transactional

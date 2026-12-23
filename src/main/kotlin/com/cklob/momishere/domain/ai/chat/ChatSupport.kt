@@ -213,12 +213,14 @@ fun isSoleCounterpart(
  * 통화가 이어받을 이력. 이번 통화와 같은 상대([cloneId])가 답한 질문만 오래된 순으로 남긴다.
  *
  * AI 답변은 [counterpart]가 같고 [revokedFamily]([findRevokedFamilyAnswers])가 아닐 때만 줄여서 넣는다. 다른 상대가 한 말을 이번 상대가 한 말처럼 이어받지 않게 한다.
+ * 넣은 답변의 근거 ID는 [familyItemIds]에 담는다.
  */
 fun toCallHistory(
     newestFirst: List<AiMessage>,
     cloneId: Long?,
     counterpart: String,
     revokedFamily: Set<AiMessage>,
+    familyItemIds: MutableSet<Long>,
 ): List<ChatTurn> =
     newestFirst
         .zipWithNext()
@@ -230,6 +232,7 @@ fun toCallHistory(
                 ChatTurn(role = ChatTurn.Role.USER, content = question.content.take(MAX_TURN_LENGTH)),
                 answer
                     .takeIf { it.counterpart == counterpart && it !in revokedFamily }
+                    ?.also { familyItemIds += it.familyItemIds.orEmpty() }
                     ?.let { ChatTurn(role = ChatTurn.Role.ASSISTANT, content = it.content.take(MAX_CALL_ANSWER_LENGTH)) },
             )
         }

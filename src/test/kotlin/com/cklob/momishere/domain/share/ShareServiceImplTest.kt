@@ -23,9 +23,13 @@ import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.http.HttpStatus
 import org.springframework.transaction.support.TransactionTemplate
 import java.time.Instant
+import java.time.temporal.ChronoUnit
+import java.util.Optional
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
 
 class ShareServiceImplTest {
     private val sharedPostRepository = mock(SharedPostRepository::class.java)
@@ -209,20 +213,70 @@ class ShareServiceImplTest {
     }
 
     @Test
-    fun `받은 소식을 신고하면 신고한 때의 글을 저장하고 운영자에게만 알린다`() {
-        receivedPost(connection(2L, "김영희"))
+    fun `받은 소식을 신고하면 쓴 사람과 신고한 때의 글·사진을 저장하고 운영자에게는 신고 번호만 알린다`() {
+        receivedPost(connection(2L, "김영희"), image = byteArrayOf(1, 2, 3))
         val saved = mutableListOf<SharedPostReport>()
         given(sharedPostReportRepository.save(any(SharedPostReport::class.java))).willAnswer {
             saved += it.getArgument<SharedPostReport>(0)
-            SharedPostReport(postId = 10L, memberId = 1L, reason = "불쾌해요", caption = "글 10", id = 7L)
+            SharedPostReport(postId = 10L, authorMemberId = 2L, memberId = 1L, reason = "불쾌해요", caption = "글 10", id = 7L)
         }
 
         val report = service.report(1L, 10L, ReportPostReqDto(" 불쾌해요 "))
 
         assertEquals(listOf(7L, 10L), listOf(report.id, report.postId))
-        assertEquals(listOf(10L, 1L, "불쾌해요", "글 10"), saved.single().run { listOf(postId, memberId, reason, caption) })
+        val expected = listOf(10L, 2L, 1L, "불쾌해요", "글 10", "image/png")
+        assertEquals(expected, saved.single().run { listOf(postId, authorMemberId, memberId, reason, caption, imageContentType) })
+        assertContentEquals(byteArrayOf(1, 2, 3), saved.single().imageData)
         verify(notificationService).saveNotice(100L, "엄빠", "신고된 소식을 확인해 주세요. (신고 번호 7)", NotificationKind.AI)
         verifyNoMoreInteractions(notificationService)
+    }
+
+    @Test
+    fun `사진이 없는 소식을 신고하면 사진을 비워 둔다`() {
+        receivedPost(connection(2L, "김영희"))
+        val saved = mutableListOf<SharedPostReport>()
+        given(sharedPostReportRepository.save(any(SharedPostReport::class.java))).willAnswer {
+            saved += it.getArgument<SharedPostReport>(0)
+            SharedPostReport(postId = 10L, authorMemberId = 2L, memberId = 1L, reason = "사유", caption = "글 10", id = 7L)
+        }
+
+        service.report(1L, 10L, ReportPostReqDto("사유"))
+
+        assertEquals(listOf(2L, null, null), saved.single().run { listOf(authorMemberId, imageData, imageContentType) })
+    }
+
+    @Test
+    fun `신고하는 사이 소식이 지워졌으면 404이고 신고를 남기지 않는다`() {
+        receivedPost(connection(2L, "김영희"))
+        given(sharedPostRepository.findById(10L)).willReturn(Optional.empty())
+
+        assertEquals(HttpStatus.NOT_FOUND, failedStatus { service.report(1L, 10L, ReportPostReqDto("사유")) })
+        verifyNoInteractions(sharedPostReportRepository, notificationService)
+    }
+
+    @Test
+    fun `신고한 지 90일이 지난 신고를 삭제한다`() {
+        val beforeCall = Instant.now().minus(90, ChronoUnit.DAYS)
+        val cutoffs = mutableListOf<Instant>()
+        given(sharedPostReportRepository.deleteAllByCreatedAtBefore(anyInstant())).willAnswer {
+            cutoffs += it.getArgument<Instant>(0)
+            3
+        }
+
+        assertEquals(3, service.deleteExpiredReports())
+
+        assertTrue(cutoffs.single() in beforeCall..Instant.now().minus(90, ChronoUnit.DAYS))
+    }
+
+    @Test
+    fun `쓴 사람이 소식을 지워도 신고는 건드리지 않는다`() {
+        val post = SharedPost(authorMemberId = 1L, caption = "글 10", id = 10L)
+        given(sharedPostRepository.findById(10L)).willReturn(Optional.of(post))
+
+        service.deletePost(1L, 10L)
+
+        verify(sharedPostRepository).delete(post)
+        verifyNoInteractions(sharedPostReportRepository)
     }
 
     @Test
@@ -250,7 +304,7 @@ class ShareServiceImplTest {
     fun `운영자 알림이 실패해도 신고는 성공한다`() {
         receivedPost(connection(2L, "김영희"))
         given(sharedPostReportRepository.save(any(SharedPostReport::class.java)))
-            .willReturn(SharedPostReport(postId = 10L, memberId = 1L, reason = "사유", caption = "글 10", id = 7L))
+            .willReturn(SharedPostReport(postId = 10L, authorMemberId = 2L, memberId = 1L, reason = "사유", caption = "글 10", id = 7L))
         given(notificationService.saveNotice(100L, "엄빠", "신고된 소식을 확인해 주세요. (신고 번호 7)", NotificationKind.AI))
             .willThrow(IllegalStateException("없는 회원"))
 
@@ -268,6 +322,7 @@ class ShareServiceImplTest {
         service.onConnectionDeleted(ConnectionDeletedEvent(1L, 2L))
 
         verify(sharedPostTargetRepository).deleteAll(listOf(between))
+        verifyNoInteractions(sharedPostReportRepository)
     }
 
     @Test
@@ -305,10 +360,20 @@ class ShareServiceImplTest {
         counterpartSharesDaily = counterpartSharesDaily,
     )
 
-    private fun receivedPost(vararg connections: ConnectionResDto) {
+    private fun receivedPost(
+        vararg connections: ConnectionResDto,
+        image: ByteArray? = null,
+    ) {
+        val post = SharedPost(2L, "글 10", imageData = image, imageContentType = image?.let { "image/png" }, id = 10L)
+        given(sharedPostRepository.findById(10L)).willReturn(Optional.of(post))
         given(connectService.listConnections(1L)).willReturn(connections.toList())
         given(sharedPostRepository.findSummariesByIdIn(listOf(10L))).willReturn(listOf(summary(10L, authorMemberId = 2L)))
         given(sharedPostTargetRepository.findAllByPostId(10L)).willReturn(listOf(target(10L, 1L)))
+    }
+
+    private fun anyInstant(): Instant {
+        any(Instant::class.java)
+        return Instant.EPOCH
     }
 
     private fun failedStatus(block: () -> Unit) = assertFailsWith<ExpectedException> { block() }.status

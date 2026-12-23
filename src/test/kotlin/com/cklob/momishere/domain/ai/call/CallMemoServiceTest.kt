@@ -1,6 +1,7 @@
 package com.cklob.momishere.domain.ai.call
 
 import com.cklob.momishere.domain.ai.memory.MemoryService
+import com.cklob.momishere.domain.knowhow.family.FamilyRecipeService
 import com.cklob.momishere.global.ai.AiServiceClient
 import com.cklob.momishere.global.ai.AiServiceProperties
 import com.cklob.momishere.global.ai.client.models.MemoryFact
@@ -29,6 +30,7 @@ import kotlin.test.assertTrue
 class CallMemoServiceTest {
     private val repository = mock(AiCallMemoRepository::class.java)
     private val memoryService = mock(MemoryService::class.java)
+    private val familyRecipeService = mock(FamilyRecipeService::class.java)
     private val now = Instant.parse("2026-12-23T00:00:00Z")
     private val cutoff = now - Duration.ofDays(90)
 
@@ -56,6 +58,7 @@ class CallMemoServiceTest {
             properties = CallMemoProperties(enabled),
             aiProperties = aiProperties,
             memoryService = memoryService,
+            familyRecipeService = familyRecipeService,
             clock = Clock.fixed(now, ZoneOffset.UTC),
         )
     }
@@ -67,7 +70,7 @@ class CallMemoServiceTest {
     fun `꺼져 있으면 저장하거나 가져오거나 이어 쓰지 않는다`() {
         val service = service(enabled = false)
 
-        assertFalse(service.open(1L, 1L, null))
+        assertFalse(service.open(1L, 1L, null, emptySet()))
         assertEquals(emptyList(), service.findRecent(1L, null))
         verifyNoInteractions(repository)
 
@@ -87,7 +90,7 @@ class CallMemoServiceTest {
 
         assertEquals((1..3).map { "/v1/call-summaries/$it" to "9" }, requests.toList())
         verify(repository).deletePending(2L)
-        verify(repository).fill(3L, "저녁을 정했다.", listOf("장보기"))
+        verify(repository).fill(3L, "저녁을 정했다.", listOf("장보기"), null)
         verify(repository, never()).deletePending(1L)
     }
 
@@ -98,12 +101,64 @@ class CallMemoServiceTest {
         answers["/v1/call-summaries/1"] = 200 to """{"summary":"집 이야기를 했다.","decisions":[],$memories}"""
         answers["/v1/call-summaries/2"] = 200 to """{"summary":"","decisions":[],$memories}"""
         answers["/v1/call-summaries/3"] = 200 to """{"summary":"가져오는 동안 지웠다.","decisions":[],$memories}"""
-        given(repository.fill(1L, "집 이야기를 했다.", emptyList())).willReturn(1)
+        given(repository.fill(1L, "집 이야기를 했다.", emptyList(), null)).willReturn(1)
         given(repository.deletePending(2L)).willReturn(1)
 
         service().sync()
 
         verify(memoryService, times(2)).remember(9L, now, listOf(MemoryFact("HOME_TYPE", "원룸")))
+    }
+
+    @Test
+    fun `요약의 근거는 통화를 시작할 때 이어받은 것과 통화 중 찾은 것을 합치고 하나라도 모르면 모른다고 남긴다`() {
+        given(repository.findTop50BySummaryIsNullOrderByCreatedAtAsc()).willReturn(
+            listOf(
+                memo(1L, familyItemIds = listOf(70L)),
+                memo(2L, familyItemIds = emptyList()),
+                memo(3L, familyItemIds = listOf(70L)),
+                memo(4L, familyItemIds = null),
+            ),
+        )
+        answers["/v1/call-summaries/1"] = 200 to """{"summary":"a","decisions":[],"familyItemIds":["71","70","이상함"]}"""
+        answers["/v1/call-summaries/2"] = 200 to """{"summary":"b","decisions":[],"familyItemIds":[]}"""
+        // 옛 AI 서비스는 필드를 보내지 않는다.
+        answers["/v1/call-summaries/3"] = 200 to """{"summary":"c","decisions":[]}"""
+        // 근거를 남기기 전의 서버가 시작한 통화는 이어받은 근거를 모른다.
+        answers["/v1/call-summaries/4"] = 200 to """{"summary":"d","decisions":[],"familyItemIds":["71"]}"""
+
+        service().sync()
+
+        // 읽을 수 없는 ID는 없는 글(0)로 남겨 쓰지 않게 한다.
+        verify(repository).fill(1L, "a", emptyList(), listOf(70L, 71L, 0L))
+        verify(repository).fill(2L, "b", emptyList(), emptyList())
+        verify(repository).fill(3L, "c", emptyList(), null)
+        verify(repository).fill(4L, "d", emptyList(), null)
+    }
+
+    @Test
+    fun `근거가 된 가족 글을 하나라도 지금 쓸 수 없거나 근거를 모르는 요약은 이어 쓰지 않고 목록에는 남긴다`() {
+        val saved =
+            listOf(
+                memo(1L, "철회한 글이 섞임", familyItemIds = listOf(70L, 71L)),
+                memo(2L, "예전 요약", familyItemIds = null),
+                memo(3L, "쓸 수 있는 글", familyItemIds = listOf(71L)),
+                memo(4L, "가족 글 없음"),
+            )
+        given(repository.findTop50ByMemberIdAndSummaryIsNotNullAndCreatedAtAfterOrderByCreatedAtDesc(9L, cutoff)).willReturn(saved)
+        given(familyRecipeService.findUsableIdsForAi(9L, listOf(70L, 71L, 71L))).willReturn(setOf(70L, 71L), setOf(71L))
+
+        assertEquals(listOf(1L, 3L, 4L), service().findRecent(9L, null).map { it.callId })
+        assertEquals(listOf(3L, 4L), service().findRecent(9L, null).map { it.callId })
+        assertEquals(4, service().list(9L).size)
+    }
+
+    @Test
+    fun `근거를 확인하지 못하면 요약을 돌려주지 않는다`() {
+        given(repository.findTop50ByMemberIdAndSummaryIsNotNullAndCreatedAtAfterOrderByCreatedAtDesc(9L, cutoff))
+            .willReturn(listOf(memo(1L, "a", familyItemIds = listOf(70L))))
+        given(familyRecipeService.findUsableIdsForAi(9L, listOf(70L))).willThrow(IllegalStateException("db down"))
+
+        assertFailsWith<IllegalStateException> { service().findRecent(9L, null) }
     }
 
     @Test
@@ -140,5 +195,6 @@ class CallMemoServiceTest {
         callId: Long,
         summary: String? = null,
         cloneId: Long? = null,
-    ) = AiCallMemo(callId = callId, memberId = 9L, cloneId = cloneId, summary = summary, createdAt = now)
+        familyItemIds: List<Long>? = emptyList(),
+    ) = AiCallMemo(callId = callId, memberId = 9L, cloneId = cloneId, summary = summary, familyItemIds = familyItemIds, createdAt = now)
 }
