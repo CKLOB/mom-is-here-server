@@ -8,6 +8,7 @@ import com.cklob.momishere.domain.ai.clone.CloneService
 import com.cklob.momishere.domain.ai.clone.FindUsableProfileReqDto
 import com.cklob.momishere.domain.ai.clone.ListClonesReqDto
 import com.cklob.momishere.domain.ai.clone.ParentLabel
+import com.cklob.momishere.domain.ai.context.LifeContextService
 import com.cklob.momishere.domain.ai.persona.AiPersonaIdReqDto
 import com.cklob.momishere.domain.ai.persona.AiPersonaService
 import com.cklob.momishere.domain.ai.voiceclone.VoiceCloneService
@@ -44,6 +45,8 @@ class AiCallServiceImpl(
     private val checkInCallService: CheckInCallService,
     private val memberService: MemberService,
     private val chatService: ChatService,
+    private val lifeContextService: LifeContextService,
+    private val callMemoService: CallMemoService,
     private val callTicketIssuer: CallTicketIssuer,
     private val properties: AiServiceProperties,
     private val transactionTemplate: TransactionTemplate,
@@ -84,7 +87,8 @@ class AiCallServiceImpl(
                 parentProfile = toParentProfile(persona, profile),
                 familyId = findFamilyParentId(reqDto.memberId, usableCloneId)?.toString(),
                 customPersona = customPersona?.toCustomPersona(),
-                history = findHistory(reqDto.memberId, usableCloneId),
+                history = findHistory(reqDto.memberId, usableCloneId, reqDto.personaId),
+                lifeContext = lifeContextService.build(reqDto.memberId),
             )
         val voiceId = reqDto.voiceOwnerId?.let { voiceCloneService.findCallVoiceId(reqDto.memberId, it) }
         val language = memberService.findLanguage(reqDto.memberId)
@@ -113,6 +117,7 @@ class AiCallServiceImpl(
                             voiceId = voiceId,
                             language = language,
                             checkIn = reqDto.checkInCallId != null,
+                            keepMemo = callMemoService.open(savedId, reqDto.memberId, usableCloneId),
                         )
                 },
             )
@@ -125,7 +130,7 @@ class AiCallServiceImpl(
         )
         return AiCallStartResDto(
             callId = requireNotNull(call.id),
-            notice = AI_CALL_NOTICE,
+            notice = if (callMemoService.isEnabled()) AI_CALL_MEMO_NOTICE else AI_CALL_NOTICE,
             connectUrl = connectUrl,
             ticket = issued.ticket,
             ticketExpiresAt = issued.expiresAt,
@@ -137,9 +142,10 @@ class AiCallServiceImpl(
     private fun findHistory(
         memberId: Long,
         usableCloneId: Long?,
+        personaId: Long?,
     ): List<ChatTurn>? =
         try {
-            chatService.findCallHistory(FindCallHistoryReqDto(memberId, usableCloneId)).ifEmpty { null }
+            chatService.findCallHistory(FindCallHistoryReqDto(memberId, usableCloneId, personaId)).ifEmpty { null }
         } catch (e: Exception) {
             log.warn("AI call history lookup failed error={}", e.javaClass.simpleName)
             null

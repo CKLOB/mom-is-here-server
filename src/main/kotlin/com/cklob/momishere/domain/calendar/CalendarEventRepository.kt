@@ -30,4 +30,10 @@ interface CalendarEventRepository : JpaRepository<CalendarEvent, Long> {
     ): CalendarEvent?
 
     fun deleteAllByMemberId(memberId: Long)
+
+    fun findTop50ByMemberIdAndEndAtAfterAndStartAtBeforeOrderByStartAtAsc(
+        memberId: Long,
+        endAtAfter: Instant,
+        startAtBefore: Instant,
+    ): List<CalendarEvent>
 }

@@ -8,6 +8,7 @@ import com.cklob.momishere.domain.ai.clone.CloneProfileItem
 import com.cklob.momishere.domain.ai.clone.CloneService
 import com.cklob.momishere.domain.ai.clone.FindUsableProfileReqDto
 import com.cklob.momishere.domain.ai.clone.ProfileCategory
+import com.cklob.momishere.domain.ai.context.LifeContextService
 import com.cklob.momishere.domain.ai.persona.AiPersonaIdReqDto
 import com.cklob.momishere.domain.ai.persona.AiPersonaPromptData
 import com.cklob.momishere.domain.ai.persona.AiPersonaService
@@ -16,7 +17,9 @@ import com.cklob.momishere.domain.auth.MemberService
 import com.cklob.momishere.domain.connect.ConnectService
 import com.cklob.momishere.global.ai.AiServiceClient
 import com.cklob.momishere.global.ai.AiServiceProperties
+import com.cklob.momishere.global.ai.client.infrastructure.Serializer
 import com.cklob.momishere.global.ai.client.models.ChatTurn
+import com.cklob.momishere.global.ai.client.models.LifeContext
 import com.cklob.momishere.global.exception.ExpectedException
 import org.mockito.ArgumentCaptor
 import org.mockito.BDDMockito.given
@@ -32,6 +35,7 @@ import org.springframework.transaction.support.TransactionTemplate
 import org.springframework.web.client.RestClient
 import java.time.Instant
 import java.time.temporal.ChronoUnit
+import java.util.Optional
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -46,6 +50,7 @@ class ChatServiceImplTest {
     private val cloneService = mock(CloneService::class.java)
     private val aiPersonaService = mock(AiPersonaService::class.java)
     private val connectService = mock(ConnectService::class.java)
+    private val lifeContextService = mock(LifeContextService::class.java)
     private val memberService =
         mock(MemberService::class.java).apply {
             given(findLanguage(anyLong())).willReturn(MemberLanguage.KO)
@@ -62,6 +67,7 @@ class ChatServiceImplTest {
             aiPersonaService = aiPersonaService,
             connectService = connectService,
             memberService = memberService,
+            lifeContextService = lifeContextService,
             aiServiceClient = AiServiceClient(RestClient.builder(), AiServiceProperties()),
             transactionTemplate = transactionTemplate,
             chatProperties = chatProperties,
@@ -193,7 +199,7 @@ class ChatServiceImplTest {
     }
 
     @Test
-    fun `통화 이력은 보관 기간 안의 같은 상대 대화에서 사용자 발화만 오래된 것부터 준다`() {
+    fun `통화 이력은 보관 기간 안의 같은 상대 대화에서 오래된 것부터 주고 상대를 모르는 옛 답변은 뺀다`() {
         val beforeCall = Instant.now().minus(90, ChronoUnit.DAYS)
         val cutoffCaptor = ArgumentCaptor.forClass(Instant::class.java)
         given(conversationRepository.findLatestWithClone(eqLong(1L), eqNullableLong(7L), captureInstant(cutoffCaptor)))
@@ -217,6 +223,63 @@ class ChatServiceImplTest {
         assertTrue(history.all { it.role == ChatTurn.Role.USER })
         assertFalse(cutoffCaptor.value.isBefore(beforeCall))
         assertFalse(cutoffCaptor.value.isAfter(Instant.now().minus(90, ChronoUnit.DAYS)))
+    }
+
+    @Test
+    fun `통화 이력은 이번 통화와 같은 상대가 한 답변만 줄여서 함께 준다`() {
+        given(conversationRepository.findLatestWithClone(eqLong(1L), eqNullableLong(null), anyInstant()))
+            .willReturn(AiConversation(memberId = 1L, id = 30L))
+        given(messageRepository.findTop20ByConversationIdOrderByIdDesc(30L)).willReturn(
+            listOf(
+                message(ChatRole.ASSISTANT, "삭제된 클론 답변", counterpart = "CLONE:7"),
+                message(ChatRole.USER, "질문 3"),
+                message(ChatRole.ASSISTANT, "페르소나 답변", counterpart = "PERSONA:5"),
+                message(ChatRole.USER, "질문 2"),
+                message(ChatRole.ASSISTANT, "가".repeat(400), counterpart = "DEFAULT"),
+                message(ChatRole.USER, "질문 1"),
+            ),
+        )
+
+        val default = service.findCallHistory(FindCallHistoryReqDto(memberId = 1L, cloneId = null))
+        val persona = service.findCallHistory(FindCallHistoryReqDto(memberId = 1L, cloneId = null, personaId = 5L))
+
+        assertEquals(listOf("질문 1", "가".repeat(300), "질문 2", "질문 3"), default.map { it.content })
+        assertEquals(ChatTurn.Role.ASSISTANT, default[1].role)
+        assertEquals(listOf("질문 1", "질문 2", "페르소나 답변", "질문 3"), persona.map { it.content })
+    }
+
+    @Test
+    fun `생활 정보를 AI에 보내고 그걸 보고 만든 답변은 가족에게 보내지 않는다`() {
+        val sseBody = "event: delta\ndata: {\"text\":\"우유 사야지\"}\n\nevent: done\ndata: {\"sources\":[],\"taskCandidates\":[]}\n\n"
+        val (server, baseUrl, capturedBody) = startFakeAiChatServer(sseBody)
+        try {
+            given(styleService.get(GetAiStyleReqDto(1L))).willReturn(AiStyleResDto(style = AiStyle.GENTLE, label = "다정형"))
+            given(connectService.listConnections(1L)).willReturn(emptyList())
+            given(lifeContextService.build(1L)).willReturn(LifeContext(calendarConnected = false, shopping = listOf("우유 2개")))
+            given(conversationRepository.save(anyConversation())).willReturn(AiConversation(memberId = 1L, id = 12L))
+            val saved = mutableListOf<AiMessage>()
+            given(messageRepository.save(any(AiMessage::class.java))).willAnswer { invocation ->
+                val msg = invocation.getArgument<AiMessage>(0)
+                saved += msg
+                AiMessage(conversationId = 12L, role = msg.role, content = msg.content, id = 102L)
+            }
+
+            chatServiceWithFakeAi(baseUrl).send(SendChatQuestionReqDto(memberId = 1L, conversationId = null, question = "뭐 사야 해?"))
+
+            val life = Serializer.jacksonObjectMapper.readTree(capturedBody.toString()).path("lifeContext")
+            assertEquals("우유 2개", life.path("shopping")[0].asText())
+            assertFalse(life.path("calendarConnected").asBoolean(true))
+            assertFalse(life.has("events"))
+            val answer = saved.last()
+            assertEquals("DEFAULT", answer.counterpart)
+            assertTrue(answer.personal)
+            given(messageRepository.findById(102L)).willReturn(Optional.of(answer))
+            given(conversationRepository.existsByIdAndMemberId(12L, 1L)).willReturn(true)
+            assertNull(service.findShareableAiAnswer(FindAiAnswerReqDto(memberId = 1L, messageId = 102L)))
+            assertEquals("우유 사야지", service.findAiAnswer(FindAiAnswerReqDto(memberId = 1L, messageId = 102L)))
+        } finally {
+            server.stop(0)
+        }
     }
 
     @Test
@@ -435,6 +498,7 @@ class ChatServiceImplTest {
             aiPersonaService = aiPersonaService,
             connectService = connectService,
             memberService = memberService,
+            lifeContextService = lifeContextService,
             aiServiceClient =
                 AiServiceClient(
                     RestClient.builder(),
@@ -459,7 +523,8 @@ class ChatServiceImplTest {
         role: ChatRole,
         content: String,
         cloneId: Long? = null,
-    ) = AiMessage(conversationId = 30L, role = role, content = content, cloneId = cloneId)
+        counterpart: String? = null,
+    ) = AiMessage(conversationId = 30L, role = role, content = content, cloneId = cloneId, counterpart = counterpart)
 
     private fun anyInstant(): Instant {
         any(Instant::class.java)

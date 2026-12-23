@@ -97,3 +97,14 @@ data class RegisterCallTaskReqDto(
     val callId: Long,
     val routine: CreateRoutineReqDto,
 )
+
+data class CallMemoResDto(
+    val callId: Long,
+    @Schema(description = "통화를 시작한 시각입니다. 채팅에 카드로 넣을 때 이 시각으로 자리를 정합니다.")
+    val calledAt: Instant,
+    val summary: String,
+    @Schema(description = "통화에서 사용자가 정한 일입니다. 없으면 빈 배열입니다.")
+    val decisions: List<String>,
+)
+
+fun AiCallMemo.toResDto() = CallMemoResDto(callId = callId, calledAt = createdAt, summary = summary.orEmpty(), decisions = decisions)

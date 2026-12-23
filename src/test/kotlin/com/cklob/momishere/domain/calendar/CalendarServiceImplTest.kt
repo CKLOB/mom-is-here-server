@@ -66,6 +66,25 @@ class CalendarServiceImplTest {
         )
 
     @Test
+    fun `가까운 일정은 오늘 0시부터 찾고 연동이나 동의가 없으면 조회하지 않는다`() {
+        val today = LocalDate.of(2026, 12, 18).atStartOfDay(zone)
+        val event = CalendarEvent(memberId = 1L, title = "치과", startAt = today.toInstant(), endAt = today.plusHours(1).toInstant(), id = 3L)
+        given(settingRepository.findByMemberId(1L)).willReturn(CalendarSyncSetting(memberId = 1L, enabled = true))
+        given(consentService.isAgreed(1L, ConsentType.CALENDAR_INTEGRATION)).willReturn(true, false)
+        given(
+            eventRepository.findTop50ByMemberIdAndEndAtAfterAndStartAtBeforeOrderByStartAtAsc(
+                1L,
+                today.toInstant(),
+                today.plusDays(7).toInstant(),
+            ),
+        ).willReturn(listOf(event))
+
+        assertEquals(listOf("치과"), service.getUpcomingEvents(1L, 7L).events.map { it.title })
+        assertEquals(UpcomingEventsResDto(calendarIntegrated = false, events = emptyList()), service.getUpcomingEvents(1L, 7L))
+        assertFalse(service.getUpcomingEvents(2L, 7L).calendarIntegrated)
+    }
+
+    @Test
     fun `연동이 켜져 있고 동의가 있으면 해당 월의 일정과 집안일을 함께 돌려준다`() {
         val memberId = 1L
         val monthStart = LocalDate.of(2026, 12, 1).atStartOfDay(zone).toInstant()

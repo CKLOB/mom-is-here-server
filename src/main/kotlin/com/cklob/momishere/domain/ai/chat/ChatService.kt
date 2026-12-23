@@ -4,6 +4,8 @@ import com.cklob.momishere.domain.ai.AiStyleService
 import com.cklob.momishere.domain.ai.GetAiStyleReqDto
 import com.cklob.momishere.domain.ai.clone.CloneService
 import com.cklob.momishere.domain.ai.clone.FindUsableProfileReqDto
+import com.cklob.momishere.domain.ai.context.LifeContextService
+import com.cklob.momishere.domain.ai.context.isPersonal
 import com.cklob.momishere.domain.ai.persona.AiPersonaIdReqDto
 import com.cklob.momishere.domain.ai.persona.AiPersonaService
 import com.cklob.momishere.domain.auth.MemberLanguage
@@ -38,10 +40,13 @@ interface ChatService {
 
     fun queryMessages(reqDto: QueryChatMessagesReqDto): List<ChatMessageResDto>
 
-    /** 본인 대화의 AI 답변 내용을 돌려준다. 다른 도메인이 AI 답변을 함께 보여줄 때 쓴다. */
+    /** 본인 대화의 AI 답변 내용을 돌려준다. 본인이 다시 듣거나 볼 때 쓴다. */
     fun findAiAnswer(reqDto: FindAiAnswerReqDto): String
 
-    /** 통화가 이어받을 최근 사용자 발화를 오래된 것부터 돌려준다. 보관 기간 안에 같은 상대와 나눈 본인 대화가 없으면 빈 목록이다. */
+    /** [findAiAnswer]와 같지만 다른 가족에게 보여 줄 때 쓴다. 회원의 생활 정보나 통화 요약을 보고 만든 답변이면 null이다. */
+    fun findShareableAiAnswer(reqDto: FindAiAnswerReqDto): String?
+
+    /** 통화가 이어받을 최근 대화를 오래된 것부터 돌려준다. 보관 기간 안에 같은 상대와 나눈 본인 대화가 없으면 빈 목록이다. */
     fun findCallHistory(reqDto: FindCallHistoryReqDto): List<ChatTurn>
 }
 
@@ -54,6 +59,7 @@ class ChatServiceImpl(
     private val aiPersonaService: AiPersonaService,
     private val connectService: ConnectService,
     private val memberService: MemberService,
+    private val lifeContextService: LifeContextService,
     private val aiServiceClient: AiServiceClient,
     private val transactionTemplate: TransactionTemplate,
     private val chatProperties: ChatProperties,
@@ -74,7 +80,15 @@ class ChatServiceImpl(
                 ?.let { ChatParent(it.parentId, it.profile, it.parentLabel) }
         val parent = pickChatParent(clone, connectService.listConnections(reqDto.memberId))
         val language = memberService.findLanguage(reqDto.memberId)
-        val request = buildChatRequest(reqDto.question, history, style, parent, persona?.toCustomPersona())
+        val request =
+            buildChatRequest(
+                reqDto.question,
+                history,
+                style,
+                parent,
+                persona?.toCustomPersona(),
+                lifeContextService.build(reqDto.memberId),
+            )
         val result = aiServiceClient.call(reqDto.memberId) { readChat(it, request, language) }
         val family = parent?.profile.orEmpty()
 
@@ -121,6 +135,9 @@ class ChatServiceImpl(
                             cloneId = usedCloneId,
                             suggestedTasks = result.done.taskCandidates.map { SuggestedTask(it.title, it.dueHint) },
                             askParent = result.done.askParent?.let { AskParentSuggestion(it.question, it.reason) },
+                            counterpart = toCounterpart(usedCloneId, reqDto.personaId),
+                            // 앞 답변에 있던 개인 정보를 다시 말할 수 있어 이어받은 대화도 함께 본다.
+                            personal = request.lifeContext?.isPersonal() == true || history.any { it.personal },
                             createdAt = now,
                         ),
                     ).toResDto(setOfNotNull(usedCloneId))
@@ -219,7 +236,12 @@ class ChatServiceImpl(
             .toSet()
 
     @Transactional(readOnly = true)
-    override fun findAiAnswer(reqDto: FindAiAnswerReqDto): String {
+    override fun findAiAnswer(reqDto: FindAiAnswerReqDto): String = findOwnAnswer(reqDto).content
+
+    @Transactional(readOnly = true)
+    override fun findShareableAiAnswer(reqDto: FindAiAnswerReqDto): String? = findOwnAnswer(reqDto).takeUnless { it.personal }?.content
+
+    private fun findOwnAnswer(reqDto: FindAiAnswerReqDto): AiMessage {
         val message =
             aiMessageRepository
                 .findById(reqDto.messageId)
@@ -228,14 +250,18 @@ class ChatServiceImpl(
         if (!aiConversationRepository.existsByIdAndMemberId(message.conversationId, reqDto.memberId)) {
             throw ExpectedException("AI 답변을 찾을 수 없습니다.", HttpStatus.NOT_FOUND)
         }
-        return message.content
+        return message
     }
 
     @Transactional(readOnly = true)
     override fun findCallHistory(reqDto: FindCallHistoryReqDto): List<ChatTurn> {
         val conversation =
             aiConversationRepository.findLatestWithClone(reqDto.memberId, reqDto.cloneId, retentionCutoff()) ?: return emptyList()
-        return toCallHistory(aiMessageRepository.findTop20ByConversationIdOrderByIdDesc(requireNotNull(conversation.id)), reqDto.cloneId)
+        return toCallHistory(
+            aiMessageRepository.findTop20ByConversationIdOrderByIdDesc(requireNotNull(conversation.id)),
+            reqDto.cloneId,
+            toCounterpart(reqDto.cloneId, reqDto.personaId),
+        )
     }
 
     private fun retentionCutoff(): Instant = Instant.now().minus(chatProperties.retentionDays.coerceAtLeast(1), ChronoUnit.DAYS)

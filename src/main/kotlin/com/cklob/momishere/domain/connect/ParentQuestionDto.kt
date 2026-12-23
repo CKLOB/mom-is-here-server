@@ -12,7 +12,11 @@ data class AskParentReqDto(
     @field:NotBlank(message = "질문을 입력해 주세요.")
     @field:Size(max = 1000, message = "질문은 1000자 이하여야 합니다.")
     val question: String,
-    @Schema(description = "이 질문에 먼저 답한 AI 답변 메시지 ID입니다. 넘기면 AI 답변을 부모 답변과 나란히 보여줍니다.")
+    @Schema(
+        description =
+            "이 질문에 먼저 답한 AI 답변 메시지 ID입니다. 넘기면 AI 답변을 부모 답변과 나란히 보여줍니다. " +
+                "내 일정·할 일·통화 요약 같은 생활 정보를 보고 만든 답변이면 부모에게 보내지 않고 aiAnswer가 null입니다.",
+    )
     val aiMessageId: Long? = null,
 )
 

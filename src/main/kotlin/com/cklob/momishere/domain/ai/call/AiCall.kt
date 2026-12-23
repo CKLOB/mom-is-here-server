@@ -10,7 +10,7 @@ import jakarta.persistence.Id
 import jakarta.persistence.Table
 import java.time.Instant
 
-/** AI 엄빠 통화 한 번의 기록. 음성과 대화 내용은 저장하지 않고 시간과 응답 지연 지표만 남긴다. */
+/** AI 엄빠 통화 한 번의 기록. 음성과 대화 내용은 저장하지 않고 시간과 응답 지연 지표만 남긴다. 요약은 [AiCallMemo]에 따로 둔다. */
 @Entity
 @Table(name = "ai_call")
 class AiCall(
