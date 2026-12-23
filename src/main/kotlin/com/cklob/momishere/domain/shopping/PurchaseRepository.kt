@@ -6,6 +6,8 @@ import java.time.Instant
 interface PurchaseRepository : JpaRepository<Purchase, Long> {
     fun findFirstByShoppingItemIdOrderByIdDesc(shoppingItemId: Long): Purchase?
 
+    fun findTop500ByMemberIdOrderByPurchasedAtDescIdDesc(memberId: Long): List<Purchase>
+
     fun findAllByMemberIdAndCategory(
         memberId: Long,
         category: ItemCategory,

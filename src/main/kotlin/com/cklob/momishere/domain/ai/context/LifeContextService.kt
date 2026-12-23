@@ -3,12 +3,16 @@ package com.cklob.momishere.domain.ai.context
 import com.cklob.momishere.domain.ai.call.CallMemoService
 import com.cklob.momishere.domain.calendar.CalendarService
 import com.cklob.momishere.domain.knowhow.family.FamilyRecipeService
+import com.cklob.momishere.domain.routine.RoutineResDto
 import com.cklob.momishere.domain.routine.RoutineService
 import com.cklob.momishere.domain.shopping.ShoppingService
 import com.cklob.momishere.global.ai.client.models.LifeContext
+import com.cklob.momishere.global.ai.client.models.LifeEvent
+import com.cklob.momishere.global.ai.client.models.LifeLookup
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import java.time.Clock
+import java.time.LocalDate
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 
@@ -31,24 +35,76 @@ class LifeContextService(
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
 
-    /** [usableCloneId]는 이번 대화에 실제로 쓰는 부모 클론이다. 쓰지 않으면 null이다. */
+    /**
+     * [usableCloneId]는 이번 대화에 실제로 쓰는 부모 클론이다. 쓰지 않으면 null이다.
+     * [question]이 있으면 미리 넣는 정보에 없는 기록을 그 질문에 필요한 만큼만 더 찾는다 (ADR 0024). 통화는 시작할 때 질문을 몰라 넘기지 않는다.
+     */
     fun build(
         memberId: Long,
         usableCloneId: Long?,
+        question: String? = null,
+        previousQuestion: String? = null,
     ): LifeContext {
         val now = clock.instant()
         val weather = CompletableFuture.supplyAsync { part("weather") { calendarService.getWeather(memberId) } }
         val calendar = part("calendar") { calendarService.getUpcomingEvents(memberId, UPCOMING_DAYS) }
+        val routines = part("tasks") { routineService.listRoutines(memberId) }
+        val recipeTitles = part("recipes") { familyRecipeService.findTitlesForAi(memberId) }
         return LifeContext(
             calendarConnected = calendar?.calendarIntegrated,
             events = calendar?.takeIf { it.calendarIntegrated }?.let { toLifeEvents(it.events) },
-            tasks = part("tasks") { toLifeTasks(routineService.listRoutines(memberId), now) },
+            tasks = routines?.let { toLifeTasks(it, now) },
             shopping = part("shopping") { toShoppingNames(shoppingService.listItems(memberId)) },
             pantry = part("pantry") { toLifePantry(shoppingService.listOwnedItems(memberId)) },
-            recipes = part("recipes") { toRecipeTitles(familyRecipeService.findTitlesForAi(memberId)) },
+            recipes = recipeTitles?.let(::toRecipeTitles),
             recentCalls = part("calls") { callMemoService.findRecent(memberId, usableCloneId).map { it.toLifeCall() }.ifEmpty { null } },
             weather = weather.completeOnTimeout(null, WEATHER_WAIT_SECONDS, TimeUnit.SECONDS).join()?.toLifeWeather(),
+            lookup =
+                question?.let {
+                    val today = now.toKstDate()
+                    lookUp(memberId, LifeQuestion(it, previousQuestion, today), today, routines.orEmpty(), recipeTitles.orEmpty())
+                },
         )
+    }
+
+    private fun lookUp(
+        memberId: Long,
+        question: LifeQuestion,
+        today: LocalDate,
+        routines: List<RoutineResDto>,
+        recipeTitles: List<String>,
+    ): LifeLookup? {
+        val titles = pickRecipeTitles(recipeTitles, question)
+        val recipes =
+            titles.takeIf { it.isNotEmpty() }?.let {
+                part("lookup recipes") { toLifeRecipes(familyRecipeService.findForAi(memberId, it)) }
+            }
+        if (!question.asksRecord) return LifeLookup(recipes = recipes).orNullIfUnused()
+
+        val events = part("lookup events") { findEvents(memberId, question, today) }
+        val purchases = part("lookup purchases") { toLifePurchases(pickPurchases(shoppingService.findPurchases(memberId), question)) }
+        val completions = toLifeCompletions(pickRoutines(routines, question))
+        // 아무것도 없으면 분명히 물어본 쪽만 '찾지 못함'으로 알린다. "이불은 언제 빨아?" 같은 생활 질문에는 알리지 않는다.
+        val nothing = events.isNullOrEmpty() && purchases.isNullOrEmpty() && completions.isEmpty() && recipes.isNullOrEmpty()
+        return LifeLookup(
+            events = events?.takeIf { it.isNotEmpty() || (nothing && question.asksEvents && !question.asksPurchase) },
+            purchases = purchases?.takeIf { it.isNotEmpty() || (nothing && question.asksPurchase) },
+            completions = completions.ifEmpty { null },
+            recipes = recipes,
+        ).orNullIfUnused()
+    }
+
+    /** 캘린더 화면처럼 앞뒤 1년에서 찾는다. 더 먼 날짜를 물었으면 그날까지 넓힌다. 캘린더 연동이나 동의가 없으면 null이다. */
+    private fun findEvents(
+        memberId: Long,
+        question: LifeQuestion,
+        today: LocalDate,
+    ): List<LifeEvent>? {
+        val from = minOf(today.minusYears(1), question.period?.from ?: today)
+        val to = maxOf(today.plusYears(1), question.period?.to ?: today)
+        return calendarService
+            .findEvents(memberId, from.atStartOfDay(KST).toInstant(), to.plusDays(1).atStartOfDay(KST).toInstant())
+            ?.let { toLifeEvents(pickEvents(it, question, today)) }
     }
 
     // 일정 제목 같은 내용이 로그에 남지 않게 예외 종류만 적는다.

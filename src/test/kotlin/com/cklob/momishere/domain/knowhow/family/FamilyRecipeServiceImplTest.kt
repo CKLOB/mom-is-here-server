@@ -86,8 +86,10 @@ class FamilyRecipeServiceImplTest {
         given(consentService.isAgreed(anyLong(), eqType(ConsentType.FAMILY_CONNECT))).willAnswer { it.getArgument<Long>(0) in agreed }
 
         assertEquals(listOf("된장찌개", "김밥", "잡채"), service.findTitlesForAi(1L))
+        assertEquals(listOf("된장찌개"), service.findForAi(1L, listOf("된장찌개", "팁", "없는 것")).map { it.title })
         agreed -= 2L
         assertEquals(listOf("잡채"), service.findTitlesForAi(1L))
+        assertEquals(emptyList(), service.findForAi(1L, listOf("된장찌개", "김밥")))
         agreed += 2L
         agreed -= 4L
         assertEquals(listOf("된장찌개", "김밥"), service.findTitlesForAi(1L))
@@ -98,7 +100,7 @@ class FamilyRecipeServiceImplTest {
         author: Long,
         reviewer: Long?,
         kind: FamilyRecipeKind = FamilyRecipeKind.RECIPE,
-        id: Long? = null,
+        id: Long? = author * 10 + (reviewer ?: 0L),
     ) = FamilyRecipe(authorMemberId = author, kind = kind, title = title, body = "", id = id).apply {
         status = ApprovalStatus.APPROVED
         reviewedByMemberId = reviewer
@@ -148,6 +150,26 @@ class FamilyRecipeServiceImplTest {
             service.findApprovedFor(FindApprovedFamilyRecipesReqDto(1L, listOf("두부"), 20)).map { it.title },
         )
         assertEquals(listOf("잡채"), service.findTitlesForAi(1L))
+        assertEquals(listOf("잡채"), service.findForAi(1L, listOf("탈퇴한 부모가 승인한 김밥", "잡채", "된장찌개")).map { it.title })
+    }
+
+    @Test
+    fun `가족 팁은 추천에는 쓰고 AI에 주는 레시피 제목과 본문에서는 뺀다`() {
+        connect(1L, 2L to RelationType.PARENT)
+        given(consentService.isAgreed(anyLong(), eqType(ConsentType.FAMILY_CONNECT))).willReturn(true)
+        given(recipes.findAllByAuthorMemberIdInAndStatusOrderByIdDesc(listOf(2L, 1L), ApprovalStatus.APPROVED)).willReturn(
+            listOf(approved("두부 보관", 2L, 1L, FamilyRecipeKind.TIP, id = 14L), approved("된장찌개", 2L, 1L, id = 13L)),
+        )
+        given(ingredients.findAllByRecipeIdInOrderByIdAsc(anyList())).willAnswer { call ->
+            call.getArgument<List<Long>>(0).map { FamilyRecipeIngredient(it, "두부") }
+        }
+
+        assertEquals(
+            listOf("두부 보관", "된장찌개"),
+            service.findApprovedFor(FindApprovedFamilyRecipesReqDto(1L, listOf("두부"), 20)).map { it.title },
+        )
+        assertEquals(listOf("된장찌개"), service.findTitlesForAi(1L))
+        assertEquals(listOf("된장찌개"), service.findForAi(1L, listOf("두부 보관", "된장찌개")).map { it.title })
     }
 
     private fun eqType(type: ConsentType): ConsentType {

@@ -63,6 +63,9 @@ interface ShoppingService {
         ownedItemId: Long,
     )
 
+    /** 샀다고 표시한 기록을 최근 것부터 최대 500개 돌려준다. */
+    fun findPurchases(memberId: Long): List<PurchaseResDto>
+
     fun listPantrySuggestions(memberId: Long): List<PantrySuggestionResDto>
 
     /** 구매 간격으로 보아 다시 살 때가 된 물품을 근거가 많은 순서로 찾는다. 장보기 목록이나 보유 물품에 있으면 뺀다. */

@@ -92,7 +92,12 @@ class ChatServiceImpl(
                 style,
                 parent,
                 persona?.toCustomPersona(),
-                lifeContextService.build(reqDto.memberId, usedCloneId),
+                lifeContextService.build(
+                    reqDto.memberId,
+                    usedCloneId,
+                    question = reqDto.question,
+                    previousQuestion = history.firstOrNull { it.role == ChatRole.USER }?.content,
+                ),
             )
         val result = aiServiceClient.call(reqDto.memberId) { readChat(it, request, language) }
         val family = parent?.profile.orEmpty()
@@ -134,7 +139,7 @@ class ChatServiceImpl(
                             conversationId = conversationId,
                             role = ChatRole.ASSISTANT,
                             content = result.answer,
-                            sources = toChatSources(result.done),
+                            sources = (toChatSources(result.done) + toRecipeSources(request.lifeContext)).distinct(),
                             familySources = citedFamilySources(family, result.done),
                             cloneId = usedCloneId,
                             suggestedTasks = result.done.taskCandidates.map { SuggestedTask(it.title, it.dueHint) },

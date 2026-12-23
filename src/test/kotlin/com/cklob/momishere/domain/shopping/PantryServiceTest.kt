@@ -61,6 +61,11 @@ class PantryServiceTest {
                     when (it.method.name) {
                         "findFirstByShoppingItemIdOrderByIdDesc" ->
                             purchases.values.lastOrNull { purchase -> purchase.shoppingItemId == it.getArgument<Long>(0) }
+                        "findTop500ByMemberIdOrderByPurchasedAtDescIdDesc" ->
+                            purchases.values
+                                .filter { purchase ->
+                                    purchase.memberId == it.getArgument<Long>(0)
+                                }.sortedByDescending { p -> p.purchasedAt }
                         "findAllByMemberIdAndCategory" ->
                             purchases.values.filter { purchase -> purchase.category == it.getArgument<ItemCategory>(1) }
                         "findAllByMemberIdAndPurchasedAtGreaterThanEqual" ->
@@ -131,6 +136,21 @@ class PantryServiceTest {
         assertEquals(ItemCategory.HOUSEHOLD, result.category)
         assertEquals(emptyList(), owned.values.toList())
         assertEquals(ItemCategory.HOUSEHOLD, purchases.values.single().category)
+    }
+
+    @Test
+    fun `구매 기록은 본인 것만 최근 것부터 돌려준다`() {
+        item(1, "휴지")
+        item(2, "우유")
+        item(3, "세제", memberId = 2L)
+        service.setChecked(MEMBER_ID, 1, true)
+        service.setChecked(2L, 3, true)
+        now += Duration.ofDays(1)
+        service.setChecked(MEMBER_ID, 2, true)
+
+        assertEquals(listOf("우유", "휴지"), service.findPurchases(MEMBER_ID).map { it.name })
+        assertEquals(now, service.findPurchases(MEMBER_ID).first().purchasedAt)
+        assertEquals(listOf("세제"), service.findPurchases(2L).map { it.name })
     }
 
     @Test

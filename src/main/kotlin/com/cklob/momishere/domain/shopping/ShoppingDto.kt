@@ -104,6 +104,11 @@ fun OwnedItem.toResDto() =
         category = category ?: guessItemCategory(name),
     )
 
+data class PurchaseResDto(
+    val name: String,
+    val purchasedAt: Instant,
+)
+
 data class PantrySuggestionResDto(
     @Schema(description = "보유 여부를 물어볼 재료 이름입니다.")
     val name: String,

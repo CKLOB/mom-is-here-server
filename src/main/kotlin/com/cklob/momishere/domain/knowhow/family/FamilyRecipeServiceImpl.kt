@@ -213,6 +213,11 @@ class FamilyRecipeServiceImpl(
     override fun findTitlesForAi(memberId: Long): List<String> =
         findUsableByAi(memberId).filter { it.kind == FamilyRecipeKind.RECIPE }.map { it.title }
 
+    override fun findForAi(
+        memberId: Long,
+        titles: Collection<String>,
+    ): List<FamilyRecipeResDto> = toResDtos(findUsableByAi(memberId).filter { it.kind == FamilyRecipeKind.RECIPE && it.title in titles })
+
     override fun findApprovedFor(reqDto: FindApprovedFamilyRecipesReqDto): List<FamilyRecipeResDto> =
         rankByIngredientMatch(toResDtos(findUsableByAi(reqDto.memberId)), reqDto.ingredients).take(reqDto.limit)
 
