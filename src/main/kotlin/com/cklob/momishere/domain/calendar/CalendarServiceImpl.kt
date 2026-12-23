@@ -35,13 +35,13 @@ class CalendarServiceImpl(
         if (reqDto.enabled) {
             consentService.requireAgreed(memberId, ConsentType.CALENDAR_INTEGRATION)
         }
-        val setting = calendarSyncSettingRepository.findByMemberId(memberId) ?: CalendarSyncSetting(memberId = memberId)
+        val setting = findOrCreateSetting(memberId)
         setting.enabled = reqDto.enabled
         setting.regionCode = reqDto.regionCode
         setting.updatedAt = Instant.now()
-        // 연동을 끄면 그동안 앱이 전달한 일정을 지우고 지역 기반 수동 설정만 남긴다.
+        // 연동을 끄면 휴대폰에서 온 일정을 지우고 직접 적은 일정과 지역 설정만 남긴다.
         if (!reqDto.enabled) {
-            calendarEventRepository.deleteAllByMemberId(memberId)
+            calendarEventRepository.deleteAllByMemberIdAndSource(memberId, CalendarEventSource.DEVICE)
         }
         return calendarSyncSettingRepository.save(setting).toResDto()
     }
@@ -51,16 +51,32 @@ class CalendarServiceImpl(
         memberId: Long,
         reqDto: CreateCalendarEventReqDto,
     ): CalendarEventResDto {
+        // 앱은 휴대폰 캘린더에서 읽은 일정에만 externalId를 보낸다.
+        val externalId = reqDto.externalId?.trim()?.takeIf { it.isNotEmpty() }
+        if (externalId == null) {
+            requireValidPeriod(reqDto.startAt, reqDto.endAt)
+            return calendarEventRepository
+                .save(
+                    CalendarEvent(
+                        memberId = memberId,
+                        title = reqDto.title,
+                        startAt = reqDto.startAt,
+                        endAt = reqDto.endAt,
+                        allDay = reqDto.allDay,
+                        location = normalizeLocation(reqDto.location),
+                        source = CalendarEventSource.MANUAL,
+                    ),
+                ).toResDto()
+        }
         val setting = findSettingOrDefault(memberId)
         if (!setting.enabled) {
             throw ExpectedException("캘린더 연동이 꺼져 있습니다. 먼저 켜 주세요.", HttpStatus.FORBIDDEN)
         }
         consentService.requireAgreed(memberId, ConsentType.CALENDAR_INTEGRATION)
-        val normalizedExternalId = reqDto.externalId?.trim()?.takeIf { it.isNotEmpty() }
-        val existing = normalizedExternalId?.let { calendarEventRepository.findByMemberIdAndExternalId(memberId, it) }
+        val existing = calendarEventRepository.findByMemberIdAndExternalId(memberId, externalId)
         val event =
             if (existing != null) {
-                existing.update(title = reqDto.title, startAt = reqDto.startAt, endAt = reqDto.endAt)
+                existing.update(title = reqDto.title, startAt = reqDto.startAt, endAt = reqDto.endAt, allDay = reqDto.allDay)
                 calendarEventRepository.save(existing)
             } else {
                 calendarEventRepository.save(
@@ -69,7 +85,9 @@ class CalendarServiceImpl(
                         title = reqDto.title,
                         startAt = reqDto.startAt,
                         endAt = reqDto.endAt,
-                        externalId = normalizedExternalId,
+                        externalId = externalId,
+                        allDay = reqDto.allDay,
+                        source = CalendarEventSource.DEVICE,
                     ),
                 )
             }
@@ -77,15 +95,27 @@ class CalendarServiceImpl(
     }
 
     @Transactional
+    override fun updateEvent(
+        memberId: Long,
+        eventId: Long,
+        reqDto: UpdateCalendarEventReqDto,
+    ): CalendarEventResDto {
+        val event = findOwnEvent(memberId, eventId)
+        if (event.externalId != null) {
+            throw ExpectedException("휴대폰에서 온 일정은 휴대폰 캘린더에서 고쳐 주세요.", HttpStatus.CONFLICT)
+        }
+        requireValidPeriod(reqDto.startAt, reqDto.endAt)
+        event.update(title = reqDto.title, startAt = reqDto.startAt, endAt = reqDto.endAt, allDay = reqDto.allDay)
+        event.location = normalizeLocation(reqDto.location)
+        event.source = CalendarEventSource.MANUAL
+        return event.toResDto()
+    }
+
+    @Transactional
     override fun deleteEvent(
         memberId: Long,
         eventId: Long,
-    ) {
-        val event =
-            calendarEventRepository.findByIdAndMemberId(eventId, memberId)
-                ?: throw ExpectedException("일정을 찾을 수 없습니다.", HttpStatus.NOT_FOUND)
-        calendarEventRepository.delete(event)
-    }
+    ) = calendarEventRepository.delete(findOwnEvent(memberId, eventId))
 
     // 날씨 제공자를 기다리는 동안 DB 커넥션을 잡지 않는다. 조회는 각자 짧은 트랜잭션으로 끝난다.
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -93,7 +123,7 @@ class CalendarServiceImpl(
         val setting = findSettingOrDefault(memberId)
         val integrated = isCalendarIntegrated(setting.enabled, consentService.isAgreed(memberId, ConsentType.CALENDAR_INTEGRATION))
 
-        val events = if (integrated) findTodayEvents(memberId) else emptyList()
+        val events = findTodayEvents(memberId, integrated)
 
         val language = memberService.findLanguage(memberId)
         val weather =
@@ -104,7 +134,7 @@ class CalendarServiceImpl(
     }
 
     override fun getTodayEvents(memberId: Long): List<CalendarEventResDto> =
-        if (isIntegrated(memberId)) findTodayEvents(memberId) else emptyList()
+        if (isIntegrated(memberId)) findTodayEvents(memberId, integrated = true) else emptyList()
 
     override fun findEventStartTimes(
         memberId: Long,
@@ -165,24 +195,7 @@ class CalendarServiceImpl(
         val setting = findSettingOrDefault(memberId)
         val integrated = isCalendarIntegrated(setting.enabled, consentService.isAgreed(memberId, ConsentType.CALENDAR_INTEGRATION))
 
-        val events =
-            if (integrated) {
-                val monthStart = targetMonth.atDay(1).atStartOfDay(zone).toInstant()
-                val nextMonthStart =
-                    targetMonth
-                        .plusMonths(1)
-                        .atDay(1)
-                        .atStartOfDay(zone)
-                        .toInstant()
-                calendarEventRepository
-                    .findAllByMemberIdAndStartAtGreaterThanEqualAndStartAtLessThanOrderByStartAtAsc(
-                        memberId,
-                        monthStart,
-                        nextMonthStart,
-                    ).map { it.toResDto() }
-            } else {
-                emptyList()
-            }
+        val events = findVisibleEvents(memberId, targetMonth.atDay(1), targetMonth.plusMonths(1).atDay(1), integrated)
 
         val routines = routineService.listRoutines(memberId)
         val days = assembleCalendarDays(targetMonth, events, routines, zone)
@@ -210,19 +223,54 @@ class CalendarServiceImpl(
             consentService.isAgreed(memberId, ConsentType.CALENDAR_INTEGRATION),
         )
 
-    private fun findTodayEvents(memberId: Long): List<CalendarEventResDto> {
-        val zone = clock.zone
+    private fun findTodayEvents(
+        memberId: Long,
+        integrated: Boolean,
+    ): List<CalendarEventResDto> {
         val today = LocalDate.now(clock)
-        return calendarEventRepository
-            .findAllByMemberIdAndStartAtBetween(
-                memberId,
-                today.atStartOfDay(zone).toInstant(),
-                today.plusDays(1).atStartOfDay(zone).toInstant(),
-            ).map { it.toResDto() }
+        return findVisibleEvents(memberId, today, today.plusDays(1), integrated)
     }
+
+    /** 회원 본인에게 보여 줄 일정. 직접 적은 일정은 늘 보이고 휴대폰 일정은 연동과 동의가 있을 때만 읽는다. */
+    private fun findVisibleEvents(
+        memberId: Long,
+        from: LocalDate,
+        toExclusive: LocalDate,
+        integrated: Boolean,
+    ): List<CalendarEventResDto> =
+        calendarEventRepository
+            .findOverlapping(
+                memberId,
+                from.atStartOfDay(clock.zone).toInstant(),
+                toExclusive.atStartOfDay(clock.zone).toInstant(),
+                if (integrated) CalendarEventSource.entries else listOf(CalendarEventSource.MANUAL),
+            ).map { it.toResDto() }
+
+    private fun findOwnEvent(
+        memberId: Long,
+        eventId: Long,
+    ): CalendarEvent =
+        calendarEventRepository.findByIdAndMemberId(eventId, memberId)
+            ?: throw ExpectedException("일정을 찾을 수 없습니다.", HttpStatus.NOT_FOUND)
+
+    private fun requireValidPeriod(
+        startAt: Instant,
+        endAt: Instant,
+    ) {
+        if (endAt.isBefore(startAt)) throw ExpectedException("종료 시각은 시작 시각보다 앞설 수 없습니다.", HttpStatus.BAD_REQUEST)
+    }
+
+    private fun normalizeLocation(location: String?): String? = location?.trim()?.takeIf { it.isNotEmpty() }
 
     private fun findSettingOrDefault(memberId: Long): CalendarSyncSetting =
         calendarSyncSettingRepository.findByMemberId(memberId) ?: CalendarSyncSetting(memberId = memberId)
+
+    // 설정 행이 없는 회원이 연달아 저장해도 유일 제약에 걸려 실패하지 않도록, 없을 때만 upsert로 기본값 행을 만들고 다시 읽는다.
+    private fun findOrCreateSetting(memberId: Long): CalendarSyncSetting {
+        calendarSyncSettingRepository.findByMemberId(memberId)?.let { return it }
+        calendarSyncSettingRepository.insertDefaultIfAbsent(memberId)
+        return requireNotNull(calendarSyncSettingRepository.findByMemberId(memberId))
+    }
 }
 
 private fun CalendarSyncSetting.toResDto() = CalendarSettingResDto(enabled = enabled, regionCode = regionCode)

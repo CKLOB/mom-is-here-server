@@ -1,6 +1,7 @@
 package com.cklob.momishere.domain.ai.voiceclone
 
 import com.cklob.momishere.domain.ai.chat.ChatService
+import com.cklob.momishere.domain.ai.clone.CloneService
 import com.cklob.momishere.domain.ai.voice.AiSpeechClient
 import com.cklob.momishere.domain.auth.AuthService
 import com.cklob.momishere.domain.auth.MemberService
@@ -27,6 +28,7 @@ class VoiceCloneServiceImpl(
     private val aiVoiceCloneClient: AiVoiceCloneClient,
     private val aiSpeechClient: AiSpeechClient,
     private val consentService: ConsentService,
+    private val cloneService: CloneService,
     private val connectionRepository: ConnectionRepository,
     private val authService: AuthService,
     private val chatService: ChatService,
@@ -96,13 +98,16 @@ class VoiceCloneServiceImpl(
             resolveVoiceSource(
                 isSelfOrConnected = requesterId == ownerId || isConnected(requesterId, ownerId),
                 hasClone = clone != null,
-                ownerAgreed = consentService.isAgreed(ownerId, ConsentType.VOICE_CLONE),
+                ownerAgreed = isVoiceAllowed(requesterId, ownerId),
             )
         if (source != VoiceSource.CLONED) return null
         recordCloneSynthesis(requesterId, ownerId)
         log.info("Voice call requesterId={} ownerId={}", requesterId, ownerId)
         return clone!!.providerVoiceId
     }
+
+    override fun isRegisteredVoice(providerVoiceId: String): Boolean =
+        voiceCloneRepository.existsByProviderVoiceId(providerVoiceId) || voiceDeletionRepository.existsByProviderVoiceId(providerVoiceId)
 
     // AI 서비스 호출(최대 60초) 동안 DB 트랜잭션을 잡지 않는다. 횟수 기록은 recordCloneSynthesis가 먼저 커밋한다.
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -112,7 +117,7 @@ class VoiceCloneServiceImpl(
             resolveVoiceSource(
                 isSelfOrConnected = reqDto.requesterId == reqDto.ownerId || isConnected(reqDto.requesterId, reqDto.ownerId),
                 hasClone = clone != null,
-                ownerAgreed = consentService.isAgreed(reqDto.ownerId, ConsentType.VOICE_CLONE),
+                ownerAgreed = isVoiceAllowed(reqDto.requesterId, reqDto.ownerId),
             )
         val text = resolveSpeechText(source, reqDto.requesterId, reqDto.text, reqDto.aiMessageId, chatService)
         if (source == VoiceSource.CLONED) recordCloneSynthesis(reqDto.requesterId, reqDto.ownerId)
@@ -167,6 +172,12 @@ class VoiceCloneServiceImpl(
             }
         }
     }
+
+    /** 별도 동의가 남아 있고, 요청한 자녀의 클론을 끄지 않았어야 한다. */
+    private fun isVoiceAllowed(
+        requesterId: Long,
+        ownerId: Long,
+    ): Boolean = consentService.isAgreed(ownerId, ConsentType.VOICE_CLONE) && ownerId !in cloneService.findPausedParentIds(requesterId)
 
     private fun isConnected(
         memberA: Long,

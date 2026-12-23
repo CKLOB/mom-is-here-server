@@ -1,6 +1,9 @@
 package com.cklob.momishere.domain.ai.persona
 
 import com.cklob.momishere.domain.ai.AiStyle
+import com.cklob.momishere.domain.ai.call.CallPersona
+import com.cklob.momishere.domain.ai.voice.DefaultVoiceOption
+import com.cklob.momishere.domain.ai.voice.DefaultVoiceProperties
 import com.cklob.momishere.domain.auth.MemberWithdrawnEvent
 import com.cklob.momishere.global.exception.ExpectedException
 import org.mockito.BDDMockito.given
@@ -21,7 +24,14 @@ import kotlin.test.assertTrue
 class AiPersonaServiceImplTest {
     private val personaRepository = mock(AiPersonaRepository::class.java)
     private val photoRepository = mock(AiPersonaPhotoRepository::class.java)
-    private val service = AiPersonaServiceImpl(personaRepository, photoRepository)
+    private val voices =
+        DefaultVoiceProperties(
+            listOf(
+                DefaultVoiceOption(key = "mom-warm", persona = CallPersona.MOM, name = "포근한 목소리", voiceId = "MomWarm1"),
+                DefaultVoiceOption(key = "dad-calm", persona = CallPersona.DAD, name = "차분한 목소리", voiceId = "DadCalm1"),
+            ),
+        )
+    private val service = AiPersonaServiceImpl(personaRepository, photoRepository, voices)
 
     private val jpegBytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte())
     private val pngBytes = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
@@ -133,6 +143,23 @@ class AiPersonaServiceImplTest {
     }
 
     @Test
+    fun `수정 시 말투를 생략하면 유지하고 지우라고 하면 null로 비운다`() {
+        val persona =
+            AiPersona(
+                memberId = 1L,
+                name = "엄마",
+                relationLabel = "엄마",
+                tonePreset = AiStyle.GENTLE,
+                id = 5L,
+            )
+        given(personaRepository.findByIdAndMemberId(5L, 1L)).willReturn(persona)
+        given(personaRepository.save(persona)).willReturn(persona)
+
+        assertEquals(AiStyle.GENTLE, service.update(UpdateAiPersonaReqDto(1L, 5L, name = "새 이름")).tonePreset)
+        assertNull(service.update(UpdateAiPersonaReqDto(1L, 5L, clearTonePreset = true)).tonePreset)
+    }
+
+    @Test
     fun `사진을 등록하고 조회하고 삭제하면 hasPhoto와 사진 데이터가 갱신된다`() {
         val persona = AiPersona(memberId = 1L, name = "엄마", relationLabel = "엄마", hasPhoto = false, id = 7L)
         given(personaRepository.findByIdAndMemberId(7L, 1L)).willReturn(persona)
@@ -174,6 +201,76 @@ class AiPersonaServiceImplTest {
 
         verify(photoRepository).deleteAllByPersonaIdIn(listOf(11L, 12L))
         verify(personaRepository).deleteAllByMemberId(1L)
+    }
+
+    @Test
+    fun `고른 목소리를 저장하고 채팅과 통화 연동 정보에 담는다`() {
+        val persona = givenSavedPersona(voiceKey = null)
+
+        val updated = service.update(UpdateAiPersonaReqDto(1L, 5L, voiceKey = "mom-warm"))
+
+        assertEquals("mom-warm", updated.voiceKey)
+        assertEquals("mom-warm", persona.voiceKey)
+        assertEquals("mom-warm", service.findOwnedForPrompt(AiPersonaIdReqDto(1L, 5L)).voiceKey)
+    }
+
+    @Test
+    fun `만들 때 고른 목소리도 저장한다`() {
+        given(personaRepository.save(anyPersona())).willAnswer {
+            val p = it.getArgument<AiPersona>(0)
+            AiPersona(memberId = p.memberId, name = p.name, relationLabel = p.relationLabel, voiceKey = p.voiceKey, id = 10L)
+        }
+
+        val created = service.create(CreateAiPersonaReqDto(memberId = 1L, name = "엄마", relationLabel = "엄마", voiceKey = "mom-warm"))
+
+        assertEquals("mom-warm", created.voiceKey)
+    }
+
+    @Test
+    fun `목록에 없는 목소리는 400이고 저장하지 않는다`() {
+        val persona = givenSavedPersona(voiceKey = "mom-warm")
+
+        listOf<() -> Any>(
+            { service.update(UpdateAiPersonaReqDto(1L, 5L, voiceKey = "nope")) },
+            { service.create(CreateAiPersonaReqDto(memberId = 1L, name = "엄마", relationLabel = "엄마", voiceKey = "nope")) },
+        ).forEach { assertEquals(HttpStatus.BAD_REQUEST, assertFailsWith<ExpectedException> { it() }.status) }
+
+        assertEquals("mom-warm", persona.voiceKey)
+        verify(personaRepository, never()).save(anyPersona())
+    }
+
+    @Test
+    fun `목소리를 생략하면 그대로 두고 빈 문자열이면 기본으로 되돌린다`() {
+        val persona = givenSavedPersona(voiceKey = "mom-warm")
+
+        assertEquals("mom-warm", service.update(UpdateAiPersonaReqDto(1L, 5L, name = "새 이름")).voiceKey)
+        // 음성 묶음이 같은 관계로 바꾸면 고른 목소리를 유지한다
+        assertEquals("mom-warm", service.update(UpdateAiPersonaReqDto(1L, 5L, relationLabel = "할머니")).voiceKey)
+        assertNull(service.update(UpdateAiPersonaReqDto(1L, 5L, voiceKey = "")).voiceKey)
+        assertNull(persona.voiceKey)
+    }
+
+    @Test
+    fun `엄마를 아빠로 바꾸면 엄마 목소리를 지우고 함께 고른 목소리는 저장한다`() {
+        givenSavedPersona(voiceKey = "mom-warm")
+
+        assertNull(service.update(UpdateAiPersonaReqDto(1L, 5L, relationLabel = "아빠")).voiceKey)
+        assertEquals("mom-warm", service.update(UpdateAiPersonaReqDto(1L, 5L, relationLabel = "엄마", voiceKey = "mom-warm")).voiceKey)
+        assertEquals("dad-calm", service.update(UpdateAiPersonaReqDto(1L, 5L, relationLabel = "아빠", voiceKey = "dad-calm")).voiceKey)
+    }
+
+    @Test
+    fun `설정에서 빠진 목소리는 고르지 않은 것으로 보여 준다`() {
+        givenSavedPersona(voiceKey = "removed-voice")
+
+        assertNull(service.get(AiPersonaIdReqDto(1L, 5L)).voiceKey)
+    }
+
+    private fun givenSavedPersona(voiceKey: String?): AiPersona {
+        val persona = AiPersona(memberId = 1L, name = "엄마", relationLabel = "엄마", voiceKey = voiceKey, id = 5L)
+        given(personaRepository.findByIdAndMemberId(5L, 1L)).willReturn(persona)
+        given(personaRepository.save(persona)).willReturn(persona)
+        return persona
     }
 
     private fun anyPersona(): AiPersona {

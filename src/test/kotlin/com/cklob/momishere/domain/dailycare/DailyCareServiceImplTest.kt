@@ -103,13 +103,13 @@ class DailyCareServiceImplTest {
     ) = ids.forEach { given(notices.claim(it, kind.name, today)).willReturn(1) }
 
     @Test
-    fun `아침 알림은 날씨·일정·공과금을 한 번에 담고 종일 일정에는 시각을 적지 않는다`() {
+    fun `아침 알림은 날씨·일정·공과금을 한 번에 담고 종일 일정과 어제부터 이어진 일정에는 시각을 적지 않는다`() {
         receivers(1L)
         claimable(DailyNoticeKind.MORNING, 1L)
         given(calendar.getToday(1L)).willReturn(
             TodayResDto(
                 true,
-                listOf(event("치과", "2026-12-27T10:00"), event("엄마 생신", "2026-12-27T00:00"), event("내일 휴가", "2026-12-28T00:00")),
+                listOf(event("치과", "2026-12-27T10:00"), event("엄마 생신", "2026-12-27T00:00"), event("여행", "2026-12-26T19:00")),
                 WeatherForecast("seoul", "맑음", 3.0),
             ),
         )
@@ -123,7 +123,7 @@ class DailyCareServiceImplTest {
         assertEquals(1, service.sendMorning())
 
         assertEquals(
-            Triple(1L, "좋은 아침이에요!\n맑음 3.0°C\n일정 2개: 엄마 생신, 10:00 치과\n월세 내는 날까지 3일 남았어요", NotificationKind.CARE),
+            Triple(1L, "좋은 아침이에요!\n맑음 3.0°C\n일정 3개: 여행, 엄마 생신, 10:00 치과\n월세 내는 날까지 3일 남았어요", NotificationKind.CARE),
             sent.single(),
         )
         assertEquals(listOf(TxState.NONE), pushStates)

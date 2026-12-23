@@ -71,6 +71,9 @@ class ParentClone(
     val createdAt: Instant = Instant.now(),
     @Column(nullable = false)
     var updatedAt: Instant = Instant.now(),
+    /** 부모가 사용을 끈 시각. 켜져 있으면 null이다. 해제해도 남긴다([CloneService.findPausedParentIds]). */
+    @Column
+    var pausedAt: Instant? = null,
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     val id: Long? = null,
@@ -94,6 +97,9 @@ class CloneInterviewAnswer(
     var answer: String,
     @Column(nullable = false)
     var answeredAt: Instant = Instant.now(),
+    /** 활성 클론에 더했거나 고친 뒤 부모가 아직 승인하지 않은 답변이다. */
+    @Column(nullable = false)
+    var pending: Boolean = false,
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     val id: Long? = null,

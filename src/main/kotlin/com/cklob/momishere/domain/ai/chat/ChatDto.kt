@@ -77,6 +77,8 @@ data class AiConversationSummaryResDto(
     val lastMessageAt: Instant,
     @Schema(description = "부모 클론 대화였다면 클론 ID, 기본 엄빠 대화이거나 클론이 해제·철회됐으면 null입니다.")
     val cloneId: Long?,
+    @Schema(description = "마지막 AI 답변에 쓴 사용자 지정 페르소나 ID입니다. 쓰지 않았거나 페르소나를 지웠으면 null입니다.")
+    val personaId: Long?,
 )
 
 data class AiConversationListResDto(
@@ -111,6 +113,8 @@ data class ChatMessageResDto(
     val suggestedTasks: List<SuggestedTask>,
     @Schema(description = "부모에게 질문을 전달하자는 AI의 제안입니다. 사용자가 승인한 뒤에만 부모 질문 API로 보냅니다. 없으면 null입니다.")
     val askParent: AskParentSuggestion?,
+    @Schema(description = "메시지가 아니라 대화의 상대입니다. 대화 목록의 personaId와 같고, 한 대화의 모든 메시지에 같은 값을 줍니다.")
+    val personaId: Long?,
     val createdAt: Instant,
 )
 
@@ -122,18 +126,22 @@ fun AiConversation.toSummaryResDto(usableCloneIds: Set<Long>) =
         lastMessagePreview = lastMessagePreview,
         lastMessageAt = lastMessageAt,
         cloneId = visibleCloneId(cloneId, usableCloneIds),
+        personaId = personaId,
     )
 
-/** usableCloneIds는 지금 쓸 수 있는 클론 ID다. 그 밖의 클론을 근거로 한 가족 출처는 가린다. */
-fun AiMessage.toResDto(usableCloneIds: Set<Long>) =
-    ChatMessageResDto(
-        id = requireNotNull(id),
-        conversationId = conversationId,
-        role = role,
-        content = content,
-        sources = sources,
-        familySources = visibleFamilySources(cloneId, familySources, usableCloneIds),
-        suggestedTasks = suggestedTasks,
-        askParent = askParent,
-        createdAt = createdAt,
-    )
+/** usableCloneIds는 지금 쓸 수 있는 클론 ID다. 그 밖의 클론을 근거로 한 가족 출처는 가린다. personaId는 대화의 값이다. */
+fun AiMessage.toResDto(
+    usableCloneIds: Set<Long>,
+    personaId: Long?,
+) = ChatMessageResDto(
+    id = requireNotNull(id),
+    conversationId = conversationId,
+    role = role,
+    content = content,
+    sources = sources,
+    familySources = visibleFamilySources(cloneId, familySources, usableCloneIds),
+    suggestedTasks = suggestedTasks,
+    askParent = askParent,
+    personaId = personaId,
+    createdAt = createdAt,
+)

@@ -9,6 +9,7 @@ import org.springframework.http.ResponseEntity
 import org.springframework.security.core.annotation.AuthenticationPrincipal
 import org.springframework.web.bind.annotation.DeleteMapping
 import org.springframework.web.bind.annotation.GetMapping
+import org.springframework.web.bind.annotation.PatchMapping
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.PutMapping
@@ -41,6 +42,23 @@ class ShareController(
         @RequestParam("image") image: MultipartFile,
     ): SharedPostResDto =
         shareService.attachImage(memberId, postId, image.bytes, image.contentType ?: MediaType.APPLICATION_OCTET_STREAM_VALUE)
+
+    @Operation(summary = "글 수정", description = "쓴 사람만 글을 바꿀 수 있습니다. 사진과 공개 대상은 그대로입니다.")
+    @PatchMapping("/{postId}")
+    fun updatePost(
+        @AuthenticationPrincipal memberId: Long,
+        @PathVariable postId: Long,
+        @Valid @RequestBody reqDto: UpdatePostReqDto,
+    ): SharedPostResDto = shareService.updatePost(memberId, postId, reqDto)
+
+    @Operation(summary = "소식 신고", description = "받은 소식만 신고할 수 있습니다. 같은 소식을 다시 신고하면 409입니다.")
+    @ResponseStatus(HttpStatus.CREATED)
+    @PostMapping("/{postId}/reports")
+    fun report(
+        @AuthenticationPrincipal memberId: Long,
+        @PathVariable postId: Long,
+        @Valid @RequestBody reqDto: ReportPostReqDto,
+    ): SharedPostReportResDto = shareService.report(memberId, postId, reqDto)
 
     @Operation(summary = "공개 대상 변경")
     @PutMapping("/{postId}/targets")

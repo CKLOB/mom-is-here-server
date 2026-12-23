@@ -1,13 +1,17 @@
 package com.cklob.momishere.domain.calendar
 
+import com.cklob.momishere.domain.auth.MemberLanguage
 import com.cklob.momishere.domain.pattern.nextDueAt
 import com.cklob.momishere.domain.routine.RoutineResDto
 import com.cklob.momishere.global.exception.ExpectedException
 import org.springframework.http.HttpStatus
+import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.Year
 import java.time.YearMonth
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 
 /** 월간 캘린더 조회 허용 범위(현재 월 기준 전후 개월 수). */
@@ -96,7 +100,8 @@ fun calculateChoreDueDatesInMonth(
 }
 
 /**
- * 해당 월의 일정과 루틴 기반 집안일 예정일을 날짜별로 묶는다.
+ * 해당 월에 걸친 일정과 루틴 기반 집안일 예정일을 날짜별로 묶는다.
+ * 일정은 시작한 날에 한 번만 넣고, 지난달부터 이어지면 1일에 넣는다. 앱이 이어지는 날을 펼쳐 그려서 날마다 넣으면 겹친다.
  * 일정과 집안일이 모두 없는 날은 생략하고 날짜 오름차순으로 정렬한다.
  */
 fun assembleCalendarDays(
@@ -111,8 +116,8 @@ fun assembleCalendarDays(
     val eventsByDate =
         events
             .sortedBy { it.startAt }
-            .groupBy { it.startAt.atZone(zone).toLocalDate() }
-            .filterKeys { !it.isBefore(monthStart) && !it.isAfter(monthEnd) }
+            .groupBy { maxOf(it.startAt.atZone(zone).toLocalDate(), monthStart) }
+            .filterKeys { !it.isAfter(monthEnd) }
 
     val choresByDate = mutableMapOf<LocalDate, MutableList<CalendarChoreResDto>>()
     for (routine in routines) {
@@ -140,4 +145,40 @@ fun assembleCalendarDays(
             chores = choresByDate[date].orEmpty().sortedBy { it.routineId },
         )
     }
+}
+
+private val HOUR_MINUTE = DateTimeFormatter.ofPattern("HH:mm")
+
+/** 일정 전 알림을 보낼 일정인지. 종일 일정은 아침 알림이 알린다. 예전 앱은 종일 일정을 표시 없이 0시 시작으로 보낸다. */
+fun isRemindable(
+    event: CalendarEvent,
+    now: Instant,
+    zone: ZoneId,
+): Boolean = !event.allDay && event.startAt.isAfter(now) && event.startAt.atZone(zone).toLocalTime() != LocalTime.MIDNIGHT
+
+/** 조용한 시간이 끝난 뒤 늦게 보내기도 해서 남은 시간 대신 시작 시각을 말한다. [weather]는 일정 장소가 아니라 회원이 설정한 지역의 것이다. */
+fun eventReminderMessage(
+    title: String,
+    startAt: Instant,
+    weather: WeatherForecast?,
+    zone: ZoneId,
+    language: MemberLanguage,
+): String {
+    val time = startAt.atZone(zone).format(HOUR_MINUTE)
+    val event =
+        when (language) {
+            MemberLanguage.KO -> "${time}에 '$title' 일정이 있어요."
+            MemberLanguage.EN -> "$title starts at $time."
+            MemberLanguage.JA -> "${time}に「$title」の予定があります。"
+        }
+    if (weather == null) return event
+    val sky = "${localizeWeatherSummary(weather.summary, language)} ${weather.temperatureCelsius}°C"
+    val rain = weather.precipitationProbability
+    val line =
+        when (language) {
+            MemberLanguage.KO -> "우리 동네 날씨: $sky" + (rain?.let { ", 강수확률 $it%" } ?: "")
+            MemberLanguage.EN -> "Weather in your area: $sky" + (rain?.let { ", $it% chance of rain" } ?: "")
+            MemberLanguage.JA -> "お住まいの地域の天気: $sky" + (rain?.let { "、降水確率$it%" } ?: "")
+        }
+    return "$event\n$line"
 }

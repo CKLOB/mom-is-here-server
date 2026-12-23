@@ -26,6 +26,7 @@ data class UpdateNotificationSettingReqDto(
     val quietHoursEnd: LocalTime? = null,
     val careEnabled: Boolean? = null,
     val familyEnabled: Boolean? = null,
+    val eventReminderEnabled: Boolean? = null,
 )
 
 data class SnoozeReqDto(
@@ -41,6 +42,7 @@ data class NotificationSettingResDto(
     val snoozeUntil: Instant?,
     val careEnabled: Boolean,
     val familyEnabled: Boolean,
+    val eventReminderEnabled: Boolean,
 )
 
 fun NotificationSetting.toResDto() =
@@ -52,6 +54,7 @@ fun NotificationSetting.toResDto() =
         snoozeUntil = snoozeUntil,
         careEnabled = careEnabled,
         familyEnabled = familyEnabled,
+        eventReminderEnabled = eventReminderEnabled,
     )
 
 data class QueryNotificationHistoryReqDto(

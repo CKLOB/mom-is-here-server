@@ -87,7 +87,10 @@ class ChatServiceImpl(
             reqDto.cloneId
                 ?.let { cloneService.findUsableClone(FindUsableProfileReqDto(reqDto.memberId, it)) }
                 ?.let { ChatParent(it.parentId, it.profile, it.parentLabel) }
-        val parent = pickChatParent(clone, connectService.listConnections(reqDto.memberId))
+        // 부모가 클론을 끄면 그 부모의 가족 지식도 찾지 않는다.
+        val pausedParentIds = cloneService.findPausedParentIds(reqDto.memberId)
+        val connections = connectService.listConnections(reqDto.memberId).filter { it.counterpartMemberId !in pausedParentIds }
+        val parent = pickChatParent(clone, connections)
         val language = memberService.findLanguage(reqDto.memberId)
         val usedCloneId = reqDto.cloneId.takeIf { clone?.profile?.isNotEmpty() == true }
         val counterpart = toCounterpart(usedCloneId, reqDto.personaId)
@@ -116,6 +119,8 @@ class ChatServiceImpl(
                 val now = Instant.now()
                 val title = buildConversationTitle(reqDto.question)
                 val preview = buildMessagePreview(result.answer)
+                // AI가 답하는 동안 페르소나를 지웠을 수 있다. 없는 ID를 넣으면 외래 키 오류로 답변까지 잃는다.
+                val personaId = reqDto.personaId?.takeIf { id -> aiPersonaService.list(reqDto.memberId).any { it.id == id } }
                 val conversation =
                     reqDto.conversationId?.let { id ->
                         val existing =
@@ -126,6 +131,7 @@ class ChatServiceImpl(
                             lastMessagePreview = preview,
                             lastMessageAt = now,
                             cloneId = usedCloneId,
+                            personaId = personaId,
                         )
                         aiConversationRepository.save(existing)
                     } ?: aiConversationRepository.save(
@@ -135,6 +141,7 @@ class ChatServiceImpl(
                             lastMessagePreview = preview,
                             lastMessageAt = now,
                             cloneId = usedCloneId,
+                            personaId = personaId,
                             createdAt = now,
                         ),
                     )
@@ -161,7 +168,7 @@ class ChatServiceImpl(
                                 (toFamilyItemIds(result.done) + foundRecipeIds + history.flatMap { it.familyItemIds.orEmpty() }).distinct(),
                             createdAt = now,
                         ),
-                    ).toResDto(setOfNotNull(usedCloneId))
+                    ).toResDto(setOfNotNull(usedCloneId), personaId)
             }
         if (remember) memoryService.remember(reqDto.memberId, askedAt, result.done.memories)
         return requireNotNull(saved)
@@ -278,11 +285,13 @@ class ChatServiceImpl(
 
     @Transactional(readOnly = true)
     override fun queryMessages(reqDto: QueryChatMessagesReqDto): List<ChatMessageResDto> {
-        checkOwner(reqDto.conversationId, reqDto.memberId)
+        val conversation =
+            aiConversationRepository.findByIdAndMemberId(reqDto.conversationId, reqDto.memberId)
+                ?: throw ExpectedException("대화를 찾을 수 없습니다.", HttpStatus.NOT_FOUND)
         val messages = aiMessageRepository.findAllByConversationIdOrderByIdAsc(reqDto.conversationId)
         // 해제됐거나 동의가 철회된 클론은 프로필이 빈 목록이라 가족 출처를 가린다.
         val usableCloneIds = findUsableCloneIds(reqDto.memberId, messages.mapNotNull { it.cloneId })
-        return messages.map { it.toResDto(usableCloneIds) }
+        return messages.map { it.toResDto(usableCloneIds, conversation.personaId) }
     }
 
     private fun findUsableCloneIds(

@@ -126,4 +126,19 @@ class CloneSupportTest {
         assertEquals("자주 하는 잔소리는?", turns.single().question)
         assertEquals("밥 먹었니", turns.single().answer)
     }
+
+    @Test
+    fun `합칠 때 다시 쓴 답변에 없는 옛 구절은 빼고 같은 구절은 새 항목으로 바꾼다`() {
+        fun item(
+            id: Int,
+            quote: String,
+            questionNo: Int,
+        ) = CloneProfileItem(id, ProfileCategory.ADVICE, "요약", quote, questionNo)
+        val approved = listOf(item(1, "이불은 매주", 1), item(2, "창문을 열어라", 1), item(3, "밥 먹어라", 2))
+        val answers = mapOf(1 to "창문을 열어라. 이불은 격주로 빨아라", 2 to "밥 먹어라")
+
+        val merged = mergeApprovedItems(approved, listOf(item(4, "창문을 열어라", 1), item(5, "격주로", 1)), answers)
+
+        assertEquals(listOf(3, 4, 5), merged.map { it.id })
+    }
 }

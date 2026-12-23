@@ -118,7 +118,7 @@ class ConnectServiceImpl(
         reqDto: UpdateSharePermissionReqDto,
     ): ConnectionResDto {
         val connection = findOwnedConnection(memberId, connectionId)
-        connection.canShareDaily = reqDto.canShareDaily
+        connection.changeSharesDaily(memberId, reqDto.canShareDaily)
         return connection.toResDto(memberId, memberService.findDisplayName(connection.counterpartOf(memberId)))
     }
 
@@ -177,9 +177,8 @@ class ConnectServiceImpl(
         connectionId: Long,
     ): Connection {
         val connection =
-            connectionRepository.findById(connectionId).orElseThrow {
-                ExpectedException("존재하지 않는 연결입니다.", HttpStatus.NOT_FOUND)
-            }
+            connectionRepository.findLockedById(connectionId)
+                ?: throw ExpectedException("존재하지 않는 연결입니다.", HttpStatus.NOT_FOUND)
         if (connection.memberLowId != memberId && connection.memberHighId != memberId) {
             throw ExpectedException("본인의 연결만 바꿀 수 있습니다.", HttpStatus.FORBIDDEN)
         }
@@ -204,7 +203,8 @@ private fun Connection.toResDto(
     id = requireNotNull(id),
     counterpartMemberId = counterpartOf(viewerId),
     relationType = relationType,
-    canShareDaily = canShareDaily,
+    canShareDaily = sharesDaily(viewerId),
     parentMemberId = parentMemberId,
     displayName = displayName,
+    counterpartSharesDaily = sharesDaily(counterpartOf(viewerId)),
 )

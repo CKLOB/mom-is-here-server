@@ -59,6 +59,7 @@ class NotificationServiceImpl(
         setting.quietHoursEnd = reqDto.quietHoursEnd
         reqDto.careEnabled?.let { setting.careEnabled = it }
         reqDto.familyEnabled?.let { setting.familyEnabled = it }
+        reqDto.eventReminderEnabled?.let { setting.eventReminderEnabled = it }
         setting.updatedAt = Instant.now()
         return notificationSettingRepository.save(setting).toResDto()
     }
@@ -195,6 +196,35 @@ class NotificationServiceImpl(
     ): Boolean {
         val setting = notificationSettingRepository.findByMemberId(memberId) ?: NotificationSetting(memberId = memberId)
         return setting.enabled && !isPushSuppressed(memberId, setting, NotificationKind.CARE, now)
+    }
+
+    override fun canSendEventReminder(
+        memberId: Long,
+        dedupKey: String,
+        now: Instant,
+    ): Boolean {
+        val setting = notificationSettingRepository.findByMemberId(memberId) ?: NotificationSetting(memberId = memberId)
+        if (!setting.enabled || !setting.eventReminderEnabled) return false
+        if (isPushSuppressed(memberId, setting, NotificationKind.CARE, now)) return false
+        if (sentNotificationRepository.existsByMemberIdAndDedupKey(memberId, dedupKey)) return false
+        val startOfToday = now.atZone(ZoneId.systemDefault()).truncatedTo(ChronoUnit.DAYS).toInstant()
+        return sentNotificationRepository.countByMemberIdAndSentAtAfter(memberId, startOfToday) < dailyLimitFor(setting.intensity)
+    }
+
+    @Transactional
+    override fun saveEventReminder(
+        memberId: Long,
+        dedupKey: String,
+        title: String,
+        body: String,
+        now: Instant,
+    ): PushMessage? {
+        if (!canSendEventReminder(memberId, dedupKey, now)) return null
+        sentNotificationRepository.save(SentNotification(memberId = memberId, dedupKey = dedupKey, sentAt = now))
+        return saveHistory(
+            notificationSettingRepository.findByMemberId(memberId),
+            NotificationHistory(memberId = memberId, kind = NotificationKind.CARE, title = title, body = body, createdAt = now),
+        )
     }
 
     override fun isPaused(
@@ -355,9 +385,12 @@ class NotificationServiceImpl(
         }
     }
 
-    private fun findOrCreateSetting(memberId: Long): NotificationSetting =
-        notificationSettingRepository.findByMemberId(memberId)
-            ?: notificationSettingRepository.save(NotificationSetting(memberId = memberId))
+    // 설정 행이 없는 회원이 연달아 저장해도 유일 제약에 걸려 실패하지 않도록, 없을 때만 upsert로 기본값 행을 만들고 다시 읽는다.
+    private fun findOrCreateSetting(memberId: Long): NotificationSetting {
+        notificationSettingRepository.findByMemberId(memberId)?.let { return it }
+        notificationSettingRepository.insertDefaultIfAbsent(memberId)
+        return requireNotNull(notificationSettingRepository.findByMemberId(memberId))
+    }
 
     private companion object {
         const val NAGGING_DEEP_LINK = "/routines"

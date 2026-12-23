@@ -12,4 +12,7 @@ interface VoiceService {
         memberId: Long,
         reqDto: SynthesizeSpeechReqDto,
     ): ByteArray
+
+    /** 통화에서 고를 수 있는 기본 목소리. 관계 호칭을 주면 그 관계에 어울리는 것만 돌려준다. */
+    fun listDefaultVoices(relationLabel: String?): List<DefaultVoiceResDto>
 }

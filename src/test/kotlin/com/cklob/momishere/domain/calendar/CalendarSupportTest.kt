@@ -1,5 +1,6 @@
 package com.cklob.momishere.domain.calendar
 
+import com.cklob.momishere.domain.auth.MemberLanguage
 import com.cklob.momishere.domain.pattern.CycleSource
 import com.cklob.momishere.domain.routine.RoutineCategory
 import com.cklob.momishere.domain.routine.RoutineResDto
@@ -243,6 +244,35 @@ class CalendarSupportTest {
         assertEquals(listOf(5L), days[0].chores.map { it.routineId })
         assertEquals(emptyList(), days[1].events)
         assertEquals(listOf(5L), days[1].chores.map { it.routineId })
+    }
+
+    @Test
+    fun `지난달에 시작해 이번 달까지 이어지는 일정은 1일에 한 번만 넣는다`() {
+        val trip = CalendarEventResDto(1L, "여행", atSeoul(2026, 11, 29, 19), atSeoul(2026, 12, 3, 12))
+
+        val days = assembleCalendarDays(YearMonth.of(2026, 12), listOf(trip), emptyList(), zone)
+
+        assertEquals(listOf(LocalDate.of(2026, 12, 1) to listOf(trip)), days.map { it.date to it.events })
+    }
+
+    @Test
+    fun `일정 알림은 시작 시각과 날씨를 회원 언어로 말하고 날씨가 없으면 빼고 말한다`() {
+        val start = atSeoul(2026, 12, 24, 14)
+        val rain = WeatherForecast("11", "비", 4.5, precipitationProbability = 60)
+
+        assertEquals("14:00에 '치과' 일정이 있어요.", eventReminderMessage("치과", start, null, zone, MemberLanguage.KO))
+        assertEquals(
+            "14:00에 '치과' 일정이 있어요.\n우리 동네 날씨: 비 4.5°C, 강수확률 60%",
+            eventReminderMessage("치과", start, rain, zone, MemberLanguage.KO),
+        )
+        assertEquals(
+            "Dentist starts at 14:00.\nWeather in your area: Rain 4.5°C",
+            eventReminderMessage("Dentist", start, rain.copy(precipitationProbability = null), zone, MemberLanguage.EN),
+        )
+        assertEquals(
+            "14:00に「歯医者」の予定があります。\nお住まいの地域の天気: 雨 4.5°C、降水確率60%",
+            eventReminderMessage("歯医者", start, rain, zone, MemberLanguage.JA),
+        )
     }
 
     private fun routine(

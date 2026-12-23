@@ -31,7 +31,7 @@ class CalendarController(
 
     @Operation(
         summary = "연동 설정 변경",
-        description = "켜려면 캘린더 연동 동의가 있어야 합니다. 끄면 그동안 전달받은 일정을 지우고 지역 설정만 남깁니다.",
+        description = "켜려면 캘린더 연동 동의가 있어야 합니다. 끄면 휴대폰에서 온 일정을 지우고 직접 적은 일정과 지역 설정은 남깁니다.",
     )
     @PutMapping("/settings")
     fun updateSetting(
@@ -40,10 +40,10 @@ class CalendarController(
     ): CalendarSettingResDto = calendarService.updateSetting(memberId, reqDto)
 
     @Operation(
-        summary = "일정 전달",
+        summary = "일정 추가",
         description =
-            "앱이 기기 캘린더에서 읽은 일정을 전달합니다. 연동이 꺼져 있으면 받지 않습니다. " +
-                "externalId를 함께 보내면 같은 회원의 동일 식별자 일정을 갱신(upsert)하고, 없으면 새 일정을 생성합니다.",
+            "externalId가 없으면 직접 적은 일정으로 새로 만들고, 연동하지 않아도 됩니다. " +
+                "externalId가 있으면 휴대폰 캘린더에서 온 일정으로 보고, 연동과 동의가 있을 때만 받아 같은 식별자의 일정을 갱신합니다.",
     )
     @ResponseStatus(HttpStatus.CREATED)
     @PostMapping("/events")
@@ -51,6 +51,19 @@ class CalendarController(
         @AuthenticationPrincipal memberId: Long,
         @Valid @RequestBody reqDto: CreateCalendarEventReqDto,
     ): CalendarEventResDto = calendarService.addEvent(memberId, reqDto)
+
+    @Operation(
+        summary = "일정 수정",
+        description =
+            "직접 적은 일정을 보낸 값으로 모두 바꿉니다. 없거나 다른 회원의 일정이면 404, " +
+                "휴대폰 캘린더에서 온 일정이면 409를 반환합니다.",
+    )
+    @PutMapping("/events/{id}")
+    fun updateEvent(
+        @AuthenticationPrincipal memberId: Long,
+        @PathVariable id: Long,
+        @Valid @RequestBody reqDto: UpdateCalendarEventReqDto,
+    ): CalendarEventResDto = calendarService.updateEvent(memberId, id, reqDto)
 
     @Operation(
         summary = "일정 삭제",
@@ -65,7 +78,7 @@ class CalendarController(
 
     @Operation(
         summary = "오늘 일정·날씨 조회",
-        description = "연동하지 않았거나 동의가 없으면 일정은 빈 목록으로, 날씨는 지역 설정만 있으면 계속 돌려줍니다.",
+        description = "연동하지 않았거나 동의가 없으면 직접 적은 일정만 돌려줍니다. 날씨는 지역 설정만 있으면 계속 돌려줍니다.",
     )
     @GetMapping("/today")
     fun getToday(
@@ -75,9 +88,9 @@ class CalendarController(
     @Operation(
         summary = "월간 일정·집안일 조회",
         description =
-            "해당 월의 연동 일정과 루틴 기반 집안일 예정일을 날짜별로 돌려줍니다. " +
+            "해당 월의 일정과 루틴 기반 집안일 예정일을 날짜별로 돌려줍니다. " +
                 "조회 범위는 현재 월 기준 전후 12개월이며, 일정·집안일이 모두 없는 날은 생략됩니다. " +
-                "캘린더 연동이 꺼져 있거나 동의가 없으면 일정은 제외됩니다.",
+                "캘린더 연동이 꺼져 있거나 동의가 없으면 휴대폰에서 온 일정은 제외됩니다.",
     )
     @GetMapping("/month")
     fun getMonth(

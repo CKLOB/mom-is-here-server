@@ -1,11 +1,9 @@
 package com.cklob.momishere.domain.knowhow.tip
 
-import com.cklob.momishere.domain.auth.MemberLanguage
 import com.cklob.momishere.domain.auth.MemberService
 import com.cklob.momishere.domain.knowhow.likePattern
-import com.cklob.momishere.domain.notification.NotificationKind
 import com.cklob.momishere.domain.notification.NotificationService
-import com.cklob.momishere.domain.notification.defaultNotificationTitle
+import com.cklob.momishere.domain.notification.alertOperators
 import com.cklob.momishere.domain.notification.saveThenPush
 import com.cklob.momishere.global.exception.ExpectedException
 import org.slf4j.LoggerFactory
@@ -120,7 +118,13 @@ class TipServiceImpl(
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     override fun report(command: ReportTipCommand): TipReportResDto {
         val (report, reportCount) = requireNotNull(transactionTemplate.execute { saveReport(command) })
-        if (reportCount != null) alertOperators(command.tipId, reportCount)
+        if (reportCount != null) {
+            log.warn("Tip reports piled up tipId={} reports={}", command.tipId, reportCount)
+            notificationService.alertOperators(
+                tipProperties.operatorMemberIds,
+                "신고가 ${reportCount}건 쌓인 팁을 확인해 주세요. (팁 번호 ${command.tipId})",
+            )
+        }
         return report
     }
 
@@ -139,27 +143,6 @@ class TipServiceImpl(
         // 신고 수만으로 내리면 몇 명이 짜고 남의 팁을 없앨 수 있다. 게시한 채로 다시 판정하고, 운영자가 게시한 팁은 알리기만 한다.
         if (!tip.operatorPublished) tip.requestRecheck()
         return report to count
-    }
-
-    // 신고는 이미 커밋됐다. 운영자 설정이 잘못돼도 신고한 사람의 요청은 성공해야 하므로 로그만 남긴다.
-    private fun alertOperators(
-        tipId: Long,
-        reportCount: Long,
-    ) {
-        log.warn("Tip reports piled up tipId={} reports={}", tipId, reportCount)
-        tipProperties.operatorMemberIds.forEach { operatorId ->
-            try {
-                notificationService
-                    .saveNotice(
-                        memberId = operatorId,
-                        title = defaultNotificationTitle(MemberLanguage.KO),
-                        body = "신고가 ${reportCount}건 쌓인 팁을 확인해 주세요. (팁 번호 $tipId)",
-                        kind = NotificationKind.AI,
-                    )?.let(notificationService::sendPush)
-            } catch (e: Exception) {
-                log.warn("Failed to alert tip operator memberId={} tipId={}", operatorId, tipId, e)
-            }
-        }
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)

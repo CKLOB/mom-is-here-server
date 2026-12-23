@@ -79,11 +79,14 @@ FROM (
     SELECT 'fridge_scan', COUNT(*), 'ON DELETE CASCADE (fridge_scan_ingredient 포함)'
     FROM fridge_scan WHERE member_id IN (SELECT id FROM target)
     UNION ALL
-    SELECT 'shared_post', COUNT(*), 'ON DELETE CASCADE (shared_post_target 포함)'
+    SELECT 'shared_post', COUNT(*), 'ON DELETE CASCADE (shared_post_target·shared_post_report 포함)'
     FROM shared_post WHERE author_member_id IN (SELECT id FROM target)
     UNION ALL
     SELECT 'shared_post_target (대상 수신)', COUNT(*), 'ON DELETE CASCADE'
     FROM shared_post_target WHERE target_member_id IN (SELECT id FROM target)
+    UNION ALL
+    SELECT 'shared_post_report (대상 신고)', COUNT(*), 'ON DELETE CASCADE'
+    FROM shared_post_report WHERE member_id IN (SELECT id FROM target)
     UNION ALL
     SELECT 'ai_style_setting', COUNT(*), 'ON DELETE CASCADE'
     FROM ai_style_setting WHERE member_id IN (SELECT id FROM target)

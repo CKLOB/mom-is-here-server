@@ -50,11 +50,32 @@
 - [ ] 이미 띄운 DB 볼륨이 있으면 ai 계정·DB를 한 번 만든다 (빈 볼륨이면 compose가 자동으로 만든다). `docker-compose.prod.yml`의 `ai-initdb` 내용을 `docker compose -f docker-compose.prod.yml exec -T db psql -U <DB_USERNAME> -d postgres`에 넣어 실행한다
 - [ ] 첫 배포 뒤 공통 지식 적재 (다시 돌려도 결과가 같다): `docker compose -f docker-compose.prod.yml exec ai python -m scripts.ingest_knowledge`
 
+## 3-2. AI 임베딩 설정 바꾸기
+
+- 서버의 `.env`에서 `AI_EMBEDDING_*` 6개와 `AI_KNOWLEDGE_MIN_SCORE`, `AI_FAMILY_MIN_SCORE`를 함께 바꾼다. 비우면 compose 기본값을 쓴다. `.ai-hub.env`에 적으면 적용되지 않는다.
+- `docker compose -f docker-compose.prod.yml up -d ai`로 적용한다. ai 컨테이너가 다시 만들어져 진행 중인 통화가 끊기므로 통화가 없을 때 한다.
+- 전환과 되돌리기의 값과 순서는 ai 레포의 [임베딩 모델 전환 문서](https://github.com/CKLOB/mom-is-here-ai/blob/develop/docs/setup/embedding-migration.md)를 따른다.
+
 ## 4. 동작 확인
 
 - [ ] `main` 브랜치에 push (PR 머지) → GitHub Actions `CD` 워크플로의 `build-and-push`, `deploy` 잡이 성공하는지 확인
 - [ ] GHCR 패키지(`ghcr.io/cklob/mom-is-here-server`, `ghcr.io/cklob/mom-is-here-ai`)가 생성됐는지 확인. server는 공개, ai는 private이다
-- [ ] 서버에서 `docker compose -f docker-compose.prod.yml ps`로 `proxy`, `app`, `ai`, `db`, `redis` 모두 떠 있는지 확인 (ai는 `healthy`)
+- [ ] 서버에서 `docker compose -f docker-compose.prod.yml ps`로 `proxy`, `app`, `ai`, `db`, `redis` 모두 떠 있는지 확인 (app·ai는 `healthy`)
 - [ ] 서버에서 `curl -s localhost:8080/actuator/health`로 `{"status":"UP"}` 확인
 - [ ] `curl -s localhost:8080/v1/calls`가 ai의 Problem Details(`"code":"NOT_FOUND"`)를 돌려주는지 확인 (proxy가 ai로 보냈다는 뜻)
 - [ ] 외부(인터넷)에서 서버 8080 포트로 실제 접근되는지 확인 (학교 네트워크·GSM SV 플랫폼의 포트포워딩 설정은 이 문서 범위 밖이다)
+
+## 5. 배포 중 502 (#232)
+
+`docker compose up -d`는 `app` 컨테이너를 한 번에 하나만 띄운다(옛 컨테이너를 내리고 새 컨테이너를 올린다). 두 `app`이 동시에 뜨지 않으므로
+`NaggingScheduler`·안부 전화·색인 작업 같은 `@Scheduled` 작업이 겹쳐 두 번 돌지 않는다.
+
+그 대신 컨테이너가 바뀌는 짧은 동안 `app`이 받을 수 없는 구간이 생긴다. 이를 다음으로 줄인다.
+
+- `app`에 `healthcheck`(`/actuator/health`, `curl`)를 넣어 두 컨테이너의 전환 시점을 Docker가 알 수 있게 한다.
+- `application.yml`의 `server.shutdown: graceful`과 `spring.lifecycle.timeout-per-shutdown-phase: 20s`로, 옛 컨테이너가 진행 중인 요청을 끝내고 받기를 멈춘 뒤 종료하게 한다.
+- `docker-compose.prod.yml`의 `app` `stop_grace_period: 30s`로, graceful shutdown이 끝낼 시간(20s)보다 Docker의 SIGKILL 유예가 더 길게 한다.
+- Caddy(`proxy`)의 `app:8080` 쪽 `reverse_proxy`에 `lb_try_duration 40s`를 둬서, 옛 컨테이너가 받기를 멈춘 뒤 새 컨테이너가 뜰 때까지 Caddy가 요청을 최대 40초 붙들고 재시도하게 한다. 이 구간은 앱에서 지연으로 보일 뿐 502로 보이지 않는다.
+- `/v1/calls*` (AI 통화 WebSocket) 쪽은 그대로다. 이 구간에서 끊길 수 있다.
+
+로컬 재현 결과(실제 운영 서버로는 검증하지 못했다)는 PR #232 본문을 참고한다.

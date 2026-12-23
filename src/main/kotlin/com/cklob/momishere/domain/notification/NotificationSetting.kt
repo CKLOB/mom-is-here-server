@@ -23,6 +23,8 @@ class NotificationSetting(
     var careEnabled: Boolean = true,
     @Column(nullable = false)
     var familyEnabled: Boolean = true,
+    @Column(nullable = false)
+    var eventReminderEnabled: Boolean = true,
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 10)
     var intensity: NotificationIntensity = NotificationIntensity.MEDIUM,

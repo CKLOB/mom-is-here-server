@@ -41,7 +41,7 @@ WHERE family_id IN (SELECT id FROM target_email_members)
 --    - CASCADE: consent_log, connection_invite, connection, activity_pattern, activity_completion,
 --      notification_setting, device_token, sent_notification, routine_task, calendar_sync_setting,
 --      calendar_event, briefing_item, shopping_item, owned_item, fridge_scan(+ingredient),
---      shared_post(+target), ai_style_setting, tip(+save, report), ai_conversation,
+--      shared_post(+target, report), ai_style_setting, tip(+save, report), ai_conversation,
 --      family_recipe(+ingredient, step), life_guide(+item, source), parent_clone(+interview_answer),
 --      parent_question, ai_call, voice_clone, voice_clone_synthesis
 --    - SET NULL: family_recipe.reviewed_by_member_id, ai_message.clone_id (다른 OAuth 회원의 행에 남은 참조)
