@@ -382,6 +382,7 @@ class CalendarServiceImplTest {
 
     @Test
     fun `연동을 끄면 휴대폰에서 온 일정만 지운다`() {
+        given(settingRepository.findByMemberId(1L)).willReturn(CalendarSyncSetting(memberId = 1L, enabled = true))
         given(settingRepository.save(any(CalendarSyncSetting::class.java))).willAnswer { it.getArgument(0) }
 
         service.updateSetting(1L, UpdateCalendarSettingReqDto(enabled = false, regionCode = "11"))
