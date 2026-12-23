@@ -2,13 +2,38 @@ package com.cklob.momishere.domain.shopping
 
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
+import java.time.Duration
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 
 const val PANTRY_REPURCHASE_SUGGESTION_DAYS = 14L
 const val MAX_PANTRY_SUGGESTIONS = 10
 
+/** 이 시간 안에 체크를 풀면 잘못 누른 것으로 보고 구매를 되돌린다. 그 뒤에는 다시 사려는 것으로 본다. */
+val PURCHASE_UNDO_WINDOW: Duration = Duration.ofDays(1)
+
+// ponytail: 자주 사는 생활용품 이름만 본다. 틀리면 사용자가 category를 정한다. 띄어쓰기를 뺀 소문자로 비교한다.
+private val HOUSEHOLD_KEYWORDS =
+    listOf(
+        listOf("휴지", "티슈", "키친타월", "키친타올", "생리대", "기저귀", "면봉", "화장솜", "마스크", "건전지"),
+        listOf("세제", "유연제", "락스", "비누", "샴푸", "컨디셔너", "트리트먼트", "바디워시", "치약", "칫솔", "면도기"),
+        listOf("수세미", "고무장갑", "위생장갑", "행주", "쓰레기봉투", "종량제", "지퍼백", "위생백", "호일", "탈취제", "방향제", "제습제", "살충제"),
+        listOf("toiletpaper", "papertowel", "tissue", "detergent", "bleach", "soap", "shampoo", "toothpaste", "toothbrush"),
+        listOf("trashbag", "garbagebag", "diaper", "battery", "batteries"),
+        listOf("トイレットペーパー", "ティッシュ", "キッチンペーパー", "洗剤", "柔軟剤", "漂白剤", "石鹸", "石けん", "シャンプー"),
+        listOf("歯磨き粉", "歯ブラシ", "ゴミ袋", "ごみ袋", "おむつ", "電池"),
+    ).flatten()
+
 fun normalizeItemName(name: String): String = name.trim().lowercase()
+
+fun guessItemCategory(name: String): ItemCategory {
+    val compact = name.lowercase().filterNot { it.isWhitespace() }
+    return if (HOUSEHOLD_KEYWORDS.any { it in compact }) ItemCategory.HOUSEHOLD else ItemCategory.FOOD
+}
+
+/** 사용자가 정한 분류가 먼저다. 레시피에서 담은 항목은 식재료고, 나머지는 이름으로 짐작한다. */
+fun ShoppingItem.resolvedCategory(): ItemCategory =
+    category ?: if (source == ItemSource.RECIPE) ItemCategory.FOOD else guessItemCategory(name)
 
 /**
  * 레시피 재료 중 보유하지 않은 것만 남긴다. 재료 목록 자체의 중복도 제거하고, 원래 표기(대소문자 등)는 처음 나온 것을 쓴다.

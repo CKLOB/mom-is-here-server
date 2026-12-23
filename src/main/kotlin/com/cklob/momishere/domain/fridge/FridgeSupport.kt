@@ -47,4 +47,12 @@ fun toRecommendations(
         )
     }
 
+/** 같은 요리도 AI가 띄어쓰기를 다르게 쓸 수 있어 공백과 대소문자를 무시하고 비교한다. */
+fun isExcludedDish(
+    title: String,
+    excludeTitles: List<String>,
+): Boolean = excludeTitles.any { compactTitle(it.take(100)) == compactTitle(title) }
+
+private fun compactTitle(title: String) = title.lowercase().filterNot { it.isWhitespace() }
+
 private fun Amount.toResDto() = RecipeAmountResDto(name = name, quantity = quantity, unit = unit)
