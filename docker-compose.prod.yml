@@ -28,6 +28,12 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/actuator/health"]
+      interval: 10s
+      retries: 5
+    # graceful shutdown(application.yml의 timeout-per-shutdown-phase: 20s)이 끝낼 시간을 준 뒤 Docker가 SIGKILL한다 (#232)
+    stop_grace_period: 30s
     restart: unless-stopped
 
   # AI 서비스. server만 내부망으로 부르고, 앱은 proxy를 거쳐 /v1/calls에만 붙는다.
@@ -115,7 +121,10 @@ configs:
     content: |
       :80 {
         reverse_proxy /v1/calls* ai:8000
-        reverse_proxy app:8080
+        # app 배포로 컨테이너가 바뀌는 동안(최대 몇 초) 새 컨테이너가 받을 수 있을 때까지 요청을 붙잡는다 (#232)
+        reverse_proxy app:8080 {
+          lb_try_duration 40s
+        }
       }
 volumes:
   db-data:

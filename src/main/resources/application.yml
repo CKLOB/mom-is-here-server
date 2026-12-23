@@ -33,6 +33,12 @@ spring:
       # 앱 전체 업로드 한도다. 음성(MAX_AUDIO_BYTES 10MB)과 공유 이미지(MAX_IMAGE_BYTES 5MB)는 각 도메인이 따로 확인한다.
       max-file-size: 10MB
       max-request-size: 11MB
+  # 배포로 컨테이너를 내릴 때 진행 중인 요청을 끝내고 종료한다 (#232). docker-compose.prod.yml의 app
+  # stop_grace_period(30s)보다 짧아야 Docker가 SIGKILL하기 전에 끝난다.
+  lifecycle:
+    timeout-per-shutdown-phase: 20s
+server:
+  shutdown: graceful
 
 management:
   endpoints:
