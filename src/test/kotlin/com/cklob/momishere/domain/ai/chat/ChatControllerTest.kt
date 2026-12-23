@@ -61,6 +61,7 @@ class ChatControllerTest {
                             lastMessagePreview = "찬물로 먼저 헹궈 보세요.",
                             lastMessageAt = Instant.parse("2026-12-18T00:00:00Z"),
                             cloneId = 7L,
+                            personaId = 5L,
                         ),
                         AiConversationSummaryResDto(
                             conversationId = 20L,
@@ -68,6 +69,7 @@ class ChatControllerTest {
                             lastMessagePreview = "과탄산소다를 넣어 보세요.",
                             lastMessageAt = Instant.parse("2026-12-17T00:00:00Z"),
                             cloneId = null,
+                            personaId = null,
                         ),
                     ),
                 nextCursor = "cursor-token",
@@ -84,6 +86,8 @@ class ChatControllerTest {
             .andExpect(jsonPath("$.items[0].lastMessageAt").value("2026-12-18T00:00:00Z"))
             .andExpect(jsonPath("$.items[0].cloneId").value(7))
             .andExpect(jsonPath("$.items[1].cloneId").isEmpty)
+            .andExpect(jsonPath("$.items[0].personaId").value(5))
+            .andExpect(jsonPath("$.items[1].personaId").isEmpty)
             .andExpect(jsonPath("$.nextCursor").value("cursor-token"))
             .andExpect(jsonPath("$.hasNext").value(true))
     }

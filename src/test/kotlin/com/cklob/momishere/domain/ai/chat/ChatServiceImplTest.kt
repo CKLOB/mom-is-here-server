@@ -14,6 +14,7 @@ import com.cklob.momishere.domain.ai.context.LifeContextService
 import com.cklob.momishere.domain.ai.memory.MemoryService
 import com.cklob.momishere.domain.ai.persona.AiPersonaIdReqDto
 import com.cklob.momishere.domain.ai.persona.AiPersonaPromptData
+import com.cklob.momishere.domain.ai.persona.AiPersonaResDto
 import com.cklob.momishere.domain.ai.persona.AiPersonaService
 import com.cklob.momishere.domain.auth.MemberLanguage
 import com.cklob.momishere.domain.auth.MemberService
@@ -457,6 +458,7 @@ class ChatServiceImplTest {
             lastMessagePreview = "두 번째 답변",
             lastMessageAt = secondAt,
             cloneId = null,
+            personaId = null,
         )
 
         assertEquals("첫 질문 제목", conversation.title)
@@ -476,6 +478,110 @@ class ChatServiceImplTest {
             }
 
         assertEquals(HttpStatus.NOT_FOUND, ex.status)
+        verify(conversationRepository, never()).save(anyConversation())
+    }
+
+    @Test
+    fun `새 대화에 personaId를 저장하고 답변에도 준다`() {
+        givenOwnPersonas(5L)
+
+        val sent = sendAndCaptureConversation(existing = null, personaId = 5L)
+
+        assertEquals(5L, sent.conversation.personaId)
+        assertEquals(5L, sent.answer.personaId)
+    }
+
+    @Test
+    fun `대화 중간에 상대가 바뀌면 대화의 personaId는 마지막으로 답한 상대를 따른다`() {
+        givenOwnPersonas(5L, 6L)
+        val existing = AiConversation(memberId = 1L, title = "제목", personaId = 5L, id = 30L)
+
+        assertEquals(6L, sendAndCaptureConversation(existing, personaId = 6L).conversation.personaId)
+        assertNull(sendAndCaptureConversation(existing, personaId = null).conversation.personaId)
+    }
+
+    @Test
+    fun `AI가 답하는 동안 페르소나를 지웠으면 답변은 저장하고 personaId는 null로 둔다`() {
+        givenOwnPersonas(6L)
+
+        val sent = sendAndCaptureConversation(existing = null, personaId = 5L)
+
+        assertEquals("응", sent.answer.content)
+        assertNull(sent.conversation.personaId)
+        assertNull(sent.answer.personaId)
+    }
+
+    @Test
+    fun `대화 목록과 메시지 목록에 대화의 personaId를 주고 클론 동의가 철회돼도 그대로 준다`() {
+        val conversation = AiConversation(memberId = 1L, cloneId = 7L, personaId = 5L, id = 30L)
+        val before = AiConversation(memberId = 1L, id = 20L)
+        given(conversationRepository.findRecentByMemberId(anyLong(), anyInstant(), anyPageable())).willReturn(listOf(conversation, before))
+        given(conversationRepository.findByIdAndMemberId(30L, 1L)).willReturn(conversation)
+        given(conversationRepository.findByIdAndMemberId(20L, 1L)).willReturn(before)
+        val messages = listOf(message(ChatRole.USER, "질문"), message(ChatRole.ASSISTANT, "답변", counterpart = "PERSONA:5/CLONE:7"))
+        given(messageRepository.findAllByConversationIdOrderByIdAsc(30L)).willReturn(messages)
+        given(messageRepository.findAllByConversationIdOrderByIdAsc(20L)).willReturn(messages)
+        given(cloneService.findUsableProfile(FindUsableProfileReqDto(1L, 7L))).willReturn(emptyList())
+
+        val items = service.listConversations(ListConversationsReqDto(memberId = 1L)).items
+
+        assertEquals(listOf(5L, null), items.map { it.personaId })
+        assertNull(items[0].cloneId)
+        assertEquals(listOf<Long?>(5L, 5L), service.queryMessages(QueryChatMessagesReqDto(1L, 30L)).map { it.personaId })
+        assertEquals(listOf<Long?>(null, null), service.queryMessages(QueryChatMessagesReqDto(1L, 20L)).map { it.personaId })
+    }
+
+    @Test
+    fun `다른 회원의 대화는 메시지를 읽지 않고 404다`() {
+        val ex = assertFailsWith<ExpectedException> { service.queryMessages(QueryChatMessagesReqDto(memberId = 2L, conversationId = 30L)) }
+
+        assertEquals(HttpStatus.NOT_FOUND, ex.status)
+        verify(messageRepository, never()).findAllByConversationIdOrderByIdAsc(anyLong())
+    }
+
+    private class SentConversation(
+        val conversation: AiConversation,
+        val answer: ChatMessageResDto,
+    )
+
+    private fun givenOwnPersonas(vararg ids: Long) {
+        given(aiPersonaService.list(1L)).willReturn(
+            ids.map { AiPersonaResDto(it, "할머니", "할머니", null, null, false, Instant.EPOCH, Instant.EPOCH) },
+        )
+    }
+
+    /** 페르소나는 질문할 때는 있었다고 본다. 저장할 때 남아 있는지는 [givenOwnPersonas]가 정한다. */
+    private fun sendAndCaptureConversation(
+        existing: AiConversation?,
+        personaId: Long?,
+    ): SentConversation {
+        val (server, baseUrl) = startFakeAiChatServer("event: delta\ndata: {\"text\":\"응\"}\n\nevent: done\ndata: {\"sources\":[]}\n\n")
+        try {
+            given(styleService.get(GetAiStyleReqDto(1L))).willReturn(AiStyleResDto(style = AiStyle.GENTLE, label = "다정형"))
+            personaId?.let {
+                given(aiPersonaService.findOwnedForPrompt(AiPersonaIdReqDto(memberId = 1L, personaId = it)))
+                    .willReturn(AiPersonaPromptData(name = "할머니", relationLabel = "할머니", traits = null, tonePreset = null))
+            }
+            given(conversationRepository.existsByIdAndMemberId(30L, 1L)).willReturn(existing != null)
+            given(conversationRepository.findByIdAndMemberId(30L, 1L)).willReturn(existing)
+            val saved = mutableListOf<AiConversation>()
+            given(conversationRepository.save(anyConversation())).willAnswer { invocation ->
+                invocation.getArgument<AiConversation>(0).let {
+                    saved += it
+                    AiConversation(memberId = it.memberId, personaId = it.personaId, id = 30L)
+                }
+            }
+            given(messageRepository.save(any(AiMessage::class.java))).willAnswer { invocation ->
+                invocation.getArgument<AiMessage>(0).let { message(it.role, it.content, id = 102L) }
+            }
+            val answer =
+                chatServiceWithFakeAi(baseUrl).send(
+                    SendChatQuestionReqDto(memberId = 1L, conversationId = existing?.id, question = "질문", personaId = personaId),
+                )
+            return SentConversation(saved.single(), answer)
+        } finally {
+            server.stop(0)
+        }
     }
 
     @Test
