@@ -23,6 +23,12 @@ enum class CallPersona(
 /** 통화 화면에 보여 주는 안내. AI 서비스도 연결 직후 고정 안내를 먼저 말한다. 실제 전화와 혼동되지 않게 한다. */
 const val AI_CALL_NOTICE = "안녕, 엄빠 AI야. 지금은 실제 부모님이 아니라 AI와 통화하고 있어. 통화 내용은 녹음하지 않아."
 
+/** 통화 요약 저장을 켰을 때의 안내. 요약을 남긴다는 말을 덧붙인다. */
+const val AI_CALL_MEMO_NOTICE = "$AI_CALL_NOTICE 대신 통화 요약과 정한 일은 90일 동안 저장해."
+
+/** 통화에서 말한 생활 사실을 기억하는 회원에게 덧붙이는 안내. */
+const val AI_CALL_MEMORY_NOTICE = "네가 말한 음식과 집 이야기는 기억해 둘게."
+
 // 앱이 보고하는 턴 하나의 응답 지연(AI 서비스 Latency 메시지 값)의 상한이다. 이보다 크면 측정 오류로 본다.
 const val MAX_LATENCY_MS = 60_000
 

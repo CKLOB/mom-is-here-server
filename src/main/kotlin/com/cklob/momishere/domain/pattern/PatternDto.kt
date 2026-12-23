@@ -28,6 +28,12 @@ data class PatternResDto(
     /** 분류에 따라 제안하지 않는 활동이 있어 루틴 응답에서만 내려준다. */
     @get:JsonIgnore
     val cycleSuggestion: CycleSuggestionResDto? = null,
+    /** 최근 완료 시각. 생활 패턴 분석에서만 쓴다. */
+    @get:JsonIgnore
+    val recentCompletedAt: List<Instant> = emptyList(),
+    /** 미룬 기록 요약. 분석을 껐으면 null이고, 생활 패턴 분석에서만 쓴다. */
+    @get:JsonIgnore
+    val postponement: PostponementSummary? = null,
 )
 
 data class CycleSuggestionResDto(
@@ -39,9 +45,11 @@ data class CycleSuggestionResDto(
     val intervalCount: Int,
 )
 
-/** [recentCompletedAt]은 이 활동의 최근 완료 시각이다. */
+/** [recentCompletedAt]은 이 활동의 최근 완료 시각이다. [postponements]가 null이면 분석을 끈 회원이라 기록으로 계산한 값을 비운다. */
 fun ActivityPattern.toResDto(
     recentCompletedAt: List<Instant>,
+    postponements: List<ActivityPostponement>?,
+    now: Instant,
     zone: ZoneId,
 ) = PatternResDto(
     activityKey = activityKey,
@@ -51,6 +59,8 @@ fun ActivityPattern.toResDto(
     nextDueAt = nextDueAt,
     weekdays = weekdays.orEmpty().sorted(),
     notificationEnabled = notificationEnabled,
-    recordedCycleDays = calculateRecordedCycle(recentCompletedAt, zone)?.cycleDays,
-    cycleSuggestion = suggestCycle(this, recentCompletedAt, zone),
+    recordedCycleDays = postponements?.let { calculateRecordedCycle(recentCompletedAt, zone)?.cycleDays },
+    cycleSuggestion = postponements?.let { suggestCycle(this, recentCompletedAt, zone) },
+    recentCompletedAt = recentCompletedAt,
+    postponement = postponements?.let { summarizePostponements(this, it, recentCompletedAt, now, zone) },
 )

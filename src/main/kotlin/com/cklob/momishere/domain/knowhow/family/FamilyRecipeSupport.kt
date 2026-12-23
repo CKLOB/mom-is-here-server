@@ -1,12 +1,23 @@
 package com.cklob.momishere.domain.knowhow.family
 
 import com.cklob.momishere.domain.auth.MemberLanguage
+import com.cklob.momishere.domain.consent.ConsentService
+import com.cklob.momishere.domain.consent.ConsentType
 import com.cklob.momishere.global.ai.client.models.AppKnowledgeSchemasFamilyRecipe
 import com.cklob.momishere.global.ai.client.models.FamilyTip
 import com.cklob.momishere.global.ai.client.models.Ingredient
 import com.cklob.momishere.global.exception.ExpectedException
 import org.springframework.http.HttpStatus
 import java.time.Duration
+
+/** AI에 넘겨도 되는 글인지. 승인됐고, 쓴 사람과 승인한 사람이 지금 둘 다 가족 연결에 동의해야 한다. 승인한 사람이 탈퇴하면 승인자가 null이 되므로 쓰지 않는다. */
+fun isUsableByAi(
+    recipe: FamilyRecipe,
+    consentService: ConsentService,
+): Boolean =
+    recipe.status == ApprovalStatus.APPROVED &&
+        listOf(recipe.authorMemberId, recipe.reviewedByMemberId)
+            .all { it != null && consentService.isAgreed(it, ConsentType.FAMILY_CONNECT) }
 
 /** 작성자와 연결된 가족만, 대기 중인 레시피를 승인·거절할 수 있다. 연결되지 않은 사람에게는 없는 레시피로 보인다. */
 fun requireReviewable(

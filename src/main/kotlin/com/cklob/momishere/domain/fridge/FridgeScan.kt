@@ -16,6 +16,9 @@ class FridgeScan(
     val memberId: Long,
     @Column(nullable = false)
     val createdAt: Instant = Instant.now(),
+    /** AI 서비스를 쓰지 못해 사진을 읽지 못했는지. 재료가 안 보이는 사진과 구분한다. */
+    @Column(nullable = false)
+    val recognitionFailed: Boolean = false,
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     val id: Long? = null,

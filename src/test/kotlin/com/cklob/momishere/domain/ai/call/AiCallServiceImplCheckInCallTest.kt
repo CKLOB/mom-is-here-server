@@ -10,6 +10,8 @@ import com.cklob.momishere.domain.ai.clone.CloneService
 import com.cklob.momishere.domain.ai.clone.CloneStatus
 import com.cklob.momishere.domain.ai.clone.FindUsableProfileReqDto
 import com.cklob.momishere.domain.ai.clone.ParentLabel
+import com.cklob.momishere.domain.ai.context.LifeContextService
+import com.cklob.momishere.domain.ai.memory.MemoryService
 import com.cklob.momishere.domain.ai.persona.AiPersonaService
 import com.cklob.momishere.domain.ai.voiceclone.VoiceCloneService
 import com.cklob.momishere.domain.auth.MemberLanguage
@@ -57,6 +59,9 @@ class AiCallServiceImplCheckInCallTest {
         mock(MemberService::class.java).apply {
             given(findLanguage(anyLong())).willReturn(MemberLanguage.KO)
         }
+    private val lifeContextService = mock(LifeContextService::class.java)
+    private val callMemoService = mock(CallMemoService::class.java)
+    private val memoryService = mock(MemoryService::class.java)
     private val callTicketIssuer = mock(CallTicketIssuer::class.java)
     private val properties = AiServiceProperties(callWsUrl = "wss://ai.example.com/v1/calls")
     private val transactionTemplate =
@@ -82,6 +87,9 @@ class AiCallServiceImplCheckInCallTest {
             checkInCallService = checkInCallService,
             memberService = memberService,
             chatService = mock(ChatService::class.java),
+            lifeContextService = lifeContextService,
+            callMemoService = callMemoService,
+            memoryService = memoryService,
             callTicketIssuer = callTicketIssuer,
             properties = properties,
             transactionTemplate = transactionTemplate,

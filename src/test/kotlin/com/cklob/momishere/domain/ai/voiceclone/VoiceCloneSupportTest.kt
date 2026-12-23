@@ -160,6 +160,8 @@ class VoiceCloneSupportTest {
                 throw ExpectedException("AI 답변을 찾을 수 없습니다.", HttpStatus.NOT_FOUND)
             }
 
+            override fun findShareableAiAnswer(reqDto: FindAiAnswerReqDto): String? = throw UnsupportedOperationException()
+
             override fun send(reqDto: SendChatQuestionReqDto): ChatMessageResDto = throw UnsupportedOperationException()
 
             override fun listConversations(reqDto: ListConversationsReqDto): AiConversationListResDto =

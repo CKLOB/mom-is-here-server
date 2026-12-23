@@ -103,14 +103,48 @@ class CalendarServiceImpl(
         return TodayResDto(calendarIntegrated = integrated, events = events, weather = weather)
     }
 
-    override fun getTodayEvents(memberId: Long): List<CalendarEventResDto> {
-        val integrated =
-            isCalendarIntegrated(
-                findSettingOrDefault(memberId).enabled,
-                consentService.isAgreed(memberId, ConsentType.CALENDAR_INTEGRATION),
+    override fun getTodayEvents(memberId: Long): List<CalendarEventResDto> =
+        if (isIntegrated(memberId)) findTodayEvents(memberId) else emptyList()
+
+    override fun findEventStartTimes(
+        memberId: Long,
+        from: Instant,
+        toExclusive: Instant,
+    ): List<Instant>? = if (isIntegrated(memberId)) calendarEventRepository.findStartTimes(memberId, from, toExclusive) else null
+
+    override fun getUpcomingEvents(
+        memberId: Long,
+        days: Long,
+    ): UpcomingEventsResDto {
+        val enabled = findSettingOrDefault(memberId).enabled
+        if (!isCalendarIntegrated(enabled, consentService.isAgreed(memberId, ConsentType.CALENDAR_INTEGRATION))) {
+            return UpcomingEventsResDto(calendarIntegrated = false, events = emptyList())
+        }
+        val today = LocalDate.now(clock)
+        val events =
+            calendarEventRepository.findTop50ByMemberIdAndEndAtAfterAndStartAtBeforeOrderByStartAtAsc(
+                memberId,
+                today.atStartOfDay(clock.zone).toInstant(),
+                today.plusDays(days).atStartOfDay(clock.zone).toInstant(),
             )
-        return if (integrated) findTodayEvents(memberId) else emptyList()
+        return UpcomingEventsResDto(calendarIntegrated = true, events = events.map { it.toResDto() })
     }
+
+    override fun findEvents(
+        memberId: Long,
+        from: Instant,
+        toExclusive: Instant,
+    ): List<CalendarEventResDto>? {
+        if (!isIntegrated(memberId)) return null
+        return calendarEventRepository
+            .findAllByMemberIdAndStartAtGreaterThanEqualAndStartAtLessThanOrderByStartAtAsc(memberId, from, toExclusive)
+            .map { it.toResDto() }
+    }
+
+    // 날씨 제공자를 기다리는 동안 DB 커넥션을 잡지 않는다.
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    override fun getWeather(memberId: Long): WeatherForecast? =
+        findSettingOrDefault(memberId).regionCode?.let { weatherProvider.getForecast(it) }
 
     override fun getMonth(
         memberId: Long,
@@ -169,6 +203,12 @@ class CalendarServiceImpl(
                 name = region.name,
             )
         }
+
+    private fun isIntegrated(memberId: Long): Boolean =
+        isCalendarIntegrated(
+            findSettingOrDefault(memberId).enabled,
+            consentService.isAgreed(memberId, ConsentType.CALENDAR_INTEGRATION),
+        )
 
     private fun findTodayEvents(memberId: Long): List<CalendarEventResDto> {
         val zone = clock.zone

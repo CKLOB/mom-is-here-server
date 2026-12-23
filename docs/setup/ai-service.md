@@ -13,11 +13,29 @@
 | `CALL_TICKET_SECRET` | AI 서비스의 `CALL_TICKET_SECRET`과 같은 값. 32바이트 이상  | 없음   | **비밀**  |
 | `AI_CALL_WS_URL`     | 앱이 통화 티켓으로 붙을 AI 서비스 주소 (예: `wss://ai.example.com/v1/calls`). 앱이 닿는 공개 주소다 | 없음 |           |
 | `AI_CALL_MAX_SECONDS` | AI 서비스의 `CALL_MAX_SECONDS`와 같은 값(초)             | 1800   |           |
+| `AI_CALL_MEMO_ENABLED` | `true`면 통화 요약과 정한 일을 90일 저장한다 (ADR 0023) | false |          |
+| `AI_MEMORY_ENABLED` | `true`면 동의한 회원이 말한 생활 사실을 기억한다 (ADR 0025) | false |          |
 
 - [ ] `AI_SERVICE_TOKEN`과 `CALL_TICKET_SECRET`은 서로 다른 값으로 만든다 (예: `openssl rand -base64 48`).
 - [ ] 두 값을 서버와 AI 서비스 시크릿 저장소에 같이 넣는다.
 - [ ] `CALL_TICKET_SECRET`이 32바이트보다 짧으면 서버가 시작하지 않는다.
 - [ ] `AI_CALL_WS_URL`이 비어 있으면 통화 시작(`POST /v1/ai-calls`)이 503이다. `AI_CALL_MAX_SECONDS`는 AI 서비스와 다르면 서버가 열린 통화를 너무 일찍·늦게 닫는다.
+
+### 통화 요약 저장을 켜기 전에
+
+- [ ] `GET /v1/call-summaries/{sid}`가 있는 AI 서비스를 먼저 배포한다. 없으면 통화는 그대로 되고 요약만 남지 않는다.
+- [ ] 앱의 통화 안내와 음성 데이터 화면, 스토어의 데이터 수집 항목, 개인정보처리방침에 통화 요약 90일 저장을 적는다.
+- [ ] 앱에 요약 보기와 삭제를 넣는다.
+- [ ] `AI_CALL_MEMO_ENABLED=true`로 바꾸고 서버를 다시 띄운다.
+
+### 오래 기억하기를 켜기 전에
+
+- [ ] `remember`를 받는 AI 서비스(mom-is-here-ai#189)를 먼저 배포한다. 없으면 대화는 그대로 되고 기억만 남지 않는다.
+- [ ] 앱에 `AI_MEMORY` 동의 화면을 넣는다. 저장하는 다섯 종류, 알레르기로 말한 음식도 이름을 저장한다는 것, 보관 기간(지우거나 끄거나 탈퇴할 때까지), 거부해도 다른 기능을 쓸 수 있다는 것을 적는다.
+- [ ] 앱에 기억 목록과 삭제, 전체 삭제, 끄기를 넣는다.
+- [ ] 개인정보처리방침과 스토어의 데이터 수집 항목을 고친다. 알레르기 음식 이름을 민감정보로 볼지 법률 검토를 받는다.
+- [ ] 통화에서도 기억하려면 통화 요약 저장을 먼저 켠다.
+- [ ] `AI_MEMORY_ENABLED=true`로 바꾸고 서버를 다시 띄운다.
 
 ## 2. 서비스 토큰 교체 (무중단)
 

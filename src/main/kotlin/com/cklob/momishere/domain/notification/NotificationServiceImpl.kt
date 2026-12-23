@@ -4,6 +4,8 @@ import com.cklob.momishere.domain.ai.AiStyleService
 import com.cklob.momishere.domain.ai.GetAiStyleReqDto
 import com.cklob.momishere.domain.auth.MemberLanguage
 import com.cklob.momishere.domain.auth.MemberService
+import com.cklob.momishere.domain.routine.ROUTINE_ACTIVITY_KEY_PREFIX
+import com.cklob.momishere.domain.routine.RoutineTaskRepository
 import com.cklob.momishere.global.ai.AiServiceClient
 import com.cklob.momishere.global.ai.client.models.NagRequest
 import com.cklob.momishere.global.ai.client.models.NagResponse
@@ -38,6 +40,7 @@ class NotificationServiceImpl(
     private val aiServiceClient: AiServiceClient,
     private val notificationProperties: NotificationProperties,
     private val transactionTemplate: TransactionTemplate,
+    private val routineTaskRepository: RoutineTaskRepository,
 ) : NotificationService {
     private val log = LoggerFactory.getLogger(javaClass)
 
@@ -107,12 +110,14 @@ class NotificationServiceImpl(
         activityKey: String,
         overdueDays: Int,
     ) {
+        // ROUTINE:{id} 키는 내부 식별자라 그대로 보내면 안 된다. 루틴을 찾지 못하면 아무것도 쓰지 않고 끝낸다.
+        val taskName = resolveTaskName(memberId, activityKey) ?: return
         val now = Instant.now()
         val dedupKey = "$activityKey:${LocalDate.now(ZoneId.systemDefault())}"
         val intensity = transactionTemplate.execute { findSettingToNag(memberId, dedupKey, now)?.intensity } ?: return
 
         val language = memberService.findLanguage(memberId)
-        val message = nagMessage(memberId, activityKey, overdueDays, intensity, language)
+        val message = nagMessage(memberId, taskName, overdueDays, intensity, language)
         val push =
             transactionTemplate.execute {
                 // 문구를 만드는 사이 알림을 껐거나 미뤘거나 다른 실행이 먼저 보냈으면 기록 없이 끝낸다.
@@ -306,19 +311,29 @@ class NotificationServiceImpl(
             NotificationKind.AI, NotificationKind.ROUTINE -> true
         }
 
+    /** ROUTINE:{id} 키는 회원이 소유한 루틴 이름으로 바꾼다. 다른 키는 그대로 돌려준다. 루틴을 찾지 못하면 null이다. */
+    private fun resolveTaskName(
+        memberId: Long,
+        activityKey: String,
+    ): String? {
+        if (!activityKey.startsWith(ROUTINE_ACTIVITY_KEY_PREFIX)) return activityKey
+        val routineId = activityKey.removePrefix(ROUTINE_ACTIVITY_KEY_PREFIX).toLongOrNull() ?: return null
+        return routineTaskRepository.findByIdAndMemberId(routineId, memberId)?.name
+    }
+
     // 조용한 시간·일일 한도는 위에서 이미 판단했다. AI 서비스가 실패해도 템플릿 문구로 보낸다 (ADR 0015 §3).
     private fun nagMessage(
         memberId: Long,
-        activityKey: String,
+        taskName: String,
         overdueDays: Int,
         intensity: NotificationIntensity,
         language: MemberLanguage,
     ): String {
-        val fallback = buildNaggingMessage(activityKey, intensity, language)
+        val fallback = buildNaggingMessage(taskName, intensity, language)
         return try {
             val request =
                 NagRequest(
-                    situation = NagSituation(task = activityKey.take(100), overdueDays = overdueDays.coerceIn(0, 365)),
+                    situation = NagSituation(task = taskName.take(100), overdueDays = overdueDays.coerceIn(0, 365)),
                     style = aiStyleService.get(GetAiStyleReqDto(memberId)).style.toNagStyle(),
                     intensity = intensity.toNagIntensity(),
                 )

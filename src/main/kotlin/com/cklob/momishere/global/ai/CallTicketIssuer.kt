@@ -55,6 +55,8 @@ class CallTicketIssuer(
         voiceId: String?,
         language: MemberLanguage = MemberLanguage.KO,
         checkIn: Boolean = false,
+        keepMemo: Boolean = false,
+        remember: Boolean = false,
     ): IssuedCallTicket {
         val signingKey =
             key ?: run {
@@ -79,6 +81,10 @@ class CallTicketIssuer(
         val claimsNode = withLanguage(claims, language)
         // 안부 전화일 때만 넣는 선택 클레임이다. AI 서비스는 모르는 클레임을 무시한다.
         if (checkIn) claimsNode.put("checkIn", true)
+        // 요약을 남길 통화일 때만 넣는다. AI 서비스가 통화가 끝난 뒤 요약을 잠시 들고 있는다.
+        if (keepMemo) claimsNode.put("keepMemo", true)
+        // 기억에 동의한 회원의 통화일 때만 넣는다. AI 서비스가 생활 사실도 요약과 함께 들고 있는다.
+        if (remember) claimsNode.put("remember", true)
         val ticket =
             Jwts
                 .builder()

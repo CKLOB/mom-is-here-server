@@ -56,7 +56,12 @@ class ParentQuestionServiceImpl(
     ): Pair<ParentQuestionResDto, PushMessage?> {
         val connections = connectService.listConnections(memberId)
         requireAskable(reqDto.parentMemberId, connections)
-        val aiAnswer = reqDto.aiMessageId?.let { chatService.findAiAnswer(FindAiAnswerReqDto(memberId = memberId, messageId = it)) }
+        val aiAnswer =
+            reqDto.aiMessageId?.let {
+                chatService.findShareableAiAnswer(
+                    FindAiAnswerReqDto(memberId = memberId, messageId = it),
+                )
+            }
         val question =
             parentQuestionRepository.save(
                 ParentQuestion(

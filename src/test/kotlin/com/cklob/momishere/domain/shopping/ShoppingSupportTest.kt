@@ -1,6 +1,8 @@
 package com.cklob.momishere.domain.shopping
 
 import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -46,6 +48,22 @@ class ShoppingSupportTest {
     @Test
     fun `상품 검색 링크는 이름을 URL 인코딩해 포함한다`() {
         assertEquals("https://search.shopping.naver.com/search/all?query=%EB%8C%80%ED%8C%8C", productSearchUrl("대파"))
+    }
+
+    @Test
+    fun `이름으로 생활용품을 가려내고 나머지는 식재료로 본다`() {
+        listOf("휴지 30롤", "주방 세제", "Toilet Paper", "ゴミ袋").forEach {
+            assertEquals(ItemCategory.HOUSEHOLD, guessItemCategory(it), it)
+        }
+        listOf("우유", "프린스 멜론", "수제비", "sponge cake").forEach {
+            assertEquals(ItemCategory.FOOD, guessItemCategory(it), it)
+        }
+    }
+
+    @Test
+    fun `정한 분류가 먼저고 레시피에서 담은 항목은 식재료다`() {
+        assertEquals(ItemCategory.HOUSEHOLD, ShoppingItem(1L, "우유", category = ItemCategory.HOUSEHOLD).resolvedCategory())
+        assertEquals(ItemCategory.FOOD, ShoppingItem(1L, "호일 구이 고구마", source = ItemSource.RECIPE).resolvedCategory())
     }
 
     @Test
@@ -217,5 +235,46 @@ class ShoppingSupportTest {
             ),
             suggestions,
         )
+    }
+
+    @Test
+    fun `구매 간격이 셋 이상이고 고를 때만 다시 살 때를 계산한다`() {
+        val candidates = findCandidates(bought("휴지", 40, 30, 20, 10) + bought("세제", 30, 20, 10) + bought("비누", 90, 88, 50, 10))
+
+        assertEquals(listOf(RepurchaseCandidate(4L, "휴지", purchaseCount = 4, cycleDays = 10, daysSincePurchase = 10)), candidates)
+    }
+
+    @Test
+    fun `간격만큼 지나지 않았거나 세 배가 넘게 지나면 제안하지 않는다`() {
+        assertEquals(emptyList(), findCandidates(bought("휴지", 39, 29, 19, 9)))
+        assertEquals(1, findCandidates(bought("휴지", 60, 50, 40, 30)).size)
+        assertEquals(emptyList(), findCandidates(bought("휴지", 61, 51, 41, 31)))
+    }
+
+    @Test
+    fun `같은 날 산 것은 한 번으로 세고 근거가 많은 물품을 먼저 낸다`() {
+        val candidates = findCandidates(bought("세제", 42, 32, 22, 12, 12) + bought(" 휴지", 50, 40, 30, 20, 10))
+
+        assertEquals(listOf("휴지" to 5, "세제" to 4), candidates.map { it.name to it.purchaseCount })
+    }
+
+    @Test
+    fun `간격이 짧아도 답한 뒤 일주일은 다시 제안하지 않는다`() {
+        val purchases = bought("우유", 21, 17, 13, 9).onEach { it.repurchaseAnsweredOn = today.minusDays(6) }
+        assertEquals(emptyList(), findCandidates(purchases))
+
+        purchases.forEach { it.repurchaseAnsweredOn = today.minusDays(7) }
+        assertEquals(1, findCandidates(purchases).size)
+    }
+
+    private val today = LocalDate.of(2026, 12, 18)
+
+    private fun findCandidates(purchases: List<Purchase>) = findRepurchaseCandidates(purchases, emptyList(), today, ZoneOffset.UTC)
+
+    private fun bought(
+        name: String,
+        vararg daysAgo: Long,
+    ) = daysAgo.mapIndexed { index, days ->
+        Purchase(1L, null, null, name, null, ItemCategory.HOUSEHOLD, now.minus(days, ChronoUnit.DAYS), id = index + 1L)
     }
 }

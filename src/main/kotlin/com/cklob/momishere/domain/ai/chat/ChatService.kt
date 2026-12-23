@@ -4,11 +4,17 @@ import com.cklob.momishere.domain.ai.AiStyleService
 import com.cklob.momishere.domain.ai.GetAiStyleReqDto
 import com.cklob.momishere.domain.ai.clone.CloneService
 import com.cklob.momishere.domain.ai.clone.FindUsableProfileReqDto
+import com.cklob.momishere.domain.ai.context.LifeContextService
+import com.cklob.momishere.domain.ai.context.isPersonal
+import com.cklob.momishere.domain.ai.memory.MemoryService
 import com.cklob.momishere.domain.ai.persona.AiPersonaIdReqDto
 import com.cklob.momishere.domain.ai.persona.AiPersonaService
 import com.cklob.momishere.domain.auth.MemberLanguage
 import com.cklob.momishere.domain.auth.MemberService
 import com.cklob.momishere.domain.connect.ConnectService
+import com.cklob.momishere.domain.consent.ConsentService
+import com.cklob.momishere.domain.consent.ConsentType
+import com.cklob.momishere.domain.knowhow.family.FamilyRecipeService
 import com.cklob.momishere.global.ai.AiServiceClient
 import com.cklob.momishere.global.ai.aiObjectMapper
 import com.cklob.momishere.global.ai.client.models.ChatRequest
@@ -38,10 +44,13 @@ interface ChatService {
 
     fun queryMessages(reqDto: QueryChatMessagesReqDto): List<ChatMessageResDto>
 
-    /** 본인 대화의 AI 답변 내용을 돌려준다. 다른 도메인이 AI 답변을 함께 보여줄 때 쓴다. */
+    /** 본인 대화의 AI 답변 내용을 돌려준다. 본인이 다시 듣거나 볼 때 쓴다. */
     fun findAiAnswer(reqDto: FindAiAnswerReqDto): String
 
-    /** 통화가 이어받을 최근 사용자 발화를 오래된 것부터 돌려준다. 보관 기간 안에 같은 상대와 나눈 본인 대화가 없으면 빈 목록이다. */
+    /** [findAiAnswer]와 같지만 다른 가족에게 보여 줄 때 쓴다. 회원의 생활 정보나 통화 요약을 보고 만든 답변이면 null이다. */
+    fun findShareableAiAnswer(reqDto: FindAiAnswerReqDto): String?
+
+    /** 통화가 이어받을 최근 대화를 오래된 것부터 돌려준다. 보관 기간 안에 같은 상대와 나눈 본인 대화가 없으면 빈 목록이다. */
     fun findCallHistory(reqDto: FindCallHistoryReqDto): List<ChatTurn>
 }
 
@@ -54,16 +63,22 @@ class ChatServiceImpl(
     private val aiPersonaService: AiPersonaService,
     private val connectService: ConnectService,
     private val memberService: MemberService,
+    private val lifeContextService: LifeContextService,
+    private val memoryService: MemoryService,
+    private val consentService: ConsentService,
+    private val familyRecipeService: FamilyRecipeService,
     private val aiServiceClient: AiServiceClient,
     private val transactionTemplate: TransactionTemplate,
     private val chatProperties: ChatProperties,
 ) : ChatService {
     // AI 서비스 호출은 수십 초 걸릴 수 있어 트랜잭션 밖에서 하고, 저장만 트랜잭션으로 묶는다.
     override fun send(reqDto: SendChatQuestionReqDto): ChatMessageResDto {
+        val askedAt = Instant.now()
+        val remember = memoryService.isActive(reqDto.memberId)
         val history =
             reqDto.conversationId?.let {
                 checkOwner(it, reqDto.memberId)
-                aiMessageRepository.findTop20ByConversationIdOrderByIdDesc(it)
+                findHistoryForAi(it, reqDto.memberId)
             } ?: emptyList()
         val persona = reqDto.personaId?.let { aiPersonaService.findOwnedForPrompt(AiPersonaIdReqDto(reqDto.memberId, it)) }
         val style = persona?.tonePreset ?: aiStyleService.get(GetAiStyleReqDto(reqDto.memberId)).style
@@ -74,14 +89,31 @@ class ChatServiceImpl(
                 ?.let { ChatParent(it.parentId, it.profile, it.parentLabel) }
         val parent = pickChatParent(clone, connectService.listConnections(reqDto.memberId))
         val language = memberService.findLanguage(reqDto.memberId)
-        val request = buildChatRequest(reqDto.question, history, style, parent, persona?.toCustomPersona())
+        val usedCloneId = reqDto.cloneId.takeIf { clone?.profile?.isNotEmpty() == true }
+        val counterpart = toCounterpart(usedCloneId, reqDto.personaId)
+        val foundRecipeIds = mutableSetOf<Long>()
+        val request =
+            buildChatRequest(
+                reqDto.question,
+                history,
+                style,
+                parent,
+                persona?.toCustomPersona(),
+                lifeContextService.build(
+                    reqDto.memberId,
+                    usedCloneId,
+                    question = reqDto.question,
+                    previousQuestion = history.firstOrNull { it.role == ChatRole.USER }?.content,
+                    foundRecipeIds = foundRecipeIds,
+                ),
+                remember,
+            )
         val result = aiServiceClient.call(reqDto.memberId) { readChat(it, request, language) }
         val family = parent?.profile.orEmpty()
 
-        return requireNotNull(
+        val saved =
             transactionTemplate.execute {
                 val now = Instant.now()
-                val usedCloneId = reqDto.cloneId.takeIf { request.parentProfile != null }
                 val title = buildConversationTitle(reqDto.question)
                 val preview = buildMessagePreview(result.answer)
                 val conversation =
@@ -116,16 +148,60 @@ class ChatServiceImpl(
                             conversationId = conversationId,
                             role = ChatRole.ASSISTANT,
                             content = result.answer,
-                            sources = toChatSources(result.done),
+                            sources = (toChatSources(result.done) + toRecipeSources(request.lifeContext)).distinct(),
                             familySources = citedFamilySources(family, result.done),
                             cloneId = usedCloneId,
                             suggestedTasks = result.done.taskCandidates.map { SuggestedTask(it.title, it.dueHint) },
                             askParent = result.done.askParent?.let { AskParentSuggestion(it.question, it.reason) },
+                            counterpart = if (isSoleCounterpart(history, counterpart)) counterpart else MIXED_PREFIX + counterpart,
+                            // 앞 답변에 있던 개인 정보를 다시 말할 수 있어 이어받은 대화도 함께 본다.
+                            personal = request.lifeContext?.isPersonal() == true || history.any { it.personal },
+                            // 이어받은 답변의 말도 다시 할 수 있어 그 근거도 함께 남긴다.
+                            familyItemIds =
+                                (toFamilyItemIds(result.done) + foundRecipeIds + history.flatMap { it.familyItemIds.orEmpty() }).distinct(),
                             createdAt = now,
                         ),
                     ).toResDto(setOfNotNull(usedCloneId))
-            },
+            }
+        if (remember) memoryService.remember(reqDto.memberId, askedAt, result.done.memories)
+        return requireNotNull(saved)
+    }
+
+    /** 최신순. 해제했거나 삭제됐거나 동의가 철회된 클론의 답변과, 지금 쓸 수 없는 가족 팁·레시피로 만든 답변은 뺀다. 앱에 보여 주는 [queryMessages]는 그대로다. */
+    private fun findHistoryForAi(
+        conversationId: Long,
+        memberId: Long,
+    ): List<AiMessage> {
+        val origins = aiMessageRepository.findAllByConversationIdAndRole(conversationId, ChatRole.ASSISTANT)
+        val cloneIds = origins.mapNotNull { usedCloneId(it.cloneId, it.counterpart) }
+        val usableCloneIds = findUsableCloneIds(memberId, cloneIds)
+        // 클론은 자녀가 동의해야 만들 수 있다. 동의한 적이 없으면 상대를 모르는 옛 답변에도 클론의 말이 없다.
+        val neverUsedClone = consentService.listConsents(memberId).none { it.consentType == ConsentType.CLONE && it.actedAt != null }
+        val messages = aiMessageRepository.findTop20ByConversationIdOrderByIdDesc(conversationId)
+        return dropUnusableAnswers(
+            messages,
+            usableCloneIds,
+            // 섞인 말이 어느 클론의 것인지는 남기지 않으므로 대화에 나온 클론을 모두 쓸 수 있어야 한다.
+            keepMixed = usableCloneIds.containsAll(cloneIds),
+            keepUnknown = neverUsedClone,
+            revokedFamily = findRevokedFamilyAnswers(memberId, conversationId, messages),
         )
+    }
+
+    /** 동의 철회, 연결 끊기, 탈퇴, 삭제로 지금 쓸 수 없는 가족 팁·레시피의 말이 들었을 수 있는 답변. */
+    private fun findRevokedFamilyAnswers(
+        memberId: Long,
+        conversationId: Long,
+        messages: List<AiMessage>,
+    ): Set<AiMessage> {
+        // 근거 ID를 남기기 전의 답변은 출처에 제목만 있어 누구의 글인지 모른다. 첫 가족 출처부터는 그 말이 섞였을 수 있다.
+        val untrackedFrom =
+            aiMessageRepository
+                .findAllByConversationIdAndRoleAndFamilyItemIdsIsNullOrderByIdAsc(conversationId, ChatRole.ASSISTANT)
+                .firstOrNull { answer -> answer.sources.any { it.origin == SourceOrigin.FAMILY } }
+                ?.id
+        val usableItemIds = familyRecipeService.findUsableIdsForAi(memberId, messages.flatMap { it.familyItemIds.orEmpty() })
+        return findRevokedFamilyAnswers(messages, usableItemIds, untrackedFrom)
     }
 
     // SSE를 done까지 읽고 앱에는 동기 JSON으로 답한다. 스트림 도중 error 이벤트는 HTTP 오류와 같은 규칙으로 바꾼다.
@@ -219,7 +295,12 @@ class ChatServiceImpl(
             .toSet()
 
     @Transactional(readOnly = true)
-    override fun findAiAnswer(reqDto: FindAiAnswerReqDto): String {
+    override fun findAiAnswer(reqDto: FindAiAnswerReqDto): String = findOwnAnswer(reqDto).content
+
+    @Transactional(readOnly = true)
+    override fun findShareableAiAnswer(reqDto: FindAiAnswerReqDto): String? = findOwnAnswer(reqDto).takeUnless { it.personal }?.content
+
+    private fun findOwnAnswer(reqDto: FindAiAnswerReqDto): AiMessage {
         val message =
             aiMessageRepository
                 .findById(reqDto.messageId)
@@ -228,14 +309,21 @@ class ChatServiceImpl(
         if (!aiConversationRepository.existsByIdAndMemberId(message.conversationId, reqDto.memberId)) {
             throw ExpectedException("AI 답변을 찾을 수 없습니다.", HttpStatus.NOT_FOUND)
         }
-        return message.content
+        return message
     }
 
     @Transactional(readOnly = true)
     override fun findCallHistory(reqDto: FindCallHistoryReqDto): List<ChatTurn> {
         val conversation =
             aiConversationRepository.findLatestWithClone(reqDto.memberId, reqDto.cloneId, retentionCutoff()) ?: return emptyList()
-        return toCallHistory(aiMessageRepository.findTop20ByConversationIdOrderByIdDesc(requireNotNull(conversation.id)), reqDto.cloneId)
+        val conversationId = requireNotNull(conversation.id)
+        val messages = aiMessageRepository.findTop20ByConversationIdOrderByIdDesc(conversationId)
+        return toCallHistory(
+            messages,
+            reqDto.cloneId,
+            toCounterpart(reqDto.cloneId, reqDto.personaId),
+            findRevokedFamilyAnswers(reqDto.memberId, conversationId, messages),
+        )
     }
 
     private fun retentionCutoff(): Instant = Instant.now().minus(chatProperties.retentionDays.coerceAtLeast(1), ChronoUnit.DAYS)

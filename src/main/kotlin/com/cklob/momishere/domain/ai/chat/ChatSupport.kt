@@ -11,6 +11,8 @@ import com.cklob.momishere.global.ai.client.models.ChatDelta
 import com.cklob.momishere.global.ai.client.models.ChatRequest
 import com.cklob.momishere.global.ai.client.models.ChatTurn
 import com.cklob.momishere.global.ai.client.models.CustomPersona
+import com.cklob.momishere.global.ai.client.models.LifeContext
+import com.cklob.momishere.global.ai.client.models.MemoryFact
 import com.cklob.momishere.global.ai.client.models.Problem
 import com.cklob.momishere.global.ai.client.models.ProfileSource
 import com.cklob.momishere.global.ai.client.models.TaskCandidate
@@ -33,6 +35,8 @@ data class ChatDoneEvent(
     val profile: List<ProfileSource>,
     val taskCandidates: List<TaskCandidate>,
     val askParent: AskParent?,
+    /** 회원이 이번 질문에서 말한 오래가는 생활 사실. 부탁했을 때만 온다. */
+    val memories: List<MemoryFact> = emptyList(),
 )
 
 fun parseChatDone(
@@ -57,6 +61,8 @@ fun parseChatDone(
                     "askParent",
                 ).takeIf { !it.isNull && !it.isMissingNode }
                 ?.let { objectMapper.treeToValue(it, AskParent::class.java) },
+        // 모양이 달라도 답변은 살린다. 틀린 값은 저장할 때 버린다.
+        memories = root.path("memories").map { MemoryFact(it.path("kind").asText(""), it.path("value").asText("")) },
     )
 }
 
@@ -68,6 +74,11 @@ data class ChatStreamResult(
 
 // AI 서비스 ChatTurn.content 상한
 private const val MAX_TURN_LENGTH = 4000
+
+// 통화가 이어받는 AI 답변의 상한. 무슨 말을 했는지만 알면 된다.
+private const val MAX_CALL_ANSWER_LENGTH = 300
+
+private const val FAMILY_RECIPE = "가족 레시피"
 
 /** 대화에 쓰는 부모. 클론을 쓸 수 있으면 그 클론의 부모와 승인된 프로필, 아니면 가장 먼저 연결된 부모(프로필 없음)다. */
 data class ChatParent(
@@ -102,6 +113,8 @@ fun buildChatRequest(
     style: AiStyle,
     parent: ChatParent?,
     customPersona: CustomPersona? = null,
+    lifeContext: LifeContext? = null,
+    remember: Boolean = false,
 ): ChatRequest =
     ChatRequest(
         message = question,
@@ -110,6 +123,8 @@ fun buildChatRequest(
         parentProfile = parent?.label?.let { buildParentProfile(it, parent.profile) },
         familyId = parent?.memberId?.toString(),
         customPersona = customPersona,
+        lifeContext = lifeContext,
+        remember = true.takeIf { remember },
     )
 
 /** 최신순 메시지를 오래된 순 대화 이력으로 바꾼다. 이력은 사용자 질문으로 시작해야 하므로 맨 앞의 AI 답변은 뺀다. */
@@ -124,23 +139,100 @@ fun toChatTurns(newestFirst: List<AiMessage>): List<ChatTurn> =
             )
         }
 
+/** 다른 상대의 답변을 이어받아 그 말이 섞였을 수 있는 답변의 [AiMessage.counterpart] 앞에 붙인다. 자기 상대는 뒤에 그대로 남긴다. */
+const val MIXED_PREFIX = "MIXED/"
+
+/**
+ * 답변한 상대를 [AiMessage.counterpart]에 담을 값. 클론이 삭제되면 메시지의 cloneId는 null이 되므로,
+ * 페르소나와 클론을 함께 썼으면 둘 다 남겨 클론 없이 한 답변과 섞이지 않게 한다.
+ */
+fun toCounterpart(
+    cloneId: Long?,
+    personaId: Long?,
+): String =
+    listOfNotNull(personaId?.let { "PERSONA:$it" }, cloneId?.let { "CLONE:$it" })
+        .joinToString("/")
+        .ifEmpty { "DEFAULT" }
+
+/** 답변에 쓴 부모 클론 ID. 클론이 삭제되면 메시지의 cloneId는 null이 되지만 [counterpart]에는 남는다. 쓰지 않았거나 모르면 null이다. */
+fun usedCloneId(
+    cloneId: Long?,
+    counterpart: String?,
+): Long? = cloneId ?: counterpart?.substringAfter("CLONE:", "")?.toLongOrNull()
+
+/**
+ * AI에 보낼 이력에서 더는 쓸 수 없는 클론의 답변과 [revokedFamily]([findRevokedFamilyAnswers])를 뺀다. 다른 상대의 말이 섞인 답변은 [keepMixed]일 때만,
+ * 상대를 모르는 옛 답변은 [keepUnknown]일 때만 넣는다. 사용자의 질문은 남긴다. AI가 지난 질문에서도 위험 신호를 찾는다.
+ */
+fun dropUnusableAnswers(
+    history: List<AiMessage>,
+    usableCloneIds: Set<Long>,
+    keepMixed: Boolean,
+    keepUnknown: Boolean,
+    revokedFamily: Set<AiMessage>,
+): List<AiMessage> =
+    history.filter { message ->
+        val counterpart = message.counterpart
+        val cloneId = usedCloneId(message.cloneId, counterpart)
+        when {
+            message.role == ChatRole.USER -> true
+            cloneId != null && cloneId !in usableCloneIds -> false
+            message in revokedFamily -> false
+            counterpart == null -> keepUnknown
+            counterpart.startsWith(MIXED_PREFIX) -> keepMixed
+            else -> true
+        }
+    }
+
+/**
+ * [messages]에서 지금 쓸 수 없는 가족 팁·레시피의 말이 들었거나 그럴 수 있는 답변.
+ * 근거 ID가 없던 때의 답변은 [untrackedFrom]번부터 누구의 글이 들었는지 모른다. 이런 답변이 없으면 null이다.
+ */
+fun findRevokedFamilyAnswers(
+    messages: List<AiMessage>,
+    usableItemIds: Set<Long>,
+    untrackedFrom: Long?,
+): Set<AiMessage> =
+    messages
+        .filter { message ->
+            val itemIds = message.familyItemIds
+            when {
+                message.role == ChatRole.USER -> false
+                itemIds != null -> !usableItemIds.containsAll(itemIds)
+                else -> untrackedFrom != null && requireNotNull(message.id) >= untrackedFrom
+            }
+        }.toSet()
+
+/** 이어받은 [history]에 다른 상대나 누구인지 모르는 답변이 있으면 그 말이 섞일 수 있다. 이런 답변은 통화가 이어받지 않는다. */
+fun isSoleCounterpart(
+    history: List<AiMessage>,
+    counterpart: String,
+): Boolean = history.none { it.role == ChatRole.ASSISTANT && it.counterpart != counterpart }
+
 /**
  * 통화가 이어받을 이력. 이번 통화와 같은 상대([cloneId])가 답한 질문만 오래된 순으로 남긴다.
  *
- * AI 답변은 넣지 않는다. 메시지에는 클론 ID만 있어 사용자 지정 페르소나나 삭제된 클론이 한 답변을 구분할 수 없고,
- * 다른 상대가 한 말을 이번 상대가 한 말처럼 이어받을 수 있다.
+ * AI 답변은 [counterpart]가 같고 [revokedFamily]([findRevokedFamilyAnswers])가 아닐 때만 줄여서 넣는다. 다른 상대가 한 말을 이번 상대가 한 말처럼 이어받지 않게 한다.
  */
 fun toCallHistory(
     newestFirst: List<AiMessage>,
     cloneId: Long?,
+    counterpart: String,
+    revokedFamily: Set<AiMessage>,
 ): List<ChatTurn> =
-    toChatTurns(
-        newestFirst
-            .zipWithNext()
-            .filter { (answer, question) ->
-                answer.role == ChatRole.ASSISTANT && answer.cloneId == cloneId && question.role == ChatRole.USER
-            }.map { (_, question) -> question },
-    )
+    newestFirst
+        .zipWithNext()
+        .filter { (answer, question) ->
+            answer.role == ChatRole.ASSISTANT && answer.cloneId == cloneId && question.role == ChatRole.USER
+        }.reversed()
+        .flatMap { (answer, question) ->
+            listOfNotNull(
+                ChatTurn(role = ChatTurn.Role.USER, content = question.content.take(MAX_TURN_LENGTH)),
+                answer
+                    .takeIf { it.counterpart == counterpart && it !in revokedFamily }
+                    ?.let { ChatTurn(role = ChatTurn.Role.ASSISTANT, content = it.content.take(MAX_CALL_ANSWER_LENGTH)) },
+            )
+        }
 
 /**
  * SSE를 `done`까지 읽는다. `delta`를 이어 붙여 답변으로 삼고, `error` 이벤트는 [toException]으로 바꿔 던진다.
@@ -197,11 +289,20 @@ fun toChatSources(done: ChatDoneEvent): List<ChatSource> =
         done.family.map {
             ChatSource(
                 title = it.title,
-                name = if (it.kind == AiFamilySource.Kind.TIP) "가족 팁" else "가족 레시피",
+                name = if (it.kind == AiFamilySource.Kind.TIP) "가족 팁" else FAMILY_RECIPE,
                 url = "",
                 origin = SourceOrigin.FAMILY,
             )
         }
+
+/** 질문을 보고 server가 본문까지 넘긴 가족 레시피. AI가 색인에서 찾은 것과 같은 모양으로 만들어 겹치면 하나로 합칠 수 있다. */
+fun toRecipeSources(lifeContext: LifeContext?): List<ChatSource> =
+    lifeContext?.lookup?.recipes.orEmpty().map {
+        ChatSource(title = it.title, name = FAMILY_RECIPE, url = "", origin = SourceOrigin.FAMILY)
+    }
+
+/** AI가 답변의 근거로 찾은 가족 팁·레시피의 ID. 읽을 수 없는 ID는 없는 글(0)로 남겨 다음 이력에서 빠지게 한다. */
+fun toFamilyItemIds(done: ChatDoneEvent): List<Long> = done.family.map { it.id.toLongOrNull() ?: 0L }
 
 /** AI 답변이 쓴 부모 프로필 항목만 출처로 남긴다. 보낸 프로필에 없는 id는 버린다. 부모가 승인한 원문 인용만 담는다. */
 fun citedFamilySources(

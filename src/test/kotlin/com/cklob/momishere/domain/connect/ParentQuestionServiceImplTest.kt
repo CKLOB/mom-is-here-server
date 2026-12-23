@@ -1,6 +1,7 @@
 package com.cklob.momishere.domain.connect
 
 import com.cklob.momishere.domain.ai.chat.ChatService
+import com.cklob.momishere.domain.ai.chat.FindAiAnswerReqDto
 import com.cklob.momishere.domain.auth.MemberLanguage
 import com.cklob.momishere.domain.auth.MemberService
 import com.cklob.momishere.domain.knowhow.family.FamilyRecipeService
@@ -14,6 +15,8 @@ import com.cklob.momishere.global.transactionalProxy
 import org.mockito.BDDMockito.given
 import org.mockito.Mockito.anyLong
 import org.mockito.Mockito.mock
+import org.mockito.Mockito.verify
+import org.mockito.Mockito.verifyNoMoreInteractions
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.TransactionSystemException
 import org.springframework.transaction.support.SimpleTransactionStatus
@@ -127,6 +130,17 @@ class ParentQuestionServiceImplTest {
 
         val expected = listOf("saveNotice" to TxState.WRITABLE, "sendPush" to TxState.NONE)
         assertEquals(expected + expected, calls)
+    }
+
+    @Test
+    fun `부모에게 보내는 AI 답변은 가족에게 보여도 되는 것만 붙인다`() {
+        val transactionManager = InMemoryTransactionManager()
+
+        askableService(mutableListOf(), transactionManager, transactionManager)
+            .ask(1L, AskParentReqDto(parentMemberId = 2L, question = "간 맞추는 법?", aiMessageId = 5L))
+
+        verify(chatService).findShareableAiAnswer(FindAiAnswerReqDto(memberId = 1L, messageId = 5L))
+        verifyNoMoreInteractions(chatService)
     }
 
     @Test

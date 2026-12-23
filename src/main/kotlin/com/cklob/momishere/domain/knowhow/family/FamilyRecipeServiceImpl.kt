@@ -5,6 +5,7 @@ import com.cklob.momishere.domain.auth.MemberService
 import com.cklob.momishere.domain.connect.ConnectService
 import com.cklob.momishere.domain.connect.ConnectionResDto
 import com.cklob.momishere.domain.connect.RelationType
+import com.cklob.momishere.domain.consent.ConsentService
 import com.cklob.momishere.domain.notification.NotificationService
 import com.cklob.momishere.domain.notification.PushMessage
 import com.cklob.momishere.domain.notification.saveFamilyNotice
@@ -27,6 +28,7 @@ class FamilyRecipeServiceImpl(
     private val indexService: FamilyKnowledgeIndexService,
     private val notificationService: NotificationService,
     private val memberService: MemberService,
+    private val consentService: ConsentService,
     private val transactionTemplate: TransactionTemplate,
 ) : FamilyRecipeService {
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -208,11 +210,34 @@ class FamilyRecipeServiceImpl(
             review(memberId, recipeId, version, ApprovalStatus.REJECTED)
         }
 
-    override fun findApprovedFor(reqDto: FindApprovedFamilyRecipesReqDto): List<FamilyRecipeResDto> {
-        val approved =
-            familyRecipeRepository.findAllByAuthorMemberIdInAndStatusOrderByIdDesc(familyOf(reqDto.memberId), ApprovalStatus.APPROVED)
-        return rankByIngredientMatch(toResDtos(approved), reqDto.ingredients).take(reqDto.limit)
+    override fun findTitlesForAi(memberId: Long): List<String> =
+        findUsableByAi(memberId).filter { it.kind == FamilyRecipeKind.RECIPE }.map { it.title }
+
+    override fun findForAi(
+        memberId: Long,
+        titles: Collection<String>,
+    ): List<FamilyRecipeResDto> = toResDtos(findUsableByAi(memberId).filter { it.kind == FamilyRecipeKind.RECIPE && it.title in titles })
+
+    override fun findUsableIdsForAi(
+        memberId: Long,
+        ids: Collection<Long>,
+    ): Set<Long> {
+        if (ids.isEmpty()) return emptySet()
+        val family = familyOf(memberId)
+        return familyRecipeRepository
+            .findAllById(ids.toSet())
+            .filter { (it.authorMemberId in family || it.indexFamilyId in family) && isUsableByAi(it, consentService) }
+            .map { requireNotNull(it.id) }
+            .toSet()
     }
+
+    override fun findApprovedFor(reqDto: FindApprovedFamilyRecipesReqDto): List<FamilyRecipeResDto> =
+        rankByIngredientMatch(toResDtos(findUsableByAi(reqDto.memberId)), reqDto.ingredients).take(reqDto.limit)
+
+    private fun findUsableByAi(memberId: Long): List<FamilyRecipe> =
+        familyRecipeRepository
+            .findAllByAuthorMemberIdInAndStatusOrderByIdDesc(familyOf(memberId), ApprovalStatus.APPROVED)
+            .filter { isUsableByAi(it, consentService) }
 
     private fun review(
         memberId: Long,
