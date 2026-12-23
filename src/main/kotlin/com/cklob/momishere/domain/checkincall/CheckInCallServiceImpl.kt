@@ -53,7 +53,7 @@ class CheckInCallServiceImpl(
         reqDto: UpdateCheckInCallSettingReqDto,
     ): CheckInCallSettingResDto {
         validateCheckInCallSetting(reqDto)
-        val setting = settingRepository.findByMemberId(memberId) ?: CheckInCallSetting(memberId = memberId)
+        val setting = findOrCreateSetting(memberId)
         setting.enabled = requireNotNull(reqDto.enabled)
         setting.frequency = requireNotNull(reqDto.frequency)
         setting.preferredWindowStart = requireNotNull(reqDto.preferredWindowStart)
@@ -184,6 +184,13 @@ class CheckInCallServiceImpl(
     }
 
     private fun alreadyRinging() = ExpectedException("이미 울리는 중인 안부 전화가 있습니다. 잠시 후 다시 시도해 주세요.", HttpStatus.CONFLICT)
+
+    // 설정 행이 없는 회원이 연달아 저장해도 유일 제약에 걸려 실패하지 않도록, 없을 때만 upsert로 기본값 행을 만들고 다시 읽는다.
+    private fun findOrCreateSetting(memberId: Long): CheckInCallSetting {
+        settingRepository.findByMemberId(memberId)?.let { return it }
+        settingRepository.insertDefaultIfAbsent(memberId)
+        return requireNotNull(settingRepository.findByMemberId(memberId))
+    }
 
     private fun sendCallPush(
         call: CheckInCall,

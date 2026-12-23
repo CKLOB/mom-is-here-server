@@ -85,6 +85,30 @@ class CalendarServiceImplTest {
     }
 
     @Test
+    fun `설정 행이 없는 회원이 처음 저장하면 upsert로 행을 만든 뒤 값을 채운다`() {
+        val createdRow = CalendarSyncSetting(memberId = 1L, id = 10L)
+        given(settingRepository.findByMemberId(1L)).willReturn(null, createdRow)
+        given(settingRepository.save(createdRow)).willReturn(createdRow)
+
+        val res = service.updateSetting(1L, UpdateCalendarSettingReqDto(enabled = false, regionCode = "11B10101"))
+
+        verify(settingRepository).insertDefaultIfAbsent(1L)
+        assertFalse(res.enabled)
+        assertEquals("11B10101", res.regionCode)
+    }
+
+    @Test
+    fun `설정 행이 이미 있으면 upsert 없이 그대로 갱신한다`() {
+        val existing = CalendarSyncSetting(memberId = 1L, id = 10L)
+        given(settingRepository.findByMemberId(1L)).willReturn(existing)
+        given(settingRepository.save(existing)).willReturn(existing)
+
+        service.updateSetting(1L, UpdateCalendarSettingReqDto(enabled = false, regionCode = null))
+
+        verify(settingRepository, never()).insertDefaultIfAbsent(anyLong())
+    }
+
+    @Test
     fun `기간으로 찾은 일정도 동의를 철회하거나 다른 회원이면 조회하지 않는다`() {
         val from = Instant.parse("2026-12-31T15:00:00Z")
         val to = Instant.parse("2027-01-31T15:00:00Z")

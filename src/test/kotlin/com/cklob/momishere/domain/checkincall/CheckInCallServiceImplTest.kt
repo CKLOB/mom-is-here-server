@@ -95,6 +95,44 @@ class CheckInCallServiceImplTest {
     }
 
     @Test
+    fun `설정 행이 없는 회원이 처음 저장하면 upsert로 행을 만든 뒤 값을 채운다`() {
+        val createdRow = CheckInCallSetting(memberId = 1L, id = 10L)
+        given(settingRepository.findByMemberId(1L)).willReturn(null, createdRow)
+        given(settingRepository.save(createdRow)).willReturn(createdRow)
+        val reqDto =
+            UpdateCheckInCallSettingReqDto(
+                enabled = true,
+                frequency = CheckInCallFrequency.WEEKLY,
+                preferredWindowStart = LocalTime.of(9, 0),
+                preferredWindowEnd = LocalTime.of(18, 0),
+            )
+
+        val res = service.updateSetting(1L, reqDto)
+
+        verify(settingRepository).insertDefaultIfAbsent(1L)
+        assertTrue(res.enabled)
+        assertEquals(CheckInCallFrequency.WEEKLY, res.frequency)
+    }
+
+    @Test
+    fun `설정 행이 이미 있으면 upsert 없이 그대로 갱신한다`() {
+        val existing = CheckInCallSetting(memberId = 1L, id = 10L)
+        given(settingRepository.findByMemberId(1L)).willReturn(existing)
+        given(settingRepository.save(existing)).willReturn(existing)
+        val reqDto =
+            UpdateCheckInCallSettingReqDto(
+                enabled = true,
+                frequency = CheckInCallFrequency.DAILY,
+                preferredWindowStart = LocalTime.of(9, 0),
+                preferredWindowEnd = LocalTime.of(18, 0),
+            )
+
+        service.updateSetting(1L, reqDto)
+
+        verify(settingRepository, never()).insertDefaultIfAbsent(anyLong())
+    }
+
+    @Test
     fun `예정 시각이 도래한 회원에게 iOS VoIP와 Android 데이터 푸시를 발송하고 활성 클론의 호칭을 쓴다`() {
         val date = LocalDate.of(2026, 12, 21)
         val setting =
