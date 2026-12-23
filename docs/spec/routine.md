@@ -1,6 +1,6 @@
 # 집안일 루틴 명세
 
-서버와 앱이 맞춰야 하는 루틴 반복·수정·알림·미루기(이슈 #226)와 주기 제안(이슈 #214)의 규칙과 API 계약이다.
+서버와 앱이 맞춰야 하는 루틴 반복·수정·알림·미루기(이슈 #226)와 주기 제안(이슈 #214), 한 번만 할 일(이슈 #278)의 규칙과 API 계약이다.
 
 모든 API는 인증(`Authorization: Bearer <accessToken>`)이 필요하고 본인 루틴만 다룬다. 없는 루틴은 `404`, 다른 회원의 루틴은 `403`이다.
 
@@ -21,19 +21,21 @@
   "weekdays": [],
   "notificationEnabled": true,
   "recordedCycleDays": 5,
-  "cycleSuggestion": { "currentCycleDays": 7, "suggestedCycleDays": 5, "intervalCount": 4 }
+  "cycleSuggestion": { "currentCycleDays": 7, "suggestedCycleDays": 5, "intervalCount": 4 },
+  "oneTime": false
 }
 ```
 
 | 필드 | 설명 |
 | --- | --- |
-| `cycleDays` | 회원이 정한 주기(일). 제안을 수락한 주기도 여기에 든다. 요일 반복이면 `null` |
+| `cycleDays` | 회원이 정한 주기(일). 제안을 수락한 주기도 여기에 든다. 요일 반복이거나 한 번만 할 일이면 `null` |
 | `source` | 루틴은 항상 회원이 정하므로 `OBSERVED`다. 기록으로 계산한 주기는 `recordedCycleDays`로 구분한다 |
-| `weekdays` | 반복 요일(`MONDAY`~`SUNDAY`, 월요일부터). 며칠마다 반복하면 빈 배열 |
+| `weekdays` | 반복 요일(`MONDAY`~`SUNDAY`, 월요일부터). 며칠마다 반복하거나 한 번만 할 일이면 빈 배열 |
 | `notificationEnabled` | 이 루틴의 잔소리를 받을지 여부. 기본 `true` |
 | `recordedCycleDays` | 완료 기록으로 계산한 실제 주기(일). 기록이 모자라거나 고르지 않으면 `null` |
 | `cycleSuggestion` | 주기를 바꾸자는 제안. 없으면 `null` |
 | `cycleSuggestion.intervalCount` | 근거로 쓴 완료 간격 수. 완료 횟수는 여기에 1을 더한 값이다 |
+| `oneTime` | 반복하지 않고 한 번만 할 일이면 `true`. 이 필드가 생기기 전에 만든 루틴은 모두 `false`다 |
 
 ## 2. 반복
 
@@ -52,7 +54,7 @@
 { "name": "분리수거", "category": "RECYCLING", "weekdays": ["TUESDAY", "FRIDAY"] }
 ```
 
-`initialCycleDays`(1 이상)와 `weekdays`(1개 이상) 중 하나만 보낸다. 둘 다 있거나 둘 다 없으면 `400`이다. `weekdays`가 비었거나 `null`이 섞여 있어도 `400`이다(수정도 같다).
+`initialCycleDays`(1 이상), `weekdays`(1개 이상), `dueOn`(한 번만 할 날짜, `YYYY-MM-DD`) 중 하나만 보낸다. 둘 이상이거나 하나도 없으면 `400`이다. 통화에서 찾은 할 일 등록(`POST /v1/ai-calls/{callId}/tasks`)도 같은 본문을 받는다. `weekdays`가 비었거나 `null`이 섞여 있어도 `400`이다(수정도 같다).
 
 ### 수정
 
@@ -66,6 +68,19 @@
 | `notificationEnabled` | 이 루틴의 잔소리를 켜고 끈다. 예정일·캘린더·브리핑은 그대로다 |
 
 보낸 필드만 바꾼다. `cycleDays`와 `weekdays`를 함께 보내면 `400`이다. 반복이 지금과 같으면 미뤄 둔 예정일을 다시 계산하지 않는다.
+
+### 한 번만 할 일
+
+`POST /v1/routines` `{ "name": "세탁소 들르기", "category": "OTHER", "dueOn": "2026-12-24" }`
+
+- 예정 시각은 그날 18:00(서버 시간대)이다. 잔소리는 이 시각부터 나간다. 지난 날짜를 보내면 밀린 할 일이 된다.
+- 응답은 `oneTime: true`, `cycleDays: null`, `weekdays: []`다. 하기 전에는 `lastCompletedAt`도 `null`이다.
+- 완료하면 `nextDueAt`이 `null`이 되고 루틴 목록, 브리핑, 아침 알림, 잔소리, 캘린더, AI가 보는 생활 정보에서 빠진다. 완료 기록은 탈퇴할 때까지 남고 주간 횟수에 센다. 여러 번 완료해도 기록은 하나다.
+- 완료를 되돌리면([말로 시킨 일](ai-action.md)) 전의 예정일로 다시 나타난다.
+- 미루기, 이름과 알림 수정, 삭제는 다른 루틴과 같다. 주기 제안과 [생활 패턴 분석](life-pattern.md)에는 넣지 않는다.
+- 수정에서 `cycleDays`나 `weekdays`를 보내면 반복하는 루틴이 된다. `cycleDays`면 정해 둔 날짜가 첫 예정일로 남는다. 반복하는 루틴을 한 번만 할 일로 바꾸는 API는 없다.
+- `oneTime`을 모르는 앱은 주기 자리에 "주기 알아가는 중"을 보여 준다. 그 앱의 수정 화면은 이름만 고쳐도 `cycleDays: 7`을 함께 보내므로 7일마다 반복하는 루틴이 된다.
+- 서버는 따로 표시를 저장하지 않는다. 회원이 정했는데(`OBSERVED`) 주기와 요일이 모두 없는 것이 한 번만 할 일이다.
 
 ## 3. 미루기
 
