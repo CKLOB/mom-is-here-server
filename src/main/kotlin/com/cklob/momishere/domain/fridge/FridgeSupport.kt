@@ -1,5 +1,6 @@
 package com.cklob.momishere.domain.fridge
 
+import com.cklob.momishere.domain.auth.MemberLanguage
 import com.cklob.momishere.domain.knowhow.family.FamilyRecipeKind
 import com.cklob.momishere.domain.knowhow.family.FamilyRecipeResDto
 import com.cklob.momishere.global.ai.client.models.Amount
@@ -35,13 +36,19 @@ fun toAiRecipeRequest(
         maxCookMinutes = maxCookMinutes,
     )
 
-/** AI가 돌려준 요리를 앱 응답으로 바꾼다. 가족 레시피는 제목이 같은 가족 레시피 ID를 붙인다. */
+/**
+ * AI가 돌려준 요리를 앱 응답으로 바꾼다. 가족 레시피는 제목이 같은 가족 레시피 ID를 붙인다.
+ * 사용자가 적은 [ingredients]는 쓴 재료와 안 쓴 재료 중 한쪽에 한 번만 넣는다. 쓴 재료를 주지 않는 옛 AI면 둘 다 null이다.
+ */
 fun toRecommendations(
     dishes: List<Dish>,
     familyRecipes: List<FamilyRecipeResDto>,
+    ingredients: List<String>,
+    notFood: Set<String>,
 ): List<RecipeRecommendationResDto> =
     dishes.map { dish ->
         val family = dish.source == Dish.Source.FAMILY
+        val split = dish.usedIngredients?.let { used -> ingredients.distinct().partition { it in used && it !in notFood } }
         RecipeRecommendationResDto(
             source = if (family) RecipeSource.FAMILY else RecipeSource.COMMON,
             familyRecipeId = if (family) familyRecipes.firstOrNull { it.title.take(100) == dish.name }?.id else null,
@@ -50,7 +57,20 @@ fun toRecommendations(
             missingIngredients = dish.missingIngredients.map { it.toResDto() },
             steps = dish.steps,
             cookMinutes = dish.cookMinutes,
+            usedIngredients = split?.first,
+            unusedIngredients =
+                split?.second?.map {
+                    UnusedIngredientResDto(it, if (it in notFood) UnusedReason.NOT_FOOD else UnusedReason.NOT_USED)
+                },
         )
+    }
+
+/** 적은 것이 모두 음식이 아닐 때의 안내. 앱이 그대로 보여 준다. */
+fun noFoodMessage(language: MemberLanguage): String =
+    when (language) {
+        MemberLanguage.KO -> "적은 것 중에 음식 재료가 없습니다. 집에 있는 음식 재료를 적어 주세요."
+        MemberLanguage.EN -> "None of these look like food ingredients. Please enter food you have at home."
+        MemberLanguage.JA -> "食材が見つかりませんでした。家にある食材を入力してください。"
     }
 
 /** 시간을 모르는 요리는 조건에 맞는다고 말할 수 없어 뺀다. 시간 조건을 모르는 옛 AI의 응답은 모두 빠진다. */
