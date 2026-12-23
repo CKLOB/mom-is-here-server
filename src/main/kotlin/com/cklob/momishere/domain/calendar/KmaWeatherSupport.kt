@@ -35,6 +35,18 @@ data class KmaForecastItem(
 data class ParsedWeather(
     val summary: String,
     val temperatureCelsius: Double,
+    // 셋 다 구버전 캐시(Redis)에는 없던 필드다. 기존 캐시 JSON을 역직렬화해도 실패하지 않도록 반드시 null 기본값을 둔다.
+    val precipitationProbability: Int? = null,
+    val todayMaxCelsius: Double? = null,
+    val todayMinCelsius: Double? = null,
+)
+
+private data class SlotMatch(
+    val distanceMinutes: Long,
+    val slotTime: LocalDateTime,
+    val summary: String,
+    val temperatureCelsius: Double,
+    val precipitationProbability: Int?,
 )
 
 /** 현재 KST 시각 기준으로 조회 가능한 가장 최근 기상청 단기예보 발표 시각(base_date, base_time)을 계산한다. */
@@ -59,7 +71,7 @@ internal fun resolveKmaBaseDateTime(nowKst: ZonedDateTime): KmaBaseDateTime {
 /** 지역·시간 단위 캐시 키에 쓸 KST 시각 버킷(`yyyyMMddHH`). */
 internal fun kmaCacheBucket(nowKst: ZonedDateTime): String = nowKst.withZoneSameInstant(KMA_ZONE).format(CACHE_BUCKET_FORMAT)
 
-/** 기상청 단기예보 항목 목록에서 현재 시각에 가장 가까운 슬롯의 요약·기온을 뽑는다. */
+/** 기상청 단기예보 항목 목록에서 현재 시각에 가장 가까운 슬롯의 요약·기온·강수확률을 뽑고, 오늘 최고·최저 기온을 더한다. */
 internal fun parseKmaForecast(
     items: List<KmaForecastItem>,
     nowKst: ZonedDateTime,
@@ -75,13 +87,38 @@ internal fun parseKmaForecast(
                 val byCategory = slotItems.associate { it.category!! to it.fcstValue }
                 val temp = byCategory["TMP"]?.toDoubleOrNull() ?: return@mapNotNull null
                 val summary = toWeatherSummary(pty = byCategory["PTY"], sky = byCategory["SKY"]) ?: return@mapNotNull null
+                val pop = byCategory["POP"]?.toIntOrNull()
                 val distanceMinutes = abs(Duration.between(target, slotTime).toMinutes())
-                Triple(distanceMinutes, slotTime, ParsedWeather(summary = summary, temperatureCelsius = temp))
+                SlotMatch(distanceMinutes, slotTime, summary, temp, pop)
             }
 
-    return candidates
-        .minWithOrNull(compareBy<Triple<Long, LocalDateTime, ParsedWeather>> { it.first }.thenBy { it.second })
-        ?.third
+    val nearest =
+        candidates.minWithOrNull(compareBy<SlotMatch> { it.distanceMinutes }.thenBy { it.slotTime }) ?: return null
+    val (todayMax, todayMin) = parseTodayMinMax(items, target.toLocalDate())
+
+    return ParsedWeather(
+        summary = nearest.summary,
+        temperatureCelsius = nearest.temperatureCelsius,
+        precipitationProbability = nearest.precipitationProbability,
+        todayMaxCelsius = todayMax,
+        todayMinCelsius = todayMin,
+    )
+}
+
+/**
+ * 오늘 날짜의 TMX(최고기온)·TMN(최저기온)을 전체 항목에서 찾는다.
+ * 기상청 발표 시각에 따라 둘 중 하나 또는 둘 다 아직 없을 수 있다. 그 경우 없는 쪽은 오류가 아니라 null이다.
+ * 반환값은 (최고기온, 최저기온) 순서다.
+ */
+internal fun parseTodayMinMax(
+    items: List<KmaForecastItem>,
+    today: LocalDate,
+): Pair<Double?, Double?> {
+    val todayDate = today.format(DATE_FORMAT)
+    val todayItems = items.filter { it.fcstDate == todayDate }
+    val max = todayItems.firstOrNull { it.category == "TMX" }?.fcstValue?.toDoubleOrNull()
+    val min = todayItems.firstOrNull { it.category == "TMN" }?.fcstValue?.toDoubleOrNull()
+    return max to min
 }
 
 /**
