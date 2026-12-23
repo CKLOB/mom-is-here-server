@@ -153,6 +153,38 @@ class AiPersonaControllerTest {
     }
 
     @Test
+    fun `수정 요청의 말투는 생략과 null과 값을 구분해 넘긴다`() {
+        given(service.update(UpdateAiPersonaReqDto(1L, 1L, name = "새 이름"))).willReturn(sampleRes)
+        given(service.update(UpdateAiPersonaReqDto(1L, 1L, clearTonePreset = true))).willReturn(sampleRes.copy(tonePreset = null))
+        given(service.update(UpdateAiPersonaReqDto(1L, 1L, tonePreset = AiStyle.CHEERFUL)))
+            .willReturn(sampleRes.copy(tonePreset = AiStyle.CHEERFUL))
+
+        mockMvc
+            .perform(
+                patch("/v1/ai-personas/1")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{"name":"새 이름"}"""),
+            ).andExpect(status().isOk)
+            .andExpect(jsonPath("$.tonePreset").value("GENTLE"))
+
+        mockMvc
+            .perform(
+                patch("/v1/ai-personas/1")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{"tonePreset":null}"""),
+            ).andExpect(status().isOk)
+        verify(service).update(UpdateAiPersonaReqDto(1L, 1L, clearTonePreset = true))
+
+        mockMvc
+            .perform(
+                patch("/v1/ai-personas/1")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{"tonePreset":"CHEERFUL"}"""),
+            ).andExpect(status().isOk)
+            .andExpect(jsonPath("$.tonePreset").value("CHEERFUL"))
+    }
+
+    @Test
     fun `사진 업로드 조회 삭제가 올바른 상태와 Content-Type으로 응답한다`() {
         val jpegBytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte())
         val file = MockMultipartFile("photo", "mom.jpg", "image/jpeg", jpegBytes)

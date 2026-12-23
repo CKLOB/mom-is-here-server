@@ -6,6 +6,8 @@ import io.swagger.v3.oas.annotations.media.Schema
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.Size
 import java.time.Instant
+import java.util.Optional
+import kotlin.jvm.optionals.getOrNull
 
 data class CreateAiPersonaBodyReqDto(
     @Schema(description = "페르소나 이름입니다. 최대 20자.", example = "우리 엄마")
@@ -42,8 +44,12 @@ data class UpdateAiPersonaBodyReqDto(
     @Schema(description = "변경할 특징입니다. 생략하면 유지하고, 빈 문자열(\"\")을 보내면 지웁니다. 최대 500자.")
     @field:Size(max = MAX_PERSONA_TRAITS_LENGTH, message = "특징은 500자 이하여야 합니다.")
     val traits: String? = null,
-    @Schema(description = "변경할 말투 프리셋입니다. 생략하면 유지합니다.")
-    val tonePreset: AiStyle? = null,
+    @Schema(
+        description = "변경할 말투 프리셋입니다. 생략하면 유지하고, null을 보내면 지웁니다.",
+        implementation = AiStyle::class,
+        nullable = true,
+    )
+    val tonePreset: Optional<AiStyle>? = null,
 ) {
     fun toServiceReqDto(
         memberId: Long,
@@ -54,7 +60,8 @@ data class UpdateAiPersonaBodyReqDto(
         name = name,
         relationLabel = relationLabel,
         traits = traits,
-        tonePreset = tonePreset,
+        tonePreset = tonePreset?.getOrNull(),
+        clearTonePreset = tonePreset?.isPresent == false,
     )
 }
 
@@ -73,6 +80,7 @@ data class UpdateAiPersonaReqDto(
     val relationLabel: String? = null,
     val traits: String? = null,
     val tonePreset: AiStyle? = null,
+    val clearTonePreset: Boolean = false,
 )
 
 data class AiPersonaIdReqDto(

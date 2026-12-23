@@ -55,6 +55,7 @@ class AiPersonaServiceImpl(
             traits = traits,
             traitsProvided = reqDto.traits != null,
             tonePreset = reqDto.tonePreset,
+            tonePresetProvided = reqDto.tonePreset != null || reqDto.clearTonePreset,
         )
         return aiPersonaRepository.save(persona).toResDto()
     }
