@@ -102,8 +102,9 @@ class ParentQuestionServiceImpl(
         if (reqDto.addToFamilyKnowledge) {
             question.familyRecipeId =
                 familyRecipeService
-                    .register(
+                    .registerAnswerTip(
                         memberId,
+                        question.askerMemberId,
                         CreateFamilyRecipeReqDto(kind = FamilyRecipeKind.TIP, title = familyTipTitle(question.question), body = answer),
                     ).id
         }

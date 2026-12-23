@@ -4,11 +4,17 @@ import com.cklob.momishere.domain.auth.MemberService
 import com.cklob.momishere.domain.connect.ConnectService
 import com.cklob.momishere.domain.connect.ConnectionDeletedEvent
 import com.cklob.momishere.domain.connect.ConnectionResDto
+import com.cklob.momishere.domain.notification.NotificationService
+import com.cklob.momishere.domain.notification.PushMessage
+import com.cklob.momishere.domain.notification.saveFamilyNotice
+import com.cklob.momishere.domain.notification.saveThenPush
 import com.cklob.momishere.global.exception.ExpectedException
 import org.springframework.context.event.EventListener
 import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
+import org.springframework.transaction.support.TransactionTemplate
 
 @Service
 @Transactional(readOnly = true)
@@ -17,16 +23,29 @@ class ShareServiceImpl(
     private val sharedPostTargetRepository: SharedPostTargetRepository,
     private val connectService: ConnectService,
     private val memberService: MemberService,
+    private val notificationService: NotificationService,
+    private val transactionTemplate: TransactionTemplate,
 ) : ShareService {
-    @Transactional
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     override fun createPost(
         memberId: Long,
         reqDto: CreatePostReqDto,
-    ): SharedPostResDto {
+    ): SharedPostResDto = transactionTemplate.saveThenPush(notificationService) { savePost(memberId, reqDto) }
+
+    private fun savePost(
+        memberId: Long,
+        reqDto: CreatePostReqDto,
+    ): Pair<SharedPostResDto, List<PushMessage>> {
         requireAllSharing(memberId, reqDto.targetMemberIds)
         val post = sharedPostRepository.save(SharedPost(authorMemberId = memberId, caption = reqDto.caption))
         val targetIds = saveTargets(requireNotNull(post.id), reqDto.targetMemberIds)
-        return post.toResDto(targetIds, memberService.findDisplayName(memberId))
+        val authorName = memberService.findDisplayName(memberId)
+        val pushes =
+            targetIds.distinct().mapNotNull {
+                val language = memberService.findLanguage(it)
+                notificationService.saveFamilyNotice(it, language, newPostMessage(language, authorName))
+            }
+        return post.toResDto(targetIds, authorName) to pushes
     }
 
     @Transactional

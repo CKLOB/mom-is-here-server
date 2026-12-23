@@ -1,5 +1,6 @@
 package com.cklob.momishere.domain.knowhow.family
 
+import com.cklob.momishere.domain.auth.MemberLanguage
 import com.cklob.momishere.global.ai.client.models.AppKnowledgeSchemasFamilyRecipe
 import com.cklob.momishere.global.ai.client.models.FamilyTip
 import com.cklob.momishere.global.ai.client.models.Ingredient
@@ -86,3 +87,25 @@ fun toIndexItem(
 fun indexRetryDelay(attempts: Int): Duration = Duration.ofSeconds(30L shl attempts.coerceIn(0, 7)).coerceAtMost(Duration.ofHours(1))
 
 private fun Duration.coerceAtMost(max: Duration): Duration = if (this > max) max else this
+
+fun recipeRequestedMessage(
+    language: MemberLanguage,
+    authorName: String?,
+    title: String,
+): String =
+    when (language) {
+        MemberLanguage.KO -> "${authorName?.let { "${it}님" } ?: "가족"}이 '$title' 레시피를 올렸어요. 노하우 탭의 레시피에서 승인해 주세요."
+        MemberLanguage.EN -> "${authorName ?: "Your family"} added a recipe, \"$title\". Review it under recipes in the Know-how tab."
+        MemberLanguage.JA -> "${authorName?.let { "${it}さん" } ?: "ご家族"}がレシピ「$title」を登録しました。ノウハウタブのレシピで承認してください。"
+    }
+
+fun recipeReviewedMessage(
+    language: MemberLanguage,
+    title: String,
+    approved: Boolean,
+): String =
+    when (language) {
+        MemberLanguage.KO -> if (approved) "'$title' 레시피가 승인돼 가족 레시피에 올라갔어요." else "'$title' 레시피가 승인되지 않았어요."
+        MemberLanguage.EN -> if (approved) "Your recipe \"$title\" was approved." else "Your recipe \"$title\" wasn't approved."
+        MemberLanguage.JA -> if (approved) "レシピ「$title」が承認されました。" else "レシピ「$title」は承認されませんでした。"
+    }
