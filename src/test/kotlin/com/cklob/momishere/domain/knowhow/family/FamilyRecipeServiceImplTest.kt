@@ -73,15 +73,6 @@ class FamilyRecipeServiceImplTest {
     fun `쓴 사람이나 승인한 사람이 가족 연결 동의를 철회하면 AI에 레시피 제목을 주지 않는다`() {
         connect(1L, 2L to RelationType.PARENT, 3L to RelationType.FRIEND)
 
-        fun approved(
-            title: String,
-            author: Long,
-            reviewer: Long,
-            kind: FamilyRecipeKind = FamilyRecipeKind.RECIPE,
-        ) = FamilyRecipe(authorMemberId = author, kind = kind, title = title, body = "").apply {
-            status = ApprovalStatus.APPROVED
-            reviewedByMemberId = reviewer
-        }
         // 부모가 쓴 것, 내가 쓰고 부모가 승인한 것, 내가 쓰고 연결을 끊은 4번이 승인한 것
         given(recipes.findAllByAuthorMemberIdInAndStatusOrderByIdDesc(listOf(2L, 1L), ApprovalStatus.APPROVED)).willReturn(
             listOf(
@@ -100,6 +91,63 @@ class FamilyRecipeServiceImplTest {
         agreed += 2L
         agreed -= 4L
         assertEquals(listOf("된장찌개", "김밥"), service.findTitlesForAi(1L))
+    }
+
+    private fun approved(
+        title: String,
+        author: Long,
+        reviewer: Long?,
+        kind: FamilyRecipeKind = FamilyRecipeKind.RECIPE,
+        id: Long? = null,
+    ) = FamilyRecipe(authorMemberId = author, kind = kind, title = title, body = "", id = id).apply {
+        status = ApprovalStatus.APPROVED
+        reviewedByMemberId = reviewer
+    }
+
+    @Test
+    fun `추천용 레시피도 쓴 사람과 승인한 사람이 지금 둘 다 동의한 것만 준다`() {
+        connect(1L, 2L to RelationType.PARENT, 3L to RelationType.FRIEND)
+        given(recipes.findAllByAuthorMemberIdInAndStatusOrderByIdDesc(listOf(2L, 1L), ApprovalStatus.APPROVED)).willReturn(
+            listOf(approved("된장찌개", 2L, 1L, id = 13L), approved("김밥", 1L, 2L, id = 12L), approved("잡채", 1L, 4L, id = 11L)),
+        )
+        given(ingredients.findAllByRecipeIdInOrderByIdAsc(anyList())).willAnswer { call ->
+            call.getArgument<List<Long>>(0).map { FamilyRecipeIngredient(it, "두부") }
+        }
+        val agreed = mutableSetOf(1L, 2L, 4L)
+        given(consentService.isAgreed(anyLong(), eqType(ConsentType.FAMILY_CONNECT))).willAnswer { it.getArgument<Long>(0) in agreed }
+
+        fun titles(limit: Int = 20) = service.findApprovedFor(FindApprovedFamilyRecipesReqDto(1L, listOf("두부"), limit)).map { it.title }
+
+        assertEquals(listOf("된장찌개", "김밥", "잡채"), titles())
+        agreed -= 2L
+        assertEquals(listOf("잡채"), titles())
+        // 뺀 레시피가 개수 제한을 차지하지 않는다
+        assertEquals(listOf("잡채"), titles(limit = 1))
+        agreed += 2L
+        agreed -= 1L
+        assertEquals(emptyList(), titles())
+    }
+
+    @Test
+    fun `승인한 사람이 탈퇴하거나 쓴 사람과 연결을 끊으면 레시피를 추천과 AI에 쓰지 않는다`() {
+        given(consentService.isAgreed(anyLong(), eqType(ConsentType.FAMILY_CONNECT))).willReturn(true)
+        given(ingredients.findAllByRecipeIdInOrderByIdAsc(anyList())).willAnswer { call ->
+            call.getArgument<List<Long>>(0).map { FamilyRecipeIngredient(it, "두부") }
+        }
+        // 부모와 연결을 끊어 내 글만 남았다. 승인한 사람이 탈퇴하면 ON DELETE SET NULL로 승인자가 비워진다.
+        connect(1L)
+        given(recipes.findAllByAuthorMemberIdInAndStatusOrderByIdDesc(listOf(1L), ApprovalStatus.APPROVED)).willReturn(
+            listOf(approved("탈퇴한 부모가 승인한 김밥", 1L, null, id = 12L), approved("잡채", 1L, 4L, id = 11L)),
+        )
+        given(recipes.findAllByAuthorMemberIdInAndStatusOrderByIdDesc(listOf(2L, 1L), ApprovalStatus.APPROVED)).willReturn(
+            listOf(approved("된장찌개", 2L, 1L, id = 13L)),
+        )
+
+        assertEquals(
+            listOf("잡채"),
+            service.findApprovedFor(FindApprovedFamilyRecipesReqDto(1L, listOf("두부"), 20)).map { it.title },
+        )
+        assertEquals(listOf("잡채"), service.findTitlesForAi(1L))
     }
 
     private fun eqType(type: ConsentType): ConsentType {
