@@ -75,5 +75,7 @@ class FridgeControllerTest {
             .andExpect(status().isOk)
             .andExpect(jsonPath("$[0].title").value("두부 조림"))
             .andExpect(jsonPath("$[0].cookMinutes").isEmpty)
+            .andExpect(jsonPath("$[0].usedIngredients").isEmpty)
+            .andExpect(jsonPath("$[0].unusedIngredients").isEmpty)
     }
 }

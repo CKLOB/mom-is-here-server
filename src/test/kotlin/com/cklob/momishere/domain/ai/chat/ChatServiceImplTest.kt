@@ -913,6 +913,26 @@ class ChatServiceImplTest {
     }
 
     @Test
+    fun `통화가 이어받은 답변의 근거 ID만 알려 준다`() {
+        givenUsableFamilyItems(71L, 72L)
+        val messages =
+            listOf(
+                question(1L, "찌개는?"),
+                answer(2L, "뺀 답변", listOf(70L, 71L)),
+                question(3L, "수건은?"),
+                answer(4L, "이어받은 답변", listOf(72L)),
+                question(5L, "안녕"),
+                answer(6L, "근거 없는 옛 답변", null),
+            )
+        callHistoryOf(messages)
+        val familyItemIds = mutableSetOf<Long>()
+
+        service.findCallHistory(FindCallHistoryReqDto(memberId = 1L, cloneId = null), familyItemIds)
+
+        assertEquals(setOf(72L), familyItemIds)
+    }
+
+    @Test
     fun `근거 ID가 없던 옛 답변은 가족 출처가 있는 것과 그 뒤의 것을 이력에서 뺀다`() {
         givenUsableFamilyItems(70L)
         val filler = (1..10L).flatMap { listOf(question(it * 2 + 3, "질문 $it"), answer(it * 2 + 4, "섞인 답변 $it", null)) }

@@ -1,6 +1,7 @@
 package com.cklob.momishere.domain.ai.call
 
 import com.cklob.momishere.domain.ai.memory.MemoryService
+import com.cklob.momishere.domain.knowhow.family.FamilyRecipeService
 import com.cklob.momishere.global.ai.AiServiceClient
 import com.cklob.momishere.global.ai.AiServiceProperties
 import com.cklob.momishere.global.ai.client.models.CallMemo
@@ -44,18 +45,31 @@ class CallMemoService(
     private val properties: CallMemoProperties,
     private val aiProperties: AiServiceProperties,
     private val memoryService: MemoryService,
+    private val familyRecipeService: FamilyRecipeService,
     private val clock: Clock = Clock.systemUTC(),
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
 
-    /** 요약을 남길 통화로 적어 둔다. 통화를 저장하는 트랜잭션 안에서 부른다. 설정이 꺼져 있으면 false다. */
+    /**
+     * 요약을 남길 통화로 적어 둔다. 통화를 저장하는 트랜잭션 안에서 부른다. 설정이 꺼져 있으면 false다.
+     * [familyItemIds]는 통화 맥락에 넣은 지난 답변과 요약의 근거다. 그 말이 이번 요약에 다시 나올 수 있다.
+     */
     fun open(
         callId: Long,
         memberId: Long,
         cloneId: Long?,
+        familyItemIds: Set<Long>,
     ): Boolean {
         if (!properties.enabled) return false
-        repository.save(AiCallMemo(callId = callId, memberId = memberId, cloneId = cloneId, createdAt = clock.instant()))
+        repository.save(
+            AiCallMemo(
+                callId = callId,
+                memberId = memberId,
+                cloneId = cloneId,
+                familyItemIds = familyItemIds.toList(),
+                createdAt = clock.instant(),
+            ),
+        )
         return true
     }
 
@@ -64,17 +78,17 @@ class CallMemoService(
     /**
      * 다음 대화에 이어 쓸 최근 통화. 부모 클론과 한 통화는 같은 클론([usableCloneId], 지금 쓸 수 있는 것만)과의 대화에만 넣는다.
      * 다른 상대의 답변에 섞이면 클론을 해제하거나 동의를 철회해도 그 말이 남는다.
+     * 근거인 가족 팁·레시피 중 하나라도 지금 쓸 수 없거나 근거를 모르는 요약은 뺀다. 근거를 확인하지 못하면 예외를 던진다.
      */
     fun findRecent(
         memberId: Long,
         usableCloneId: Long?,
-    ): List<CallMemoResDto> {
+    ): List<AiCallMemo> {
         if (!properties.enabled) return emptyList()
         collect(repository.findTop3ByMemberIdAndSummaryIsNullOrderByCreatedAtDesc(memberId))
-        return findSaved(memberId)
-            .filter { it.cloneId == null || it.cloneId == usableCloneId }
-            .take(RECENT_CALLS)
-            .map { it.toResDto() }
+        val memos = findSaved(memberId).filter { (it.cloneId == null || it.cloneId == usableCloneId) && it.familyItemIds != null }
+        val usableItemIds = familyRecipeService.findUsableIdsForAi(memberId, memos.flatMap { it.familyItemIds.orEmpty() })
+        return memos.filter { usableItemIds.containsAll(it.familyItemIds.orEmpty()) }.take(RECENT_CALLS)
     }
 
     fun list(memberId: Long): List<CallMemoResDto> {
@@ -127,7 +141,7 @@ class CallMemoService(
                 if (summary.isEmpty()) {
                     repository.deletePending(memo.callId)
                 } else {
-                    repository.fill(memo.callId, summary, toDecisions(found.decisions))
+                    repository.fill(memo.callId, summary, toDecisions(found.decisions), toFamilyItemIds(memo, found))
                 }
             // 가져오는 동안 회원이 요약을 지웠거나 다른 요청이 먼저 처리했으면 기억하지 않는다.
             if (settled == 1) memoryService.remember(memo.memberId, memo.createdAt, found.memories.orEmpty())
@@ -136,6 +150,16 @@ class CallMemoService(
 
     private fun toDecisions(decisions: List<String>) =
         decisions.map { it.trim().takeCodePoints(MAX_DECISION_LENGTH) }.filter { it.isNotEmpty() }.take(MAX_DECISIONS)
+
+    /** 이어받은 근거와 통화 중 찾은 근거를 합친다. 한쪽이라도 모르면 null이다. 읽을 수 없는 ID는 없는 글(0)로 남겨 그 요약을 쓰지 않게 한다. */
+    private fun toFamilyItemIds(
+        memo: AiCallMemo,
+        found: CallMemo,
+    ): List<Long>? {
+        val inherited = memo.familyItemIds ?: return null
+        val searched = found.familyItemIds ?: return null
+        return (inherited + searched.map { it.toLongOrNull() ?: 0L }).distinct()
+    }
 
     /** 통화 중이거나 요약을 만드는 중이면 AI 서비스가 404로 답한다. 오류가 아니라서 null로 돌려준다. */
     private fun fetch(memo: AiCallMemo): CallMemo? =
