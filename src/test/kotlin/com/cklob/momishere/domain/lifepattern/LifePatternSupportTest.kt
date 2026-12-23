@@ -1,6 +1,7 @@
 package com.cklob.momishere.domain.lifepattern
 
 import com.cklob.momishere.domain.auth.MemberLanguage
+import com.cklob.momishere.domain.shopping.RepurchaseCandidate
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
@@ -75,6 +76,17 @@ class LifePatternSupportTest {
 
         assertEquals("Laundry: usually on Saturday in the morning.", analyzeHabit("Laundry", saturdays, zone, MemberLanguage.EN).message)
         assertEquals("洗濯、たいてい土曜日の午前にしています。", analyzeHabit("洗濯", saturdays, zone, MemberLanguage.JA).message)
+    }
+
+    @Test
+    fun `다시 살 때 문구는 회원 언어를 따르고 후보가 없으면 제안하지 않는다`() {
+        fun suggest(language: MemberLanguage) = suggestRepurchase(listOf(RepurchaseCandidate(7L, "Milk", 4, 7, 8)), language)
+
+        assertEquals("Milk: last bought 8 day(s) ago. Add it to your shopping list?", suggest(MemberLanguage.EN)?.message)
+        assertEquals("Based on your last 4 purchases, usually 7 day(s) apart.", suggest(MemberLanguage.EN)?.reason)
+        assertEquals("Milk、前に買ってから8日たちました。買い物リストに入れますか？", suggest(MemberLanguage.JA)?.message)
+        assertEquals("最近の購入4回をもとにしています。だいたい7日ごとに買っています。", suggest(MemberLanguage.JA)?.reason)
+        assertNull(suggestRepurchase(emptyList(), MemberLanguage.KO))
     }
 
     private fun habit(vararg completedAt: String) = analyzeHabit("빨래", completedAt.map(::at), zone, MemberLanguage.KO)

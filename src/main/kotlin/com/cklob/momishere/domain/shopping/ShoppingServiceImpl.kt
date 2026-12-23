@@ -16,7 +16,7 @@ class ShoppingServiceImpl(
     private val shoppingItemRepository: ShoppingItemRepository,
     private val ownedItemRepository: OwnedItemRepository,
     private val purchaseRepository: PurchaseRepository,
-    private val clock: Clock = Clock.systemUTC(),
+    private val clock: Clock = Clock.systemDefaultZone(),
 ) : ShoppingService {
     override fun listItems(memberId: Long): List<ShoppingItemResDto> =
         shoppingItemRepository.findAllByMemberId(memberId).map { it.toResDto() }
@@ -204,6 +204,46 @@ class ShoppingServiceImpl(
             shoppingItemRepository.findAllByMemberId(memberId).filterNot { it.checked && it.id in movedItemIds }
         val ownedItems = ownedItemRepository.findAllByMemberId(memberId)
         return buildPantrySuggestions(shoppingItems, ownedItems, clock.instant())
+    }
+
+    override fun listRepurchaseCandidates(memberId: Long): List<RepurchaseCandidate> {
+        val today = LocalDate.now(clock)
+        val from = today.minusDays(REPURCHASE_WINDOW_DAYS).atStartOfDay(clock.zone).toInstant()
+        val purchases = purchaseRepository.findAllByMemberIdAndPurchasedAtGreaterThanEqual(memberId, from)
+        val ownedNames = ownedItemRepository.findAllByMemberId(memberId).map { it.name }
+        val listedNames = shoppingItemRepository.findAllByMemberIdAndCheckedFalse(memberId).map { it.name }
+        return findRepurchaseCandidates(purchases, ownedNames + listedNames, today, clock.zone)
+    }
+
+    @Transactional
+    override fun acceptRepurchase(
+        memberId: Long,
+        purchaseId: Long,
+    ) {
+        ownedItemRepository.lockByMemberId(memberId)
+        val purchase = purchaseRepository.findById(purchaseId).orElse(null)?.takeIf { it.memberId == memberId }
+        val today = LocalDate.now(clock)
+        // 두 번 눌러도 한 번만 담는다.
+        if (purchase?.repurchaseAnsweredOn == today) return
+        if (purchase == null || listRepurchaseCandidates(memberId).none { it.purchaseId == purchaseId }) {
+            throw ExpectedException("지금은 없는 제안입니다. 다시 불러와 주세요.", HttpStatus.CONFLICT)
+        }
+        purchase.repurchaseAnsweredOn = today
+        purchaseRepository.save(purchase)
+        shoppingItemRepository.save(ShoppingItem(memberId = memberId, name = purchase.name.trim(), category = purchase.category))
+    }
+
+    @Transactional
+    override fun rejectRepurchase(
+        memberId: Long,
+        purchaseId: Long,
+    ) {
+        ownedItemRepository.lockByMemberId(memberId)
+        if (listRepurchaseCandidates(memberId).none { it.purchaseId == purchaseId }) return
+        purchaseRepository.findById(purchaseId).ifPresent {
+            it.repurchaseAnsweredOn = LocalDate.now(clock)
+            purchaseRepository.save(it)
+        }
     }
 
     private fun findOwnedItem(

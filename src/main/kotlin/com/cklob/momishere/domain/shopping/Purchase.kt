@@ -9,6 +9,7 @@ import jakarta.persistence.GenerationType
 import jakarta.persistence.Id
 import jakarta.persistence.Table
 import java.time.Instant
+import java.time.LocalDate
 
 /** 장보기 항목을 샀다고 표시한 기록. 항목을 지워도 남는다. */
 @Entity
@@ -30,6 +31,9 @@ class Purchase(
     val category: ItemCategory,
     @Column(nullable = false)
     val purchasedAt: Instant,
+    /** 이 구매를 근거로 한 다시 살 때 제안에 답한 날. 답하지 않았으면 null이다. */
+    @Column
+    var repurchaseAnsweredOn: LocalDate? = null,
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     val id: Long? = null,

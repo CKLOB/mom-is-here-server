@@ -1,9 +1,12 @@
 package com.cklob.momishere.domain.shopping
 
+import com.cklob.momishere.domain.pattern.calculateRecordedCycle
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 
 const val PANTRY_REPURCHASE_SUGGESTION_DAYS = 14L
@@ -11,6 +14,15 @@ const val MAX_PANTRY_SUGGESTIONS = 10
 
 /** 이 시간 안에 체크를 풀면 잘못 누른 것으로 보고 구매를 되돌린다. 그 뒤에는 다시 사려는 것으로 본다. */
 val PURCHASE_UNDO_WINDOW: Duration = Duration.ofDays(1)
+
+/** 다시 살 때를 계산할 때 볼 구매 기록 기간(일). */
+const val REPURCHASE_WINDOW_DAYS = 365L
+
+/** 마지막으로 산 지 구매 간격의 이 배수를 넘으면 더는 그 간격으로 사지 않는 물품으로 보고 제안하지 않는다. */
+const val MAX_REPURCHASE_CYCLES = 3
+
+/** 답한 뒤 구매 간격만큼 다시 제안하지 않되, 간격이 짧아도 이만큼은 쉰다. */
+const val MIN_REPURCHASE_SNOOZE_DAYS = 7
 
 // ponytail: 자주 사는 생활용품 이름만 본다. 틀리면 사용자가 category를 정한다. 띄어쓰기를 뺀 소문자로 비교한다.
 private val HOUSEHOLD_KEYWORDS =
@@ -113,6 +125,50 @@ fun buildPantrySuggestions(
         }
 
     return suggestions.take(limit)
+}
+
+data class RepurchaseCandidate(
+    /** 이 물품을 마지막으로 산 기록 */
+    val purchaseId: Long,
+    val name: String,
+    /** 근거로 쓴 구매 수. 같은 날 산 것은 한 번이다. */
+    val purchaseCount: Int,
+    val cycleDays: Int,
+    val daysSincePurchase: Int,
+)
+
+/**
+ * 이름이 같은 구매의 간격으로 다시 살 때가 된 물품을 찾는다. 간격은 루틴의 실제 주기와 같은 규칙으로 계산해,
+ * 기록이 모자라거나 간격이 고르지 않으면 추측하지 않는다. [excludedNames]는 이미 집에 있거나 장보기 목록에 있는 물품이다.
+ */
+fun findRepurchaseCandidates(
+    purchases: List<Purchase>,
+    excludedNames: Collection<String>,
+    today: LocalDate,
+    zone: ZoneId,
+): List<RepurchaseCandidate> {
+    val excluded = excludedNames.map { normalizeItemName(it) }.toSet()
+    return purchases
+        .groupBy { normalizeItemName(it.name) }
+        .filterKeys { it !in excluded }
+        .values
+        .mapNotNull { history ->
+            val cycle = calculateRecordedCycle(history.map { it.purchasedAt }, zone) ?: return@mapNotNull null
+            val latest = history.maxWith(compareBy({ it.purchasedAt }, { it.id }))
+            val daysSince = ChronoUnit.DAYS.between(latest.purchasedAt.atZone(zone).toLocalDate(), today).toInt()
+            val snoozedUntil = latest.repurchaseAnsweredOn?.plusDays(maxOf(cycle.cycleDays, MIN_REPURCHASE_SNOOZE_DAYS).toLong())
+            RepurchaseCandidate(
+                purchaseId = requireNotNull(latest.id),
+                name = latest.name.trim(),
+                purchaseCount = cycle.gapCount + 1,
+                cycleDays = cycle.cycleDays,
+                daysSincePurchase = daysSince,
+            ).takeIf {
+                daysSince in cycle.cycleDays..cycle.cycleDays * MAX_REPURCHASE_CYCLES && (snoozedUntil == null || today >= snoozedUntil)
+            }
+        }.sortedWith(
+            compareByDescending<RepurchaseCandidate> { it.purchaseCount }.thenByDescending { it.daysSincePurchase }.thenBy { it.name },
+        )
 }
 
 private fun recipeSuggestionReason(sourceName: String?): String =

@@ -6,6 +6,7 @@ import com.cklob.momishere.domain.calendar.CalendarService
 import com.cklob.momishere.domain.pattern.PatternAnalysisSettingRepository
 import com.cklob.momishere.domain.pattern.PatternService
 import com.cklob.momishere.domain.routine.RoutineService
+import com.cklob.momishere.domain.shopping.ShoppingService
 import com.cklob.momishere.global.exception.ExpectedException
 import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
@@ -23,6 +24,7 @@ class LifePatternServiceImpl(
     private val patternService: PatternService,
     private val calendarService: CalendarService,
     private val memberService: MemberService,
+    private val shoppingService: ShoppingService,
     private val patternAnalysisSettingRepository: PatternAnalysisSettingRepository,
     private val clock: Clock = Clock.systemDefaultZone(),
 ) : LifePatternService {
@@ -52,7 +54,10 @@ class LifePatternServiceImpl(
                     )
                 },
             busyDay = eventCounts?.let { BusyDayResDto(today.plusDays(1), it.tomorrow, it.tomorrow >= BUSY_EVENT_COUNT) },
-            suggestion = busyDaySuggestion ?: suggestCycleChange(records, language),
+            suggestion =
+                busyDaySuggestion
+                    ?: suggestCycleChange(records, language)
+                    ?: suggestRepurchase(shoppingService.listRepurchaseCandidates(memberId), language),
         )
     }
 
@@ -86,6 +91,29 @@ class LifePatternServiceImpl(
         val current = getLifePattern(memberId)
         if (current.busyDayRoutineId() == null) return current
         patternAnalysisSettingRepository.saveBusyDayAnsweredOn(memberId, LocalDate.now(clock))
+        return getLifePattern(memberId)
+    }
+
+    @Transactional
+    override fun acceptRepurchase(
+        memberId: Long,
+        purchaseId: Long,
+    ): LifePatternResDto {
+        if (patternAnalysisSettingRepository.findByMemberId(memberId)?.enabled == false) {
+            throw ExpectedException("지금은 없는 제안입니다. 다시 불러와 주세요.", HttpStatus.CONFLICT)
+        }
+        shoppingService.acceptRepurchase(memberId, purchaseId)
+        return getLifePattern(memberId)
+    }
+
+    @Transactional
+    override fun rejectRepurchase(
+        memberId: Long,
+        purchaseId: Long,
+    ): LifePatternResDto {
+        if (patternAnalysisSettingRepository.findByMemberId(memberId)?.enabled != false) {
+            shoppingService.rejectRepurchase(memberId, purchaseId)
+        }
         return getLifePattern(memberId)
     }
 
