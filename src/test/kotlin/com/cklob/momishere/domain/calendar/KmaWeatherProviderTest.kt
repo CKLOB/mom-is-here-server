@@ -1,5 +1,8 @@
 package com.cklob.momishere.domain.calendar
 
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.sun.net.httpserver.HttpServer
 import org.mockito.BDDMockito.given
@@ -7,6 +10,7 @@ import org.mockito.Mockito.mock
 import org.mockito.Mockito.never
 import org.mockito.Mockito.times
 import org.mockito.Mockito.verify
+import org.slf4j.LoggerFactory
 import org.springframework.data.redis.core.StringRedisTemplate
 import org.springframework.data.redis.core.ValueOperations
 import org.springframework.web.client.RestClient
@@ -108,6 +112,22 @@ class KmaWeatherProviderTest {
     }
 
     @Test
+    fun `서비스 키가 비어 있으면 생성 시 경고 로그를 한 번 남기고 키 값은 남기지 않는다`() {
+        val logs = ListAppender<ILoggingEvent>().apply { start() }
+        val logger = LoggerFactory.getLogger(KmaWeatherProvider::class.java) as Logger
+        logger.addAppender(logs)
+        try {
+            provider(serviceKey = "")
+        } finally {
+            logger.detachAppender(logs)
+        }
+
+        assertEquals(1, logs.list.size)
+        val message = logs.list.single().formattedMessage
+        assertTrue(message.contains("WEATHER_KMA_SERVICE_KEY"))
+    }
+
+    @Test
     fun `지원하지 않는 지역 코드는 외부 호출 없이 null을 반환한다`() {
         respond(200, successBody)
 
@@ -133,7 +153,7 @@ class KmaWeatherProviderTest {
 
         verify(values).set(
             "weather:kma:forecast:11:2026121808",
-            """{"summary":"구름 많음","temperatureCelsius":4.5}""",
+            """{"summary":"구름 많음","temperatureCelsius":4.5,"precipitationProbability":null,"todayMaxCelsius":null,"todayMinCelsius":null}""",
             Duration.ofHours(1),
         )
     }
@@ -151,6 +171,21 @@ class KmaWeatherProviderTest {
     }
 
     @Test
+    fun `강수확률·최고·최저 기온 필드가 없는 구버전 캐시 JSON도 오류 없이 읽고 새 필드는 null이다`() {
+        respond(200, successBody)
+        given(values.get("weather:kma:forecast:11:2026121808"))
+            .willReturn("""{"summary":"맑음","temperatureCelsius":7.0}""")
+
+        val forecast = provider().getForecast("11")
+
+        assertEquals(WeatherForecast(regionCode = "11", summary = "맑음", temperatureCelsius = 7.0), forecast)
+        assertNull(forecast?.precipitationProbability)
+        assertNull(forecast?.todayMaxCelsius)
+        assertNull(forecast?.todayMinCelsius)
+        assertEquals(0, requestCount.get())
+    }
+
+    @Test
     fun `구군 단위 regionCode는 해당 구 격자로 기상청을 호출하고 정규화 격자 키로 캐시한다`() {
         respond(200, successBody)
 
@@ -164,8 +199,48 @@ class KmaWeatherProviderTest {
 
         verify(values).set(
             "weather:kma:forecast:11:58:127:2026121808",
-            """{"summary":"구름 많음","temperatureCelsius":4.5}""",
+            """{"summary":"구름 많음","temperatureCelsius":4.5,"precipitationProbability":null,"todayMaxCelsius":null,"todayMinCelsius":null}""",
             Duration.ofHours(1),
+        )
+    }
+
+    @Test
+    fun `강수확률과 오늘 최고·최저 기온이 응답에 있으면 그대로 반환하고 캐시한다`() {
+        respond(
+            200,
+            """
+            {
+              "response": {
+                "header": { "resultCode": "00", "resultMsg": "NORMAL_SERVICE" },
+                "body": {
+                  "items": {
+                    "item": [
+                      { "category": "TMP", "fcstDate": "20261218", "fcstTime": "0900", "fcstValue": "4.5" },
+                      { "category": "SKY", "fcstDate": "20261218", "fcstTime": "0900", "fcstValue": "3" },
+                      { "category": "PTY", "fcstDate": "20261218", "fcstTime": "0900", "fcstValue": "0" },
+                      { "category": "POP", "fcstDate": "20261218", "fcstTime": "0900", "fcstValue": "60" },
+                      { "category": "TMX", "fcstDate": "20261218", "fcstTime": "1500", "fcstValue": "8.0" },
+                      { "category": "TMN", "fcstDate": "20261218", "fcstTime": "0600", "fcstValue": "-2.0" }
+                    ]
+                  }
+                }
+              }
+            }
+            """.trimIndent(),
+        )
+
+        val forecast = provider().getForecast("11")
+
+        assertEquals(
+            WeatherForecast(
+                regionCode = "11",
+                summary = "구름 많음",
+                temperatureCelsius = 4.5,
+                precipitationProbability = 60,
+                todayMaxCelsius = 8.0,
+                todayMinCelsius = -2.0,
+            ),
+            forecast,
         )
     }
 
@@ -190,7 +265,7 @@ class KmaWeatherProviderTest {
         assertNull(provider().getForecast("11"))
         verify(values, never()).set(
             "weather:kma:forecast:11:2026121808",
-            """{"summary":"구름 많음","temperatureCelsius":4.5}""",
+            """{"summary":"구름 많음","temperatureCelsius":4.5,"precipitationProbability":null,"todayMaxCelsius":null,"todayMinCelsius":null}""",
             Duration.ofHours(1),
         )
     }
