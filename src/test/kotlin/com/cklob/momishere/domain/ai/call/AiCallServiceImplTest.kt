@@ -43,8 +43,11 @@ import org.springframework.transaction.TransactionStatus
 import org.springframework.transaction.support.TransactionCallback
 import org.springframework.transaction.support.TransactionTemplate
 import java.security.MessageDigest
+import java.time.Duration
+import java.time.Instant
 import java.util.Base64
 import java.util.HexFormat
+import java.util.Optional
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -100,6 +103,23 @@ class AiCallServiceImplTest {
                     listOf(DefaultVoiceOption(key = "mom-warm", persona = CallPersona.MOM, name = "포근한 목소리", voiceId = "MomWarm1")),
                 ),
         )
+
+    @Test
+    fun `진행 중인 통화에서만 회원을 찾는다`() {
+        fun call(startedAt: Instant) =
+            AiCall(memberId = 3L, persona = CallPersona.MOM, model = "m", setupLatencyMs = 1, startedAt = startedAt)
+        val ongoing = call(Instant.now().minusSeconds(60))
+        val stale = call(Instant.now() - properties.callTicketTtl - properties.callMaxDuration - Duration.ofSeconds(1))
+        given(aiCallRepository.findById(1L)).willReturn(Optional.of(ongoing))
+        given(aiCallRepository.findById(2L)).willReturn(Optional.of(stale))
+        given(aiCallRepository.findById(3L)).willReturn(Optional.empty())
+
+        assertEquals(3L, service.findOngoingMemberId(1L))
+        ongoing.end(summarizeLatency(emptyList()), bargeInCount = 0)
+        listOf(1L, 2L, 3L).forEach {
+            assertEquals(HttpStatus.NOT_FOUND, assertFailsWith<ExpectedException> { service.findOngoingMemberId(it) }.status)
+        }
+    }
 
     @Test
     fun `personaId를 넘기면 통화 context JSON에 customPersona와 tonePreset style이 담긴다`() {

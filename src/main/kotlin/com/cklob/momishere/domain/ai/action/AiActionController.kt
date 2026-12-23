@@ -1,0 +1,62 @@
+package com.cklob.momishere.domain.ai.action
+
+import com.cklob.momishere.domain.ai.call.AiCallService
+import io.swagger.v3.oas.annotations.Hidden
+import io.swagger.v3.oas.annotations.Operation
+import io.swagger.v3.oas.annotations.tags.Tag
+import jakarta.validation.Valid
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
+import org.springframework.security.core.annotation.AuthenticationPrincipal
+import org.springframework.web.bind.annotation.PathVariable
+import org.springframework.web.bind.annotation.PostMapping
+import org.springframework.web.bind.annotation.RequestBody
+import org.springframework.web.bind.annotation.RequestMapping
+import org.springframework.web.bind.annotation.RestController
+
+@Tag(name = "말로 시킨 일")
+@RestController
+@RequestMapping("/v1/ai-actions/{actionId}")
+@ConditionalOnProperty(name = ["ai.actions.enabled"], havingValue = "true")
+class AiActionController(
+    private val aiActionService: AiActionService,
+) {
+    @Operation(summary = "되돌리기", description = "한 일을 원래대로 되돌립니다. 한 번만 되고, 그 뒤에 대상이 바뀌었으면 덮어쓰지 않고 NOT_ALLOWED로 답합니다.")
+    @PostMapping("/undo")
+    fun undo(
+        @AuthenticationPrincipal memberId: Long,
+        @PathVariable actionId: Long,
+    ): ActionResult = aiActionService.undo(memberId, actionId)
+
+    @Operation(summary = "확인", description = "NEEDS_CONFIRM으로 물어본 일을 합니다. 10분이 지났거나 대상이 바뀌었으면 하지 않습니다.")
+    @PostMapping("/confirm")
+    fun confirm(
+        @AuthenticationPrincipal memberId: Long,
+        @PathVariable actionId: Long,
+    ): ActionResult = aiActionService.confirm(memberId, actionId)
+
+    @Operation(summary = "취소", description = "NEEDS_CONFIRM으로 물어본 일을 하지 않습니다.")
+    @PostMapping("/cancel")
+    fun cancel(
+        @AuthenticationPrincipal memberId: Long,
+        @PathVariable actionId: Long,
+    ): ActionResult = aiActionService.cancel(memberId, actionId)
+}
+
+/** AI 서비스가 통화 중에 부른다. 인증은 SecurityConfig의 `/internal` 필터 체인이 하고, 회원은 요청이 아니라 통화에서 찾는다. */
+@Hidden
+@RestController
+@RequestMapping("/internal/ai-calls/{callId}/actions")
+@ConditionalOnProperty(name = ["ai.actions.enabled"], havingValue = "true")
+class CallActionController(
+    private val aiActionService: AiActionService,
+    private val aiCallService: AiCallService,
+) {
+    @PostMapping
+    fun execute(
+        @PathVariable callId: Long,
+        @Valid @RequestBody reqDto: CallActionsReqDto,
+    ): CallActionsResDto {
+        val memberId = aiCallService.findOngoingMemberId(callId)
+        return CallActionsResDto(aiActionService.execute(memberId, "call:$callId:${reqDto.requestId}", reqDto.commands))
+    }
+}
