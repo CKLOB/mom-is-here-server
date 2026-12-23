@@ -13,12 +13,8 @@ class AiStyleServiceImpl(
 
     @Transactional
     override fun update(reqDto: UpdateAiStyleReqDto): AiStyleResDto {
-        val setting = aiStyleSettingRepository.findByIdOrNull(reqDto.memberId)
-        if (setting == null) {
-            aiStyleSettingRepository.save(AiStyleSetting(memberId = reqDto.memberId, style = reqDto.style))
-        } else {
-            setting.style = reqDto.style
-        }
+        // 설정 행이 없는 회원이 연달아 저장해도 유일 제약에 걸리지 않도록 upsert 한 문장으로 저장한다.
+        aiStyleSettingRepository.saveStyle(reqDto.memberId, reqDto.style.name)
         return reqDto.style.toResDto()
     }
 
