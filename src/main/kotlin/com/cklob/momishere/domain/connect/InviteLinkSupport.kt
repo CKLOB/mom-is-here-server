@@ -148,6 +148,20 @@ fun renderInviteLandingHtml(
                 )
         }
 
+    val theme = invitePageTheme(status, relation)
+    val base = properties.normalizedBaseUrl()?.let(HtmlUtils::htmlEscape)
+    val brandHtml =
+        if (base != null) {
+            """<a class="logo" href="$base/"><img src="$base/logo-white.png" alt="엄마왔다"></a>"""
+        } else {
+            """<p class="logo-text">엄마왔다</p>"""
+        }
+    val momHtml = base?.let { """<img class="mom" src="$it/mascot.png" alt="">""" } ?: ""
+    val footerHtml =
+        base?.let {
+            """<footer><a href="$it/">엄마왔다 소개</a><span>·</span><a href="$it/support">고객 지원</a></footer>"""
+        } ?: ""
+
     return """
         <!DOCTYPE html>
         <html lang="${language.code}">
@@ -156,64 +170,181 @@ fun renderInviteLandingHtml(
           <meta name="viewport" content="width=device-width, initial-scale=1.0">
           <meta name="robots" content="noindex, nofollow">
           <title>엄마왔다 초대</title>
+          ${buildPreviewMetaHtml(status, relation, properties)}
+          <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable.min.css">
           <style>
             * { box-sizing: border-box; }
             body {
               margin: 0;
               min-height: 100vh;
               display: flex;
+              flex-direction: column;
               align-items: center;
-              justify-content: center;
-              padding: 24px;
-              font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Pretendard", sans-serif;
-              background: #faf7f2;
-              color: #222;
+              padding: 40px 20px 32px;
+              font-family: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", sans-serif;
+              letter-spacing: -0.01em;
+              word-break: keep-all;
+              -webkit-font-smoothing: antialiased;
+              background: linear-gradient(165deg, #2f7ff5 0%, #4b93f8 50%, #8bbcfc 100%) fixed;
+              color: #191f28;
             }
+            a { color: inherit; text-decoration: none; }
+            .logo img { display: block; width: 168px; filter: drop-shadow(0 0 8px rgba(255, 255, 255, 0.35)); }
+            .logo-text { margin: 0; color: #fff; font-size: 28px; font-weight: 800; }
+            .stage { position: relative; width: 100%; max-width: 420px; margin-top: 28px; padding-top: 92px; }
+            .mom { position: absolute; top: 0; left: 50%; z-index: 1; width: 150px; transform: translateX(-50%); animation: hop 3s cubic-bezier(0.16, 1, 0.3, 1) 0.6s infinite; }
+            @keyframes hop { 0%, 60%, 100% { transform: translateX(-50%); } 70% { transform: translateX(-50%) translateY(-10px) rotate(-3deg); } 80% { transform: translateX(-50%); } }
             main {
-              width: 100%;
-              max-width: 400px;
+              position: relative;
+              z-index: 2;
+              padding: 36px 24px 26px;
+              border-radius: 28px;
               background: #fff;
-              border-radius: 20px;
-              padding: 32px 24px;
-              box-shadow: 0 8px 24px rgba(0, 0, 0, 0.06);
+              box-shadow: 0 24px 48px rgba(10, 50, 120, 0.25);
               text-align: center;
             }
-            .brand { font-size: 14px; font-weight: 600; color: #8c6a4a; margin: 0 0 8px; }
-            h1 { font-size: 22px; margin: 0 0 12px; line-height: 1.35; }
-            p.desc { font-size: 15px; color: #555; margin: 0 0 24px; line-height: 1.5; }
+            .badge { display: inline-block; margin: 0 0 14px; padding: 6px 12px; border-radius: 999px; background: ${theme.soft}; color: ${theme.accent}; font-size: 14px; font-weight: 700; }
+            h1 { margin: 0 0 10px; font-size: 26px; line-height: 1.35; letter-spacing: -0.04em; }
+            p.desc { margin: 0 0 24px; color: #4e5968; font-size: 16px; line-height: 1.6; }
             .code-box {
-              background: #f5f1eb;
-              border-radius: 12px;
-              padding: 14px 16px;
+              position: relative;
               margin-bottom: 20px;
+              padding: 18px 16px;
+              border: 2px dashed ${theme.accent}55;
+              border-radius: 18px;
+              background: ${theme.soft};
             }
-            .code-label { display: block; font-size: 12px; color: #777; margin-bottom: 4px; }
-            .code-value { font-size: 20px; letter-spacing: 2px; font-family: ui-monospace, monospace; }
+            .code-label { display: block; margin-bottom: 4px; color: #8b95a1; font-size: 13px; font-weight: 600; }
+            .code-value { color: #191f28; font-size: 28px; font-weight: 800; letter-spacing: 4px; }
             .btn {
               display: block;
               width: 100%;
-              padding: 14px 16px;
-              border-radius: 12px;
-              text-decoration: none;
-              font-weight: 600;
-              font-size: 15px;
               margin-top: 10px;
+              padding: 16px;
+              border-radius: 14px;
+              font-size: 16px;
+              font-weight: 700;
+              transition: background 0.2s;
             }
-            .btn.primary { background: #222; color: #fff; }
-            .btn.secondary { background: #f1ede7; color: #222; }
-            .note { font-size: 13px; color: #777; margin-top: 18px; line-height: 1.5; }
+            .btn.primary { background: #3182f6; color: #fff; }
+            .btn.primary:hover { background: #1b64da; }
+            .btn.secondary { background: #f2f4f6; color: #333d4b; }
+            .btn.secondary:hover { background: #e5e8eb; }
+            .note { margin: 16px 0 0; color: #8b95a1; font-size: 13px; line-height: 1.6; }
+            footer { display: flex; gap: 8px; margin-top: auto; padding-top: 32px; color: rgba(255, 255, 255, 0.85); font-size: 13px; font-weight: 500; }
+            footer a:hover { color: #fff; }
+            @media (prefers-reduced-motion: reduce) { .mom { animation: none; } }
           </style>
         </head>
         <body>
-          <main>
-            <p class="brand">엄마왔다</p>
-            <h1>$heading</h1>
-            <p class="desc">$description</p>
-            $bodyHtml
-          </main>
+          $brandHtml
+          <div class="stage">
+            $momHtml
+            <main>
+              <span class="badge">${theme.label}</span>
+              <h1>$heading</h1>
+              <p class="desc">$description</p>
+              $bodyHtml
+            </main>
+          </div>
+          $footerHtml
         </body>
         </html>
         """.trimIndent()
+}
+
+/** 초대 안내 페이지의 상태 꼬리표 문구와 색. 관계별 색은 미리보기 이미지와 맞춘다. */
+private data class InvitePageTheme(
+    val label: String,
+    val accent: String,
+    val soft: String,
+)
+
+private fun invitePageTheme(
+    status: InvitePageStatus,
+    relation: RelationType?,
+): InvitePageTheme =
+    when (status) {
+        InvitePageStatus.VALID ->
+            when (relation) {
+                RelationType.PARENT -> InvitePageTheme("부모님 초대", "#e8496b", "#ffeef2")
+                RelationType.SIBLING -> InvitePageTheme("형제자매 초대", "#12a26b", "#e6f7ef")
+                RelationType.FRIEND -> InvitePageTheme("친구 초대", "#f07a12", "#fff3e6")
+                RelationType.OTHER, null -> InvitePageTheme("가족 초대", "#3182f6", "#e8f3ff")
+            }
+        InvitePageStatus.ACCEPTED -> InvitePageTheme("연결 완료", "#12a26b", "#e6f7ef")
+        InvitePageStatus.EXPIRED -> InvitePageTheme("기간 만료", "#6b7684", "#f2f4f6")
+        InvitePageStatus.REJECTED -> InvitePageTheme("처리된 초대", "#6b7684", "#f2f4f6")
+        InvitePageStatus.NOT_FOUND -> InvitePageTheme("링크 확인 필요", "#6b7684", "#f2f4f6")
+    }
+
+private fun invitePreviewDescription(relation: RelationType?): String =
+    when (relation) {
+        RelationType.PARENT -> "부모님으로 함께해 달라는 초대예요. 링크를 눌러 엄마왔다에서 연결해 주세요."
+        RelationType.SIBLING -> "형제자매로 함께해 달라는 초대예요. 링크를 눌러 엄마왔다에서 연결해 주세요."
+        RelationType.FRIEND -> "친구로 함께해 달라는 초대예요. 링크를 눌러 엄마왔다에서 연결해 주세요."
+        RelationType.OTHER, null -> "가족으로 함께해 달라는 초대예요. 링크를 눌러 엄마왔다에서 연결해 주세요."
+    }
+
+/** 미리보기 이미지: 웹(public/)에 있는 파일 경로와 크기. */
+private data class PreviewImage(
+    val path: String,
+    val width: Int,
+    val height: Int,
+)
+
+private val SERVICE_BANNER = PreviewImage("/og.jpg", 1200, 676)
+
+/** 유효한 초대는 관계별 초대장 이미지를, 그 밖에는 서비스 배너를 쓴다. */
+private fun previewImage(
+    status: InvitePageStatus,
+    relation: RelationType?,
+): PreviewImage {
+    if (status != InvitePageStatus.VALID) return SERVICE_BANNER
+    val name =
+        when (relation) {
+            RelationType.PARENT -> "parent"
+            RelationType.SIBLING -> "sibling"
+            RelationType.FRIEND -> "friend"
+            RelationType.OTHER, null -> "family"
+        }
+    return PreviewImage("/og-invite-$name.jpg", 1200, 630)
+}
+
+/**
+ * 메신저 링크 미리보기(카카오톡·iMessage 등)용 Open Graph 태그.
+ * 유효한 초대는 "초대장이 도착했어요" 문구와 관계별 초대장 이미지를, 쓸 수 없는 초대는 상태 안내와 서비스 배너를 보여 준다.
+ * 이미지는 웹 도메인(app-link.base-url)에서 가져오고, 도메인이 없으면 이미지 태그를 뺀다.
+ */
+private fun buildPreviewMetaHtml(
+    status: InvitePageStatus,
+    relation: RelationType?,
+    properties: InviteLinkProperties,
+): String {
+    val (title, description) =
+        when (status) {
+            InvitePageStatus.VALID -> "엄마왔다 초대장이 도착했어요" to invitePreviewDescription(relation)
+            InvitePageStatus.EXPIRED -> "만료된 엄마왔다 초대예요" to "초대한 분에게 새 초대 링크를 요청해 주세요."
+            InvitePageStatus.ACCEPTED -> "이미 수락된 엄마왔다 초대예요" to "엄마왔다 앱에서 연결을 확인해 주세요."
+            InvitePageStatus.REJECTED -> "이미 처리된 엄마왔다 초대예요" to "필요하면 새 초대 링크를 요청해 주세요."
+            InvitePageStatus.NOT_FOUND -> "유효하지 않은 엄마왔다 초대예요" to "링크가 올바른지 확인해 주세요."
+        }
+    val tags =
+        mutableListOf(
+            """<meta property="og:type" content="website">""",
+            """<meta property="og:site_name" content="엄마왔다">""",
+            """<meta property="og:title" content="${HtmlUtils.htmlEscape(title)}">""",
+            """<meta property="og:description" content="${HtmlUtils.htmlEscape(description)}">""",
+            """<meta name="description" content="${HtmlUtils.htmlEscape(description)}">""",
+        )
+    properties.normalizedBaseUrl()?.let { base ->
+        val image = previewImage(status, relation)
+        tags += """<meta property="og:image" content="${HtmlUtils.htmlEscape(base + image.path)}">"""
+        tags += """<meta property="og:image:width" content="${image.width}">"""
+        tags += """<meta property="og:image:height" content="${image.height}">"""
+        tags += """<meta name="twitter:card" content="summary_large_image">"""
+    }
+    return tags.joinToString("\n          ")
 }
 
 private fun buildStoreButtonsHtml(
