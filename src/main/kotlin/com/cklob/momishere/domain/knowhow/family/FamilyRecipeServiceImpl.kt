@@ -1,5 +1,6 @@
 package com.cklob.momishere.domain.knowhow.family
 
+import com.cklob.momishere.domain.ai.clone.CloneService
 import com.cklob.momishere.domain.auth.MemberLanguage
 import com.cklob.momishere.domain.auth.MemberService
 import com.cklob.momishere.domain.connect.ConnectService
@@ -29,6 +30,7 @@ class FamilyRecipeServiceImpl(
     private val notificationService: NotificationService,
     private val memberService: MemberService,
     private val consentService: ConsentService,
+    private val cloneService: CloneService,
     private val transactionTemplate: TransactionTemplate,
 ) : FamilyRecipeService {
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -223,7 +225,7 @@ class FamilyRecipeServiceImpl(
         ids: Collection<Long>,
     ): Set<Long> {
         if (ids.isEmpty()) return emptySet()
-        val family = familyOf(memberId)
+        val family = familyForAi(memberId)
         return familyRecipeRepository
             .findAllById(ids.toSet())
             .filter { (it.authorMemberId in family || it.indexFamilyId in family) && isUsableByAi(it, consentService) }
@@ -236,7 +238,7 @@ class FamilyRecipeServiceImpl(
 
     private fun findUsableByAi(memberId: Long): List<FamilyRecipe> =
         familyRecipeRepository
-            .findAllByAuthorMemberIdInAndStatusOrderByIdDesc(familyOf(memberId), ApprovalStatus.APPROVED)
+            .findAllByAuthorMemberIdInAndStatusOrderByIdDesc(familyForAi(memberId), ApprovalStatus.APPROVED)
             .filter { isUsableByAi(it, consentService) }
 
     private fun review(
@@ -291,6 +293,9 @@ class FamilyRecipeServiceImpl(
         connectService.listConnections(memberId).filter { it.relationType != RelationType.FRIEND }
 
     private fun familyOf(memberId: Long): List<Long> = familyConnections(memberId).map { it.counterpartMemberId } + memberId
+
+    /** 클론을 끈 부모의 글은 AI에 쓰지 않는다. */
+    private fun familyForAi(memberId: Long): List<Long> = familyOf(memberId) - cloneService.findPausedParentIds(memberId)
 
     private fun findById(recipeId: Long): FamilyRecipe = familyRecipeRepository.findById(recipeId).orElseThrow { notFound() }
 

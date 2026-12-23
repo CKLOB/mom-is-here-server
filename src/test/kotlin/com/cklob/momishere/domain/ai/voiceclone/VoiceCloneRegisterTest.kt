@@ -1,6 +1,7 @@
 package com.cklob.momishere.domain.ai.voiceclone
 
 import com.cklob.momishere.domain.ai.chat.ChatService
+import com.cklob.momishere.domain.ai.clone.CloneService
 import com.cklob.momishere.domain.ai.voice.AiSpeechClient
 import com.cklob.momishere.domain.ai.voice.AudioFile
 import com.cklob.momishere.domain.auth.AuthService
@@ -81,6 +82,7 @@ class VoiceCloneRegisterTest {
                 aiVoiceCloneClient = aiVoiceCloneClient,
                 aiSpeechClient = mock(AiSpeechClient::class.java),
                 consentService = consentService,
+                cloneService = mock(CloneService::class.java),
                 connectionRepository = mock(ConnectionRepository::class.java),
                 authService = mock(AuthService::class.java),
                 chatService = mock(ChatService::class.java),

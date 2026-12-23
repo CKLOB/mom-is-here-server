@@ -45,7 +45,7 @@ fun requireSelfVoiceConfirmed(selfVoiceConfirmed: Boolean) {
 
 /**
  * 음색 제공자 본인이나 연결된 사람만 그 음색을 요청할 수 있다.
- * 음색이 없거나 제공자가 별도 동의를 철회했으면 기본 음성으로 전환한다.
+ * 음색이 없거나 제공자가 별도 동의를 철회했거나 이 자녀의 클론을 껐으면 기본 음성으로 전환한다.
  */
 fun resolveVoiceSource(
     isSelfOrConnected: Boolean,

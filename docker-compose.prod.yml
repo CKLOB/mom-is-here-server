@@ -49,16 +49,23 @@ services:
       # ai 전용 DB. 기존 server DB와 별도 컨테이너·볼륨을 쓴다.
       DATABASE_URL: postgresql://ai:${AI_DB_PASSWORD:?AI_DB_PASSWORD를 .env에 넣어야 한다}@ai-db:5432/${AI_DB_NAME:-momishere_ai}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
-      # 운영 기본값은 AI Hub로 고정한다. .env에 값이 없어도 Anthropic·Voyage로 조용히 넘어가지 않는다.
-      # 설정 기반 롤백이 필요하면 이 파일에서 직접 값을 바꾼다.
+      # LLM은 AI Hub로 고정한다. .env에 값이 없어도 Anthropic으로 조용히 넘어가지 않는다.
+      # LLM 설정을 되돌리려면 이 파일에서 직접 값을 바꾼다. 임베딩 설정은 아래처럼 .env에서 바꾼다.
       LLM_PROVIDER: ai_hub
-      EMBEDDING_PROVIDER: ai_hub
       AI_HUB_BASE_URL: ${AI_HUB_BASE_URL:-https://jeb.https.gsmsv.site/v1}
       MAIN_MODEL: flash-next
-      EMBEDDING_DIMENSIONS: "768"
       LIGHT_MODEL: flash-next
+      # 임베딩 설정 8개는 .env에서 함께 바꾼다 (docs/setup/deploy.md). 기본값은 지금 운영 값이라 .env에 없어도 Voyage로 조용히 넘어가지 않는다.
+      # ${...}는 .env만 읽고 environment가 .ai-hub.env를 이기므로, 이 값들은 .ai-hub.env에 적어도 소용없다.
+      EMBEDDING_PROVIDER: ${AI_EMBEDDING_PROVIDER:-ai_hub}
+      EMBEDDING_MODEL: ${AI_EMBEDDING_MODEL:-embeddinggemma-2}
+      EMBEDDING_DIMENSIONS: ${AI_EMBEDDING_DIMENSIONS:-768}
+      EMBEDDING_NEXT_PROVIDER: ${AI_EMBEDDING_NEXT_PROVIDER:-opengateway}
+      EMBEDDING_NEXT_MODEL: ${AI_EMBEDDING_NEXT_MODEL:-}
+      EMBEDDING_NEXT_DIMENSIONS: ${AI_EMBEDDING_NEXT_DIMENSIONS:-2048}
+      KNOWLEDGE_MIN_SCORE: ${AI_KNOWLEDGE_MIN_SCORE:-0.7}
+      FAMILY_MIN_SCORE: ${AI_FAMILY_MIN_SCORE:-0.5}
       VOYAGE_API_KEY: ${VOYAGE_API_KEY:-}
-      EMBEDDING_MODEL: embeddinggemma-2
       ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY:-}
       CALL_MOM_VOICE_ID: ${CALL_MOM_VOICE_ID:-}
       CALL_DAD_VOICE_ID: ${CALL_DAD_VOICE_ID:-}

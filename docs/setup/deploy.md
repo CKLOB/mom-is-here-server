@@ -50,6 +50,12 @@
 - [ ] 이미 띄운 DB 볼륨이 있으면 ai 계정·DB를 한 번 만든다 (빈 볼륨이면 compose가 자동으로 만든다). `docker-compose.prod.yml`의 `ai-initdb` 내용을 `docker compose -f docker-compose.prod.yml exec -T db psql -U <DB_USERNAME> -d postgres`에 넣어 실행한다
 - [ ] 첫 배포 뒤 공통 지식 적재 (다시 돌려도 결과가 같다): `docker compose -f docker-compose.prod.yml exec ai python -m scripts.ingest_knowledge`
 
+## 3-2. AI 임베딩 설정 바꾸기
+
+- 서버의 `.env`에서 `AI_EMBEDDING_*` 6개와 `AI_KNOWLEDGE_MIN_SCORE`, `AI_FAMILY_MIN_SCORE`를 함께 바꾼다. 비우면 compose 기본값을 쓴다. `.ai-hub.env`에 적으면 적용되지 않는다.
+- `docker compose -f docker-compose.prod.yml up -d ai`로 적용한다. ai 컨테이너가 다시 만들어져 진행 중인 통화가 끊기므로 통화가 없을 때 한다.
+- 전환과 되돌리기의 값과 순서는 ai 레포의 [임베딩 모델 전환 문서](https://github.com/CKLOB/mom-is-here-ai/blob/develop/docs/setup/embedding-migration.md)를 따른다.
+
 ## 4. 동작 확인
 
 - [ ] `main` 브랜치에 push (PR 머지) → GitHub Actions `CD` 워크플로의 `build-and-push`, `deploy` 잡이 성공하는지 확인
