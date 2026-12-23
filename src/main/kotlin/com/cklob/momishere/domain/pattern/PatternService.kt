@@ -40,4 +40,11 @@ interface PatternService {
         memberId: Long,
         activityKey: String,
     )
+
+    /** 두 시각 사이의 완료 기록마다 activityKey를 하나씩 돌려준다. */
+    fun listCompletedKeys(
+        memberId: Long,
+        from: Instant,
+        to: Instant,
+    ): List<String>
 }

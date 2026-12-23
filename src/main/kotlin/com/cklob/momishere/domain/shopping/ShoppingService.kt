@@ -1,5 +1,7 @@
 package com.cklob.momishere.domain.shopping
 
+import java.time.LocalDate
+
 interface ShoppingService {
     fun listItems(memberId: Long): List<ShoppingItemResDto>
 
@@ -37,6 +39,19 @@ interface ShoppingService {
         memberId: Long,
         reqDto: CreateOwnedItemReqDto,
     ): OwnedItemResDto
+
+    fun updateOwnedItemExpiry(
+        memberId: Long,
+        ownedItemId: Long,
+        expiresOn: LocalDate?,
+    ): OwnedItemResDto
+
+    /** 유통기한이 두 날짜 사이(양 끝 포함)인 보유 물품을 가까운 순서로 찾는다. */
+    fun findExpiring(
+        memberId: Long,
+        from: LocalDate,
+        to: LocalDate,
+    ): List<OwnedItemResDto>
 
     fun deleteOwnedItem(
         memberId: Long,
