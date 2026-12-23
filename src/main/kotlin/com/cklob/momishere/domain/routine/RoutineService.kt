@@ -1,5 +1,6 @@
 package com.cklob.momishere.domain.routine
 
+import com.cklob.momishere.domain.pattern.PostponementSummary
 import java.time.Instant
 
 interface RoutineService {
@@ -9,6 +10,9 @@ interface RoutineService {
     ): RoutineResDto
 
     fun listRoutines(memberId: Long): List<RoutineResDto>
+
+    /** 생활 패턴 분석에 쓸 루틴별 기록. '마지막으로 한 날'로 적은 완료는 뺀다. */
+    fun listRoutineRecords(memberId: Long): List<RoutineRecord>
 
     fun getRoutine(
         memberId: Long,
@@ -22,7 +26,7 @@ interface RoutineService {
         reqDto: UpdateRoutineReqDto,
     ): RoutineResDto
 
-    /** 주기 제안을 수락해 주기와 다음 예정일을 바꾼다. 이미 그 주기면 그대로 돌려준다. */
+    /** 완료 기록이나 미룬 기록으로 만든 주기 제안을 수락해 주기와 다음 예정일을 바꾼다. 이미 그 주기면 그대로 돌려준다. */
     fun acceptCycleSuggestion(
         memberId: Long,
         routineId: Long,
@@ -49,18 +53,32 @@ interface RoutineService {
         days: Int,
     ): RoutineResDto
 
+    /** 다음 예정일을 [days]일 앞당긴다. */
+    fun advanceRoutine(
+        memberId: Long,
+        routineId: Long,
+        days: Int,
+    ): RoutineResDto
+
     fun deleteRoutine(
         memberId: Long,
         routineId: Long,
     )
 
-    /** 두 시각 사이에 완료한 루틴을 이름별 횟수로, 많이 한 순서로 돌려준다. 지운 루틴은 뺀다. */
+    /** 두 시각 사이에 완료한 루틴을 이름별 횟수로, 많이 한 순서로 돌려준다. 지운 루틴과 '마지막으로 한 날'은 뺀다. */
     fun countCompletions(
         memberId: Long,
         from: Instant,
         to: Instant,
     ): List<RoutineCount>
 }
+
+data class RoutineRecord(
+    val routine: RoutineResDto,
+    val completedAt: List<Instant>,
+    /** 분석을 껐으면 null이다. */
+    val postponement: PostponementSummary?,
+)
 
 data class RoutineCount(
     val name: String,

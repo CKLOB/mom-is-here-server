@@ -3,7 +3,9 @@ package com.cklob.momishere.domain.routine
 import com.cklob.momishere.domain.pattern.ActivityCompletionRepository
 import com.cklob.momishere.domain.pattern.ActivityPattern
 import com.cklob.momishere.domain.pattern.ActivityPatternRepository
+import com.cklob.momishere.domain.pattern.ActivityPostponementRepository
 import com.cklob.momishere.domain.pattern.CycleSource
+import com.cklob.momishere.domain.pattern.PatternAnalysisSettingRepository
 import com.cklob.momishere.domain.pattern.PatternServiceImpl
 import org.mockito.BDDMockito.given
 import org.mockito.Mockito.anyCollection
@@ -20,7 +22,15 @@ class RoutineServiceImplTest {
     private val routineRepository = mock(RoutineTaskRepository::class.java)
     private val patternRepository = mock(ActivityPatternRepository::class.java)
     private val service =
-        RoutineServiceImpl(routineRepository, PatternServiceImpl(patternRepository, mock(ActivityCompletionRepository::class.java)))
+        RoutineServiceImpl(
+            routineRepository,
+            PatternServiceImpl(
+                patternRepository,
+                mock(ActivityCompletionRepository::class.java),
+                mock(ActivityPostponementRepository::class.java),
+                mock(PatternAnalysisSettingRepository::class.java),
+            ),
+        )
 
     @Test
     fun `루틴 수가 늘어도 패턴은 한 번만 조회한다`() {

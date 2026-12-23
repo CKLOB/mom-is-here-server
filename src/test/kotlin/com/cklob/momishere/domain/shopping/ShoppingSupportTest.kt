@@ -49,6 +49,22 @@ class ShoppingSupportTest {
     }
 
     @Test
+    fun `이름으로 생활용품을 가려내고 나머지는 식재료로 본다`() {
+        listOf("휴지 30롤", "주방 세제", "Toilet Paper", "ゴミ袋").forEach {
+            assertEquals(ItemCategory.HOUSEHOLD, guessItemCategory(it), it)
+        }
+        listOf("우유", "프린스 멜론", "수제비", "sponge cake").forEach {
+            assertEquals(ItemCategory.FOOD, guessItemCategory(it), it)
+        }
+    }
+
+    @Test
+    fun `정한 분류가 먼저고 레시피에서 담은 항목은 식재료다`() {
+        assertEquals(ItemCategory.HOUSEHOLD, ShoppingItem(1L, "우유", category = ItemCategory.HOUSEHOLD).resolvedCategory())
+        assertEquals(ItemCategory.FOOD, ShoppingItem(1L, "호일 구이 고구마", source = ItemSource.RECIPE).resolvedCategory())
+    }
+
+    @Test
     fun `레시피 미구매 항목을 최신순으로 추천하고 보유 확인된 재료는 뺀다`() {
         val shoppingItems =
             listOf(

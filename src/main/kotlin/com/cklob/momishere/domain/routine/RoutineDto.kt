@@ -6,6 +6,7 @@ import com.cklob.momishere.domain.pattern.PatternResDto
 import com.fasterxml.jackson.annotation.JsonSetter
 import com.fasterxml.jackson.annotation.Nulls
 import io.swagger.v3.oas.annotations.media.Schema
+import jakarta.validation.constraints.Max
 import jakarta.validation.constraints.Min
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.NotNull
@@ -57,6 +58,7 @@ data class CompleteRoutineReqDto(
 
 data class PostponeRoutineReqDto(
     @field:Min(1, message = "days는 1 이상이어야 합니다.")
+    @field:Max(365, message = "days는 365 이하여야 합니다.")
     val days: Int,
 )
 

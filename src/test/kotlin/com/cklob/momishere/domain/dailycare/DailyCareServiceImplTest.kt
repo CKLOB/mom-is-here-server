@@ -19,6 +19,7 @@ import com.cklob.momishere.domain.notification.Platform
 import com.cklob.momishere.domain.notification.PushMessage
 import com.cklob.momishere.domain.routine.RoutineCount
 import com.cklob.momishere.domain.routine.RoutineService
+import com.cklob.momishere.domain.shopping.ItemCategory
 import com.cklob.momishere.domain.shopping.OwnedItemResDto
 import com.cklob.momishere.domain.shopping.ShoppingService
 import com.cklob.momishere.global.InMemoryTransactionManager
@@ -161,7 +162,10 @@ class DailyCareServiceImplTest {
         receivers(1L)
         claimable(DailyNoticeKind.EXPIRY, 1L)
         given(shopping.findExpiring(1L, today, today.plusDays(1))).willReturn(
-            listOf(OwnedItemResDto(1L, "두부", now, today), OwnedItemResDto(2L, "우유", now, today.plusDays(1))),
+            listOf(
+                OwnedItemResDto(1L, "두부", now, today, category = ItemCategory.FOOD),
+                OwnedItemResDto(2L, "우유", now, today.plusDays(1), category = ItemCategory.FOOD),
+            ),
         )
 
         assertEquals(1, service.sendExpiry())
