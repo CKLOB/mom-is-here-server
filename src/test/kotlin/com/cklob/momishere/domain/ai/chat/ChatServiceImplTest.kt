@@ -11,6 +11,7 @@ import com.cklob.momishere.domain.ai.clone.ParentLabel
 import com.cklob.momishere.domain.ai.clone.ProfileCategory
 import com.cklob.momishere.domain.ai.clone.UsableClone
 import com.cklob.momishere.domain.ai.context.LifeContextService
+import com.cklob.momishere.domain.ai.memory.MemoryService
 import com.cklob.momishere.domain.ai.persona.AiPersonaIdReqDto
 import com.cklob.momishere.domain.ai.persona.AiPersonaPromptData
 import com.cklob.momishere.domain.ai.persona.AiPersonaService
@@ -28,11 +29,13 @@ import com.cklob.momishere.global.ai.client.models.ChatTurn
 import com.cklob.momishere.global.ai.client.models.LifeContext
 import com.cklob.momishere.global.ai.client.models.LifeLookup
 import com.cklob.momishere.global.ai.client.models.LifeRecipe
+import com.cklob.momishere.global.ai.client.models.MemoryFact
 import com.cklob.momishere.global.exception.ExpectedException
 import com.fasterxml.jackson.databind.DeserializationFeature
 import org.mockito.ArgumentCaptor
 import org.mockito.BDDMockito.given
 import org.mockito.Mockito.any
+import org.mockito.Mockito.anyList
 import org.mockito.Mockito.anyLong
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.never
@@ -60,6 +63,7 @@ class ChatServiceImplTest {
     private val aiPersonaService = mock(AiPersonaService::class.java)
     private val connectService = mock(ConnectService::class.java)
     private val lifeContextService = mock(LifeContextService::class.java)
+    private val memoryService = mock(MemoryService::class.java)
     private val consentService = mock(ConsentService::class.java)
     private val familyRecipeService = mock(FamilyRecipeService::class.java)
     private val memberService =
@@ -79,6 +83,7 @@ class ChatServiceImplTest {
             connectService = connectService,
             memberService = memberService,
             lifeContextService = lifeContextService,
+            memoryService = memoryService,
             consentService = consentService,
             familyRecipeService = familyRecipeService,
             aiServiceClient = AiServiceClient(RestClient.builder(), AiServiceProperties()),
@@ -323,6 +328,38 @@ class ChatServiceImplTest {
             given(conversationRepository.existsByIdAndMemberId(12L, 1L)).willReturn(true)
             assertNull(service.findShareableAiAnswer(FindAiAnswerReqDto(memberId = 1L, messageId = 102L)))
             assertEquals("우유 사야지", service.findAiAnswer(FindAiAnswerReqDto(memberId = 1L, messageId = 102L)))
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun `기억에 동의한 회원만 기억할 사실을 부탁하고 답변을 저장한 뒤 넘긴다`() {
+        val memories = "[{\"kind\":\"HOME_TYPE\",\"value\":\"원룸\"},{\"kind\":null}]"
+        val sseBody = "event: delta\ndata: {\"text\":\"그래\"}\n\nevent: done\ndata: {\"sources\":[],\"memories\":$memories}\n\n"
+        val (server, baseUrl, capturedBody) = startFakeAiChatServer(sseBody)
+        try {
+            given(styleService.get(GetAiStyleReqDto(1L))).willReturn(AiStyleResDto(style = AiStyle.GENTLE, label = "다정형"))
+            given(connectService.listConnections(1L)).willReturn(emptyList())
+            given(lifeContextService.build(1L, null, "나 원룸에 살아")).willReturn(LifeContext())
+            given(conversationRepository.save(anyConversation())).willReturn(AiConversation(memberId = 1L, id = 12L))
+            given(messageRepository.save(any(AiMessage::class.java))).willReturn(message(ChatRole.ASSISTANT, "그래", id = 102L))
+            val req = SendChatQuestionReqDto(memberId = 1L, conversationId = null, question = "나 원룸에 살아")
+
+            chatServiceWithFakeAi(baseUrl).send(req)
+            assertFalse(Serializer.jacksonObjectMapper.readTree(capturedBody.toString()).has("remember"))
+            verify(memoryService, never()).remember(eqLong(1L), anyInstant(), anyList())
+
+            capturedBody.clear()
+            given(memoryService.isActive(1L)).willReturn(true)
+            chatServiceWithFakeAi(baseUrl).send(req)
+            assertTrue(
+                Serializer.jacksonObjectMapper
+                    .readTree(capturedBody.toString())
+                    .path("remember")
+                    .asBoolean(),
+            )
+            verify(memoryService).remember(eqLong(1L), anyInstant(), eqFacts(listOf(MemoryFact("HOME_TYPE", "원룸"), MemoryFact("", ""))))
         } finally {
             server.stop(0)
         }
@@ -979,6 +1016,7 @@ class ChatServiceImplTest {
             connectService = connectService,
             memberService = memberService,
             lifeContextService = lifeContextService,
+            memoryService = memoryService,
             consentService = consentService,
             familyRecipeService = familyRecipeService,
             aiServiceClient =
@@ -1006,7 +1044,13 @@ class ChatServiceImplTest {
         content: String,
         cloneId: Long? = null,
         counterpart: String? = null,
-    ) = AiMessage(conversationId = 30L, role = role, content = content, cloneId = cloneId, counterpart = counterpart, id = 1L)
+        id: Long? = 1L,
+    ) = AiMessage(conversationId = 30L, role = role, content = content, cloneId = cloneId, counterpart = counterpart, id = id)
+
+    private fun eqFacts(value: List<MemoryFact>): List<MemoryFact> {
+        org.mockito.Mockito.eq(value)
+        return value
+    }
 
     private fun anyInstant(): Instant {
         any(Instant::class.java)

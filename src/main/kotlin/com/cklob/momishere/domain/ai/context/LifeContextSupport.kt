@@ -98,6 +98,6 @@ fun CallMemoResDto.toLifeCall() = LifeCall(calledOn = calledAt.toKstDate(), summ
  * 질문을 보고 더 찾았으면 찾지 못했어도 개인 정보로 본다. 답변이 회원의 기록을 말한다.
  */
 fun LifeContext.isPersonal(): Boolean =
-    lookup != null || listOf(events, tasks, shopping, pantry, recipes, recentCalls).any { !it.isNullOrEmpty() }
+    lookup != null || listOf(events, tasks, shopping, pantry, recipes, recentCalls, memories).any { !it.isNullOrEmpty() }
 
 fun Instant.toKstDate(): LocalDate = atZone(KST).toLocalDate()

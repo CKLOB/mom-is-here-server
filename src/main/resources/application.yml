@@ -68,6 +68,9 @@ ai:
   call-memo:
     # AI 통화 요약과 정한 일을 90일 동안 저장한다 (ADR 0023). 앱 안내와 개인정보처리방침을 고친 뒤 켠다.
     enabled: ${AI_CALL_MEMO_ENABLED:false}
+  memory:
+    # 채팅과 통화에서 말한 생활 사실을 기억한다 (ADR 0025). 앱의 동의 화면과 개인정보처리방침을 고친 뒤 켠다.
+    enabled: ${AI_MEMORY_ENABLED:false}
 
 jwt:
   secret: ${JWT_SECRET:local-development-only-secret-key-please-rotate-before-production-32bytes}

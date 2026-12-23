@@ -1,6 +1,7 @@
 package com.cklob.momishere.domain.ai.context
 
 import com.cklob.momishere.domain.ai.call.CallMemoService
+import com.cklob.momishere.domain.ai.memory.MemoryService
 import com.cklob.momishere.domain.calendar.CalendarService
 import com.cklob.momishere.domain.knowhow.family.FamilyRecipeService
 import com.cklob.momishere.domain.routine.RoutineResDto
@@ -31,6 +32,7 @@ class LifeContextService(
     private val shoppingService: ShoppingService,
     private val familyRecipeService: FamilyRecipeService,
     private val callMemoService: CallMemoService,
+    private val memoryService: MemoryService,
     private val clock: Clock = Clock.systemUTC(),
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
@@ -60,6 +62,7 @@ class LifeContextService(
             pantry = part("pantry") { toLifePantry(shoppingService.listOwnedItems(memberId)) },
             recipes = recipeTitles?.let(::toRecipeTitles),
             recentCalls = part("calls") { callMemoService.findRecent(memberId, usableCloneId).map { it.toLifeCall() }.ifEmpty { null } },
+            memories = part("memories") { memoryService.listForAi(memberId).ifEmpty { null } },
             weather = weather.completeOnTimeout(null, WEATHER_WAIT_SECONDS, TimeUnit.SECONDS).join()?.toLifeWeather(),
             lookup =
                 question?.let {

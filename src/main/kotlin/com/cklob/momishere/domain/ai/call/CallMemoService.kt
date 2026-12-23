@@ -1,5 +1,6 @@
 package com.cklob.momishere.domain.ai.call
 
+import com.cklob.momishere.domain.ai.memory.MemoryService
 import com.cklob.momishere.global.ai.AiServiceClient
 import com.cklob.momishere.global.ai.AiServiceProperties
 import com.cklob.momishere.global.ai.client.models.CallMemo
@@ -42,6 +43,7 @@ class CallMemoService(
     private val aiServiceClient: AiServiceClient,
     private val properties: CallMemoProperties,
     private val aiProperties: AiServiceProperties,
+    private val memoryService: MemoryService,
     private val clock: Clock = Clock.systemUTC(),
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
@@ -121,11 +123,14 @@ class CallMemoService(
                 } ?: continue
             val summary = found.summary.trim().takeCodePoints(MAX_SUMMARY_LENGTH)
             // 말이 없었거나 위급한 말이 있던 통화는 비어 온다. 남기지 않는다.
-            if (summary.isEmpty()) {
-                repository.deletePending(memo.callId)
-            } else {
-                repository.fill(memo.callId, summary, toDecisions(found.decisions))
-            }
+            val settled =
+                if (summary.isEmpty()) {
+                    repository.deletePending(memo.callId)
+                } else {
+                    repository.fill(memo.callId, summary, toDecisions(found.decisions))
+                }
+            // 가져오는 동안 회원이 요약을 지웠거나 다른 요청이 먼저 처리했으면 기억하지 않는다.
+            if (settled == 1) memoryService.remember(memo.memberId, memo.createdAt, found.memories.orEmpty())
         }
     }
 

@@ -1,12 +1,15 @@
 package com.cklob.momishere.domain.ai.call
 
+import com.cklob.momishere.domain.ai.memory.MemoryService
 import com.cklob.momishere.global.ai.AiServiceClient
 import com.cklob.momishere.global.ai.AiServiceProperties
+import com.cklob.momishere.global.ai.client.models.MemoryFact
 import com.cklob.momishere.global.exception.ExpectedException
 import com.sun.net.httpserver.HttpServer
 import org.mockito.BDDMockito.given
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.never
+import org.mockito.Mockito.times
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.verifyNoInteractions
 import org.springframework.http.HttpStatus
@@ -25,6 +28,7 @@ import kotlin.test.assertTrue
 
 class CallMemoServiceTest {
     private val repository = mock(AiCallMemoRepository::class.java)
+    private val memoryService = mock(MemoryService::class.java)
     private val now = Instant.parse("2026-12-23T00:00:00Z")
     private val cutoff = now - Duration.ofDays(90)
 
@@ -51,6 +55,7 @@ class CallMemoServiceTest {
             aiServiceClient = AiServiceClient(RestClient.builder(), aiProperties),
             properties = CallMemoProperties(enabled),
             aiProperties = aiProperties,
+            memoryService = memoryService,
             clock = Clock.fixed(now, ZoneOffset.UTC),
         )
     }
@@ -84,6 +89,21 @@ class CallMemoServiceTest {
         verify(repository).deletePending(2L)
         verify(repository).fill(3L, "저녁을 정했다.", listOf("장보기"))
         verify(repository, never()).deletePending(1L)
+    }
+
+    @Test
+    fun `통화에서 기억할 사실은 요약을 처음 처리한 쪽만 통화 시작 시각으로 넘긴다`() {
+        given(repository.findTop50BySummaryIsNullOrderByCreatedAtAsc()).willReturn(listOf(memo(1L), memo(2L), memo(3L)))
+        val memories = """"memories":[{"kind":"HOME_TYPE","value":"원룸"}]"""
+        answers["/v1/call-summaries/1"] = 200 to """{"summary":"집 이야기를 했다.","decisions":[],$memories}"""
+        answers["/v1/call-summaries/2"] = 200 to """{"summary":"","decisions":[],$memories}"""
+        answers["/v1/call-summaries/3"] = 200 to """{"summary":"가져오는 동안 지웠다.","decisions":[],$memories}"""
+        given(repository.fill(1L, "집 이야기를 했다.", emptyList())).willReturn(1)
+        given(repository.deletePending(2L)).willReturn(1)
+
+        service().sync()
+
+        verify(memoryService, times(2)).remember(9L, now, listOf(MemoryFact("HOME_TYPE", "원룸")))
     }
 
     @Test

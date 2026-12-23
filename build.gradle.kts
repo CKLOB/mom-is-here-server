@@ -64,6 +64,8 @@ allOpen {
 // 요리 추천의 시간 조건, 제외할 요리, 가족이 적은 조리 시간(/v1/recipes)만 mom-is-here-ai@7ae41bb3048b61db3ae326b04210e0cbb3b5ae1664d1c480d67d13a07a0892ab (develop)에서 더했다 (#228).
 // 생활 정보(lifeContext)와 통화 요약(/v1/call-summaries)만 mom-is-here-ai@7983666b25fa7def5b95527d173aaf5d4c6973985b61d1acd8371045245b60a6에서 더했다 (#227).
 // 질문에 맞춰 더 찾은 기록(lifeContext.lookup)만 mom-is-here-ai@61e343aafffeb0c75e5ccb5f64deaf82486b222079c119f7bb9908a322b4e2f6에서 더했다 (#227).
+// 오래 기억할 사실(remember, memories, MemoryFact)만 mom-is-here-ai@cf7fd1a91831d63c3c58ed5531de5d74dff0479307902166dedeaa77930b4371에서 더했다 (#227).
+// 이 커밋은 아직 머지되지 않은 mom-is-here-ai#189의 head다. 머지되면 develop의 커밋으로 바꾼다.
 // 올릴 때는 그 커밋의 openapi.json으로 src/main/openapi/ai-openapi.json을 바꾸고 위 커밋을 고친다.
 val aiClientDir = layout.buildDirectory.dir("generated/ai-client")
 

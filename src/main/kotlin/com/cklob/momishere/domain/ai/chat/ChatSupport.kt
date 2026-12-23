@@ -12,6 +12,7 @@ import com.cklob.momishere.global.ai.client.models.ChatRequest
 import com.cklob.momishere.global.ai.client.models.ChatTurn
 import com.cklob.momishere.global.ai.client.models.CustomPersona
 import com.cklob.momishere.global.ai.client.models.LifeContext
+import com.cklob.momishere.global.ai.client.models.MemoryFact
 import com.cklob.momishere.global.ai.client.models.Problem
 import com.cklob.momishere.global.ai.client.models.ProfileSource
 import com.cklob.momishere.global.ai.client.models.TaskCandidate
@@ -34,6 +35,8 @@ data class ChatDoneEvent(
     val profile: List<ProfileSource>,
     val taskCandidates: List<TaskCandidate>,
     val askParent: AskParent?,
+    /** 회원이 이번 질문에서 말한 오래가는 생활 사실. 부탁했을 때만 온다. */
+    val memories: List<MemoryFact> = emptyList(),
 )
 
 fun parseChatDone(
@@ -58,6 +61,8 @@ fun parseChatDone(
                     "askParent",
                 ).takeIf { !it.isNull && !it.isMissingNode }
                 ?.let { objectMapper.treeToValue(it, AskParent::class.java) },
+        // 모양이 달라도 답변은 살린다. 틀린 값은 저장할 때 버린다.
+        memories = root.path("memories").map { MemoryFact(it.path("kind").asText(""), it.path("value").asText("")) },
     )
 }
 
@@ -109,6 +114,7 @@ fun buildChatRequest(
     parent: ChatParent?,
     customPersona: CustomPersona? = null,
     lifeContext: LifeContext? = null,
+    remember: Boolean = false,
 ): ChatRequest =
     ChatRequest(
         message = question,
@@ -118,6 +124,7 @@ fun buildChatRequest(
         familyId = parent?.memberId?.toString(),
         customPersona = customPersona,
         lifeContext = lifeContext,
+        remember = true.takeIf { remember },
     )
 
 /** 최신순 메시지를 오래된 순 대화 이력으로 바꾼다. 이력은 사용자 질문으로 시작해야 하므로 맨 앞의 AI 답변은 뺀다. */

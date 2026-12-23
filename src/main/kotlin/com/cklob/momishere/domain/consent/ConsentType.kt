@@ -16,4 +16,7 @@ enum class ConsentType {
 
     /** 성인 음성 제공자의 음색 등록·이용(음성 클로닝). VOICE와 따로 받는다 */
     VOICE_CLONE,
+
+    /** 채팅과 통화에서 말한 음식과 집 같은 생활 사실을 기억하기. 서버 설정이 켜졌을 때만 받는다 (ADR 0025) */
+    AI_MEMORY,
 }
