@@ -120,12 +120,44 @@ class AiActionServiceTest {
     }
 
     @Test
-    fun `할 일 추가는 7일 주기로 만들고 날짜가 있으면 그날을 예정일로 한다`() {
-        val result = sayOne(ActionCommand("ADD_TASK", title = "이불 빨래", date = "2026-12-25"))
+    fun `할 일 추가는 반복을 말하지 않으면 한 번만 하고 날짜가 없으면 오늘이다`() {
+        val dated = sayOne(ActionCommand("ADD_TASK", title = "세탁소 들르기", date = "2026-12-24"))
+        val undated = sayOne(ActionCommand("ADD_TASK", title = "택배 부치기"))
+
+        assertEquals("'세탁소 들르기' 할 일을 추가했어요. 한 번만 하고 예정일은 12월 24일이에요.", dated.text)
+        assertEquals("'택배 부치기' 할 일을 추가했어요. 한 번만 하고 예정일은 12월 23일이에요.", undated.text)
+        assertTrue(routines.items.all { it.oneTime && it.cycleDays == null })
+        assertEquals(listOf(24, 23), routines.items.map { it.dueOn()?.dayOfMonth })
+        assertEquals(ActionStatus.INVALID, sayOne(ActionCommand("ADD_TASK", title = "빨래", date = "2026-12-22")).status)
+    }
+
+    @Test
+    fun `완료한 한 번만 할 일은 찾지 못하고 되돌리면 다시 찾는다`() {
+        sayOne(ActionCommand("ADD_TASK", title = "세탁소 들르기"))
+        val completed = sayOne(ActionCommand("COMPLETE_TASK", title = "세탁소"))
+        assertEquals(ActionStatus.DONE, completed.status)
+        assertEquals(ActionStatus.NOT_FOUND, sayOne(ActionCommand("DELETE_TASK", title = "세탁소")).status)
+
+        assertEquals(ActionStatus.DONE, service.undo(ME, requireNotNull(completed.actionId)).status)
+
+        assertEquals(ActionStatus.NEEDS_CONFIRM, sayOne(ActionCommand("DELETE_TASK", title = "세탁소")).status)
+    }
+
+    @Test
+    fun `할 일 추가에 반복 주기가 있으면 그 주기로 반복하고 날짜가 있으면 그날을 예정일로 한다`() {
+        val result = sayOne(ActionCommand("ADD_TASK", title = "화분 물 주기", repeatDays = 3))
+        assertEquals("'화분 물 주기' 할 일을 추가했어요. 3일마다 반복하고 다음 예정일은 12월 26일이에요.", result.text)
+        assertFalse(routines.items.single().oneTime)
+        assertEquals(ActionStatus.INVALID, sayOne(ActionCommand("ADD_TASK", title = "빨래", repeatDays = 0)).status)
+        assertEquals(1, routines.items.size)
+    }
+
+    @Test
+    fun `반복하는 할 일의 첫 예정일은 말한 날짜다`() {
+        val result = sayOne(ActionCommand("ADD_TASK", title = "이불 빨래", date = "2026-12-25", repeatDays = 7))
 
         assertEquals("'이불 빨래' 할 일을 추가했어요. 7일마다 반복하고 다음 예정일은 12월 25일이에요.", result.text)
         assertEquals(LocalDate.of(2026, 12, 25), routines.items.single().dueOn())
-        assertEquals(ActionStatus.INVALID, sayOne(ActionCommand("ADD_TASK", title = "빨래", date = "2026-12-22")).status)
     }
 
     // 대상 찾기
@@ -410,6 +442,7 @@ class AiActionServiceTest {
     fun `모든 종류를 원래 값으로 되돌린다`() {
         calendar.add("치과", "2026-12-24", "15:00", location = "강남")
         routines.add("빨래", due = "2026-12-23")
+        routines.addOneTime("세탁소 들르기", due = "2026-12-24")
         shopping.add("우유", quantity = "2개")
         shopping.addOwned("두부", quantity = "반 모")
         val before = snapshot()
@@ -419,6 +452,11 @@ class AiActionServiceTest {
             ActionCommand("UPDATE_EVENT", title = "치과", newDate = "2026-12-25", newTitle = "검진"),
             ActionCommand("DELETE_EVENT", title = "치과"),
             ActionCommand("ADD_TASK", title = "청소"),
+            ActionCommand("ADD_TASK", title = "화분 물 주기", repeatDays = 3),
+            ActionCommand("COMPLETE_TASK", title = "세탁소 들르기"),
+            ActionCommand("POSTPONE_TASK", title = "세탁소 들르기", newDate = "2026-12-28"),
+            ActionCommand("DELETE_TASK", title = "세탁소 들르기"),
+            ActionCommand("COMPLETE_TASK", all = true, date = "2026-12-24"),
             ActionCommand("COMPLETE_TASK", title = "빨래"),
             ActionCommand("POSTPONE_TASK", title = "빨래", newDate = "2026-12-28"),
             ActionCommand("DELETE_TASK", title = "빨래"),
@@ -448,7 +486,7 @@ class AiActionServiceTest {
     private fun snapshot() =
         listOf(
             calendar.events.map { it.copy(id = 0) },
-            routines.items.map { it.copy(id = 0) },
+            routines.items.map { it.copy(id = 0) }.sortedBy { it.name },
             shopping.items.map { it.copy(id = 0) },
             shopping.owned.map { it.copy(id = 0) },
         )
@@ -696,11 +734,18 @@ private class FakeRoutines(
         due: String,
     ) = save(name, START.minus(7, ChronoUnit.DAYS), at(due, "09:00"))
 
+    fun addOneTime(
+        name: String,
+        due: String,
+    ) = save(name, null, at(due, "18:00"), cycleDays = null)
+
     private fun save(
         name: String,
-        last: Instant,
+        last: Instant?,
         due: Instant,
-    ) = RoutineResDto(nextId++, name, RoutineCategory.OTHER, 7, CycleSource.OBSERVED, last, due, START)
+        cycleDays: Int? = 7,
+    ) = RoutineResDto(nextId++, name, RoutineCategory.OTHER, cycleDays, CycleSource.OBSERVED, last, due, START)
+        .copy(oneTime = cycleDays == null)
         .also { items += it }
 
     private fun change(
@@ -712,18 +757,33 @@ private class FakeRoutines(
         return items[index]
     }
 
-    override fun listRoutines(memberId: Long) = items.filter { memberId == ME }
+    // 실제 서비스처럼 마친 한 번만 할 일은 목록에 없고 ID로만 찾는다.
+    override fun listRoutines(memberId: Long) = items.filter { memberId == ME && it.nextDueAt != null }
+
+    override fun findRoutine(
+        memberId: Long,
+        routineId: Long,
+    ) = items.find { memberId == ME && it.id == routineId }
 
     override fun createRoutine(
         memberId: Long,
         reqDto: CreateRoutineReqDto,
-    ) = save(reqDto.name, START, START.plus(requireNotNull(reqDto.initialCycleDays).toLong(), ChronoUnit.DAYS))
+    ) = reqDto.dueOn?.let { addOneTime(reqDto.name, it.toString()) }
+        ?: requireNotNull(reqDto.initialCycleDays).let { save(reqDto.name, START, START.plus(it.toLong(), ChronoUnit.DAYS), it) }
 
     override fun completeRoutine(
         memberId: Long,
         routineId: Long,
         completedAt: Instant,
-    ) = change(routineId) { it.copy(lastCompletedAt = completedAt, nextDueAt = completedAt.plus(7, ChronoUnit.DAYS)) }
+    ) = change(routineId) {
+        it.copy(
+            lastCompletedAt = completedAt,
+            nextDueAt =
+                it.cycleDays?.let { days ->
+                    completedAt.plus(days.toLong(), ChronoUnit.DAYS)
+                },
+        )
+    }
 
     override fun postponeRoutine(
         memberId: Long,

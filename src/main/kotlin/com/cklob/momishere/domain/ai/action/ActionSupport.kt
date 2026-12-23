@@ -35,6 +35,7 @@ class ParsedCommand(
     val newDate: LocalDate? = parse(command.newDate, LocalDate::parse)
     val newTime: LocalTime? = parse(command.newTime, LocalTime::parse)
     val quantity: String? = text(command.quantity)
+    val repeatDays: Int? = command.repeatDays
     val all: Boolean = command.all == true
 
     private fun text(value: String?): String? = value?.trim()?.takeIf { it.isNotEmpty() }
@@ -114,7 +115,15 @@ class ActionText(
         val what = what(kind, steps)
         val after = steps.mapNotNull { it.after }
         return when (kind) {
-            ActionKind.ADD_TASK -> "${what}을 추가했어요. ${after.single().task?.cycleDays}일마다 반복하고 다음 예정일은 ${due(after)}이에요."
+            ActionKind.ADD_TASK -> {
+                val repeat =
+                    after
+                        .single()
+                        .task
+                        ?.cycleDays
+                        ?.let { "${it}일마다 반복하고 다음" } ?: "한 번만 하고"
+                "${what}을 추가했어요. $repeat 예정일은 ${due(after)}이에요."
+            }
             ActionKind.UPDATE_EVENT -> "${what}을 ${names(after)}으로 바꿨어요."
             ActionKind.COMPLETE_TASK -> "${what}을 오늘 한 것으로 표시했어요."
             ActionKind.POSTPONE_TASK -> "${what}을 ${due(after)}로 미뤘어요."
