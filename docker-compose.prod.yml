@@ -56,6 +56,9 @@ services:
       ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY:-}
       CALL_MOM_VOICE_ID: ${CALL_MOM_VOICE_ID:-}
       CALL_DAD_VOICE_ID: ${CALL_DAD_VOICE_ID:-}
+      # 기본 음성이 실패하면(VOICE_NOT_FOUND) 통화 중에도 이걸로 바꿔 이어간다
+      CALL_MOM_VOICE_ID_FALLBACK: ${CALL_MOM_VOICE_ID_FALLBACK:-}
+      CALL_DAD_VOICE_ID_FALLBACK: ${CALL_DAD_VOICE_ID_FALLBACK:-}
     depends_on:
       ai-db:
         condition: service_healthy
