@@ -20,6 +20,7 @@
 
 - `POST /v1/shopping/owned-items`에 `expiresOn`(선택)을 넣거나 `PUT /v1/shopping/owned-items/{id}/expiry`로 저장한다. `null`이면 지운다.
 - 사용자가 적은 날짜만 쓴다. 재료 이름으로 추정하지 않는다.
+- 가족 레시피는 쓴 사람과 승인한 사람이 지금 둘 다 `FAMILY_CONNECT`에 동의한 것만 쓴다. 냉장고 요리 추천(`POST /v1/fridge/recommendations`)도 같다 (#248).
 
 ## 3. 공과금·월세
 

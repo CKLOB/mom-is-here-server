@@ -61,6 +61,6 @@ interface FamilyRecipeService {
         titles: Collection<String>,
     ): List<FamilyRecipeResDto>
 
-    /** 추천용. 본인과 연결된 가족의 승인된 레시피 중 보유 재료가 많이 들어간 것부터 돌려준다. */
+    /** 추천용. 본인과 연결된 가족의 승인된 레시피 중 보유 재료가 많이 들어간 것부터 돌려준다. 동의를 철회한 사람의 레시피는 [findTitlesForAi]처럼 뺀다. */
     fun findApprovedFor(reqDto: FindApprovedFamilyRecipesReqDto): List<FamilyRecipeResDto>
 }

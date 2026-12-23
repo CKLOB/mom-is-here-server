@@ -210,23 +210,21 @@ class FamilyRecipeServiceImpl(
             review(memberId, recipeId, version, ApprovalStatus.REJECTED)
         }
 
-    override fun findTitlesForAi(memberId: Long): List<String> = findUsableByAi(memberId).map { it.title }
+    override fun findTitlesForAi(memberId: Long): List<String> =
+        findUsableByAi(memberId).filter { it.kind == FamilyRecipeKind.RECIPE }.map { it.title }
 
     override fun findForAi(
         memberId: Long,
         titles: Collection<String>,
-    ): List<FamilyRecipeResDto> = toResDtos(findUsableByAi(memberId).filter { it.title in titles })
+    ): List<FamilyRecipeResDto> = toResDtos(findUsableByAi(memberId).filter { it.kind == FamilyRecipeKind.RECIPE && it.title in titles })
+
+    override fun findApprovedFor(reqDto: FindApprovedFamilyRecipesReqDto): List<FamilyRecipeResDto> =
+        rankByIngredientMatch(toResDtos(findUsableByAi(reqDto.memberId)), reqDto.ingredients).take(reqDto.limit)
 
     private fun findUsableByAi(memberId: Long): List<FamilyRecipe> =
         familyRecipeRepository
             .findAllByAuthorMemberIdInAndStatusOrderByIdDesc(familyOf(memberId), ApprovalStatus.APPROVED)
-            .filter { it.kind == FamilyRecipeKind.RECIPE && isUsableByAi(it, consentService) }
-
-    override fun findApprovedFor(reqDto: FindApprovedFamilyRecipesReqDto): List<FamilyRecipeResDto> {
-        val approved =
-            familyRecipeRepository.findAllByAuthorMemberIdInAndStatusOrderByIdDesc(familyOf(reqDto.memberId), ApprovalStatus.APPROVED)
-        return rankByIngredientMatch(toResDtos(approved), reqDto.ingredients).take(reqDto.limit)
-    }
+            .filter { isUsableByAi(it, consentService) }
 
     private fun review(
         memberId: Long,

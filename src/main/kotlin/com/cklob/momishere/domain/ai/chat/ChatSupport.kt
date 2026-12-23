@@ -144,6 +144,27 @@ fun toCounterpart(
         .joinToString("/")
         .ifEmpty { "DEFAULT" }
 
+/** 답변에 쓴 부모 클론 ID. 클론이 삭제되면 메시지의 cloneId는 null이 되지만 [counterpart]에는 남는다. 쓰지 않았거나 모르면 null이다. */
+fun usedCloneId(
+    cloneId: Long?,
+    counterpart: String?,
+): Long? = cloneId ?: counterpart?.substringAfter("CLONE:", "")?.toLongOrNull()
+
+/**
+ * AI에 보낼 이력에서 더는 쓸 수 없는 클론의 답변을 뺀다. 상대를 남기지 않은 답변은 [keepUnknown]일 때만 넣는다.
+ * 사용자의 질문은 남긴다. AI가 지난 질문에서도 위험 신호를 찾는다.
+ */
+fun dropUnusableAnswers(
+    history: List<AiMessage>,
+    usableCloneIds: Set<Long>,
+    keepUnknown: Boolean,
+): List<AiMessage> =
+    history.filter { message ->
+        val cloneId = usedCloneId(message.cloneId, message.counterpart)
+        message.role == ChatRole.USER ||
+            ((cloneId == null || cloneId in usableCloneIds) && (message.counterpart != null || keepUnknown))
+    }
+
 /** 이어받은 [history]에 다른 상대나 누구인지 모르는 답변이 있으면 그 말이 섞일 수 있다. 이런 답변은 통화가 이어받지 않는다. */
 fun isSoleCounterpart(
     history: List<AiMessage>,

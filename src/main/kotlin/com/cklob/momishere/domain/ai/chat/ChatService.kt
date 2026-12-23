@@ -11,6 +11,8 @@ import com.cklob.momishere.domain.ai.persona.AiPersonaService
 import com.cklob.momishere.domain.auth.MemberLanguage
 import com.cklob.momishere.domain.auth.MemberService
 import com.cklob.momishere.domain.connect.ConnectService
+import com.cklob.momishere.domain.consent.ConsentService
+import com.cklob.momishere.domain.consent.ConsentType
 import com.cklob.momishere.global.ai.AiServiceClient
 import com.cklob.momishere.global.ai.aiObjectMapper
 import com.cklob.momishere.global.ai.client.models.ChatRequest
@@ -60,6 +62,7 @@ class ChatServiceImpl(
     private val connectService: ConnectService,
     private val memberService: MemberService,
     private val lifeContextService: LifeContextService,
+    private val consentService: ConsentService,
     private val aiServiceClient: AiServiceClient,
     private val transactionTemplate: TransactionTemplate,
     private val chatProperties: ChatProperties,
@@ -69,7 +72,7 @@ class ChatServiceImpl(
         val history =
             reqDto.conversationId?.let {
                 checkOwner(it, reqDto.memberId)
-                aiMessageRepository.findTop20ByConversationIdOrderByIdDesc(it)
+                findHistoryForAi(it, reqDto.memberId)
             } ?: emptyList()
         val persona = reqDto.personaId?.let { aiPersonaService.findOwnedForPrompt(AiPersonaIdReqDto(reqDto.memberId, it)) }
         val style = persona?.tonePreset ?: aiStyleService.get(GetAiStyleReqDto(reqDto.memberId)).style
@@ -148,6 +151,25 @@ class ChatServiceImpl(
                         ),
                     ).toResDto(setOfNotNull(usedCloneId))
             },
+        )
+    }
+
+    /** 최신순. 해제했거나 삭제됐거나 동의가 철회된 클론의 답변은 뺀다. 앱에 보여 주는 [queryMessages]는 그대로다. */
+    private fun findHistoryForAi(
+        conversationId: Long,
+        memberId: Long,
+    ): List<AiMessage> {
+        val origins = aiMessageRepository.findAllByConversationIdAndRoleOrderByIdAsc(conversationId, ChatRole.ASSISTANT)
+        val cloneIds = origins.mapNotNull { usedCloneId(it.cloneId, it.counterpart) }
+        val usableCloneIds = findUsableCloneIds(memberId, cloneIds)
+        // 클론은 자녀가 동의해야 만들 수 있다. 동의한 적이 없으면 옛 답변에도 클론의 말이 없다.
+        val neverUsedClone = consentService.listConsents(memberId).none { it.consentType == ConsentType.CLONE && it.actedAt != null }
+        // 상대가 없는 답변은 앞 답변의 말이 섞인 것이다. 첫 답변부터 상대가 없으면 상대를 남기기 전의 대화라 누구의 말인지 모른다.
+        val keepUnknown = neverUsedClone || (origins.firstOrNull()?.counterpart != null && usableCloneIds.containsAll(cloneIds))
+        return dropUnusableAnswers(
+            aiMessageRepository.findTop20ByConversationIdOrderByIdDesc(conversationId),
+            usableCloneIds,
+            keepUnknown,
         )
     }
 
