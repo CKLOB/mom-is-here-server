@@ -2,6 +2,8 @@ package com.cklob.momishere.domain.shopping
 
 import jakarta.persistence.Column
 import jakarta.persistence.Entity
+import jakarta.persistence.EnumType
+import jakarta.persistence.Enumerated
 import jakarta.persistence.GeneratedValue
 import jakarta.persistence.GenerationType
 import jakarta.persistence.Id
@@ -18,9 +20,15 @@ class OwnedItem(
     @Column(nullable = false, length = 100)
     val name: String,
     @Column(nullable = false)
-    val confirmedAt: Instant = Instant.now(),
+    var confirmedAt: Instant = Instant.now(),
     @Column
     var expiresOn: LocalDate? = null,
+    @Column(length = 50)
+    var quantity: String? = null,
+    /** 사용자가 정한 분류. null이면 이름으로 짐작한다. */
+    @Enumerated(EnumType.STRING)
+    @Column(length = 10)
+    var category: ItemCategory? = null,
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     val id: Long? = null,

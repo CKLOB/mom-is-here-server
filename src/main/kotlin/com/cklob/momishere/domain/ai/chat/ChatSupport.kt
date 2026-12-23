@@ -78,6 +78,8 @@ private const val MAX_TURN_LENGTH = 4000
 // 통화가 이어받는 AI 답변의 상한. 무슨 말을 했는지만 알면 된다.
 private const val MAX_CALL_ANSWER_LENGTH = 300
 
+private const val FAMILY_RECIPE = "가족 레시피"
+
 /** 대화에 쓰는 부모. 클론을 쓸 수 있으면 그 클론의 부모와 승인된 프로필, 아니면 가장 먼저 연결된 부모(프로필 없음)다. */
 data class ChatParent(
     val memberId: Long,
@@ -137,6 +139,9 @@ fun toChatTurns(newestFirst: List<AiMessage>): List<ChatTurn> =
             )
         }
 
+/** 다른 상대의 답변을 이어받아 그 말이 섞였을 수 있는 답변의 [AiMessage.counterpart] 앞에 붙인다. 자기 상대는 뒤에 그대로 남긴다. */
+const val MIXED_PREFIX = "MIXED/"
+
 /**
  * 답변한 상대를 [AiMessage.counterpart]에 담을 값. 클론이 삭제되면 메시지의 cloneId는 null이 되므로,
  * 페르소나와 클론을 함께 썼으면 둘 다 남겨 클론 없이 한 답변과 섞이지 않게 한다.
@@ -148,6 +153,34 @@ fun toCounterpart(
     listOfNotNull(personaId?.let { "PERSONA:$it" }, cloneId?.let { "CLONE:$it" })
         .joinToString("/")
         .ifEmpty { "DEFAULT" }
+
+/** 답변에 쓴 부모 클론 ID. 클론이 삭제되면 메시지의 cloneId는 null이 되지만 [counterpart]에는 남는다. 쓰지 않았거나 모르면 null이다. */
+fun usedCloneId(
+    cloneId: Long?,
+    counterpart: String?,
+): Long? = cloneId ?: counterpart?.substringAfter("CLONE:", "")?.toLongOrNull()
+
+/**
+ * AI에 보낼 이력에서 더는 쓸 수 없는 클론의 답변을 뺀다. 다른 상대의 말이 섞인 답변은 [keepMixed]일 때만,
+ * 상대를 모르는 옛 답변은 [keepUnknown]일 때만 넣는다. 사용자의 질문은 남긴다. AI가 지난 질문에서도 위험 신호를 찾는다.
+ */
+fun dropUnusableAnswers(
+    history: List<AiMessage>,
+    usableCloneIds: Set<Long>,
+    keepMixed: Boolean,
+    keepUnknown: Boolean,
+): List<AiMessage> =
+    history.filter { message ->
+        val counterpart = message.counterpart
+        val cloneId = usedCloneId(message.cloneId, counterpart)
+        when {
+            message.role == ChatRole.USER -> true
+            cloneId != null && cloneId !in usableCloneIds -> false
+            counterpart == null -> keepUnknown
+            counterpart.startsWith(MIXED_PREFIX) -> keepMixed
+            else -> true
+        }
+    }
 
 /** 이어받은 [history]에 다른 상대나 누구인지 모르는 답변이 있으면 그 말이 섞일 수 있다. 이런 답변은 통화가 이어받지 않는다. */
 fun isSoleCounterpart(
@@ -234,11 +267,17 @@ fun toChatSources(done: ChatDoneEvent): List<ChatSource> =
         done.family.map {
             ChatSource(
                 title = it.title,
-                name = if (it.kind == AiFamilySource.Kind.TIP) "가족 팁" else "가족 레시피",
+                name = if (it.kind == AiFamilySource.Kind.TIP) "가족 팁" else FAMILY_RECIPE,
                 url = "",
                 origin = SourceOrigin.FAMILY,
             )
         }
+
+/** 질문을 보고 server가 본문까지 넘긴 가족 레시피. AI가 색인에서 찾은 것과 같은 모양으로 만들어 겹치면 하나로 합칠 수 있다. */
+fun toRecipeSources(lifeContext: LifeContext?): List<ChatSource> =
+    lifeContext?.lookup?.recipes.orEmpty().map {
+        ChatSource(title = it.title, name = FAMILY_RECIPE, url = "", origin = SourceOrigin.FAMILY)
+    }
 
 /** AI 답변이 쓴 부모 프로필 항목만 출처로 남긴다. 보낸 프로필에 없는 id는 버린다. 부모가 승인한 원문 인용만 담는다. */
 fun citedFamilySources(

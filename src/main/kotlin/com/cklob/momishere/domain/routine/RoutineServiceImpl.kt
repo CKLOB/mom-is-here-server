@@ -1,6 +1,8 @@
 package com.cklob.momishere.domain.routine
 
+import com.cklob.momishere.domain.pattern.PatternResDto
 import com.cklob.momishere.domain.pattern.PatternService
+import com.cklob.momishere.domain.pattern.PostponementSummary
 import com.cklob.momishere.global.exception.ExpectedException
 import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
@@ -38,6 +40,19 @@ class RoutineServiceImpl(
         return routines.map { it.toResDto(patterns.getValue(activityKeyFor(requireNotNull(it.id)))) }
     }
 
+    override fun listRoutineRecords(memberId: Long): List<RoutineRecord> {
+        val routines = routineTaskRepository.findAllByMemberId(memberId)
+        val patterns = patternService.getPatterns(memberId, routines.map { activityKeyFor(requireNotNull(it.id)) })
+        return routines.map {
+            val pattern = patterns.getValue(activityKeyFor(requireNotNull(it.id)))
+            RoutineRecord(
+                routine = it.toResDto(pattern),
+                completedAt = pattern.recentCompletedAt.filter(it::isActualCompletion),
+                postponement = it.postponementOf(pattern),
+            )
+        }
+    }
+
     override fun getRoutine(
         memberId: Long,
         routineId: Long,
@@ -71,9 +86,10 @@ class RoutineServiceImpl(
     ): RoutineResDto {
         val routine = findOwnedRoutine(memberId, routineId)
         val activityKey = activityKeyFor(routineId)
-        val current = routine.toResDto(patternService.getPattern(memberId, activityKey))
+        val pattern = patternService.getPattern(memberId, activityKey)
+        val current = routine.toResDto(pattern)
         if (current.cycleDays == cycleDays) return current
-        if (current.cycleSuggestion?.suggestedCycleDays != cycleDays) {
+        if (cycleDays != current.cycleSuggestion?.suggestedCycleDays && cycleDays != routine.postponementOf(pattern)?.suggestedCycleDays) {
             throw ExpectedException("지금은 없는 제안입니다. 루틴을 다시 불러와 주세요.", HttpStatus.CONFLICT)
         }
         return routine.toResDto(patternService.setUserCycle(memberId, activityKey, cycleDays))
@@ -86,8 +102,9 @@ class RoutineServiceImpl(
     ): RoutineResDto {
         val routine = findOwnedRoutine(memberId, routineId)
         val activityKey = activityKeyFor(routineId)
-        val current = routine.toResDto(patternService.getPattern(memberId, activityKey))
-        if (current.cycleSuggestion == null) return current
+        val pattern = patternService.getPattern(memberId, activityKey)
+        val current = routine.toResDto(pattern)
+        if (current.cycleSuggestion == null && routine.postponementOf(pattern)?.suggestedCycleDays == null) return current
         return routine.toResDto(patternService.rejectCycleSuggestion(memberId, activityKey))
     }
 
@@ -114,6 +131,16 @@ class RoutineServiceImpl(
     }
 
     @Transactional
+    override fun advanceRoutine(
+        memberId: Long,
+        routineId: Long,
+        days: Int,
+    ): RoutineResDto {
+        val routine = findOwnedRoutine(memberId, routineId)
+        return routine.toResDto(patternService.advance(memberId, activityKeyFor(routineId), days))
+    }
+
+    @Transactional
     override fun deleteRoutine(
         memberId: Long,
         routineId: Long,
@@ -128,15 +155,19 @@ class RoutineServiceImpl(
         from: Instant,
         to: Instant,
     ): List<RoutineCount> {
-        val names = routineTaskRepository.findAllByMemberId(memberId).associate { activityKeyFor(requireNotNull(it.id)) to it.name }
+        val routines = routineTaskRepository.findAllByMemberId(memberId).associateBy { activityKeyFor(requireNotNull(it.id)) }
         return patternService
-            .listCompletedKeys(memberId, from, to)
-            .mapNotNull { names[it] }
+            .listCompletions(memberId, from, to)
+            .mapNotNull { done -> routines[done.activityKey]?.takeIf { it.isActualCompletion(done.completedAt) }?.name }
             .groupingBy { it }
             .eachCount()
             .map { (name, count) -> RoutineCount(name, count) }
             .sortedByDescending { it.count }
     }
+
+    /** 분리수거는 배출일이 정해진 일이라 주기를 늘리자고 하지 않는다. */
+    private fun RoutineTask.postponementOf(pattern: PatternResDto): PostponementSummary? =
+        pattern.postponement?.let { if (category == RoutineCategory.RECYCLING) it.copy(suggestedCycleDays = null) else it }
 
     private fun findOwnedRoutine(
         memberId: Long,

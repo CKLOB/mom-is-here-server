@@ -4,7 +4,9 @@ import com.cklob.momishere.domain.pattern.ActivityCompletion
 import com.cklob.momishere.domain.pattern.ActivityCompletionRepository
 import com.cklob.momishere.domain.pattern.ActivityPattern
 import com.cklob.momishere.domain.pattern.ActivityPatternRepository
+import com.cklob.momishere.domain.pattern.ActivityPostponementRepository
 import com.cklob.momishere.domain.pattern.CycleSource
+import com.cklob.momishere.domain.pattern.PatternAnalysisSettingRepository
 import com.cklob.momishere.domain.pattern.PatternServiceImpl
 import com.cklob.momishere.global.exception.ExpectedException
 import org.mockito.BDDMockito.given
@@ -222,7 +224,16 @@ class RoutineChangeTest {
     }
 
     private fun serviceAt(now: String) =
-        RoutineServiceImpl(routineRepository, PatternServiceImpl(patternRepository, completionRepository, Clock.fixed(at(now), zone)))
+        RoutineServiceImpl(
+            routineRepository,
+            PatternServiceImpl(
+                patternRepository,
+                completionRepository,
+                mock(ActivityPostponementRepository::class.java),
+                mock(PatternAnalysisSettingRepository::class.java),
+                Clock.fixed(at(now), zone),
+            ),
+        )
 
     private fun at(dateTime: String): Instant = LocalDateTime.parse(dateTime).atZone(zone).toInstant()
 

@@ -2,11 +2,13 @@ package com.cklob.momishere.domain.fridge
 
 import io.swagger.v3.oas.annotations.media.Schema
 import jakarta.validation.constraints.NotEmpty
+import jakarta.validation.constraints.Size
 import java.math.BigDecimal
 import java.time.Instant
 
 data class UpdateFridgeScanIngredientsReqDto(
     @field:NotEmpty(message = "ingredients는 1개 이상이어야 합니다.")
+    @field:Size(max = 100, message = "ingredients는 100개 이하여야 합니다.")
     val ingredients: List<String>,
 )
 
@@ -14,11 +16,28 @@ data class FridgeScanResDto(
     val id: Long,
     val ingredients: List<String>,
     val createdAt: Instant,
+    @Schema(description = "ingredients와 같은 재료에 분량과 불확실 표시를 붙인 목록입니다. 순서도 같습니다.")
+    val candidates: List<FridgeCandidateResDto>,
+    @Schema(description = "true면 사진을 읽지 못한 것입니다. false인데 재료가 비어 있으면 사진에 보이는 재료가 없는 것입니다.")
+    val recognitionFailed: Boolean,
+)
+
+data class FridgeCandidateResDto(
+    val name: String,
+    @Schema(description = "사진으로 짐작한 대략의 수량입니다. 모르면 비어 있습니다.")
+    val quantity: BigDecimal? = null,
+    val unit: String? = null,
+    @Schema(description = "가려지거나 흐려 확실하지 않은 후보입니다. 사용자가 확인해야 합니다.")
+    val uncertain: Boolean = false,
 )
 
 data class RecommendRecipeReqDto(
     @field:NotEmpty(message = "ingredients는 1개 이상이어야 합니다.")
+    @field:Size(max = 100, message = "ingredients는 100개 이하여야 합니다.")
     val ingredients: List<String>,
+    @Schema(description = "추천에서 뺄 요리 이름입니다. 최근에 추천한 요리를 보냅니다. 뺀 만큼 결과가 줄고 모두 빠지면 빈 목록입니다.")
+    @field:Size(max = 50, message = "excludeTitles는 50개 이하여야 합니다.")
+    val excludeTitles: List<String> = emptyList(),
 )
 
 enum class RecipeSource {

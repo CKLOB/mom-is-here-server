@@ -29,6 +29,7 @@ import com.cklob.momishere.domain.knowhow.guide.LifeGuideRepository
 import com.cklob.momishere.domain.knowhow.guide.LifeGuideSourceRepository
 import com.cklob.momishere.domain.routine.RoutineService
 import com.cklob.momishere.global.InMemoryTransactionManager
+import com.cklob.momishere.global.ai.client.models.IngredientCandidate
 import com.sun.net.httpserver.HttpServer
 import org.mockito.BDDMockito.given
 import org.mockito.Mockito.any
@@ -38,6 +39,7 @@ import org.springframework.transaction.TransactionStatus
 import org.springframework.transaction.support.TransactionCallback
 import org.springframework.transaction.support.TransactionTemplate
 import org.springframework.web.client.RestClient
+import java.math.BigDecimal
 import java.net.InetSocketAddress
 import java.time.LocalDate
 import kotlin.test.AfterTest
@@ -73,12 +75,12 @@ class AiLanguagePropagationTest {
 
     @Test
     fun `냉장고 사진 인식 요청에 language form field를 포함한다`() {
-        stubEndpoint("/v1/fridge", """{"ingredients":[{"name":"egg","confidence":0.9}]}""")
+        stubEndpoint("/v1/fridge", """{"ingredients":[{"name":"egg","quantity":2,"unit":"ea","uncertain":true}]}""")
         val analyzer = AiIngredientVisionAnalyzer(aiServiceClient)
 
-        val names = analyzer.analyze(1L, byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte()), MemberLanguage.EN)
+        val candidates = analyzer.analyze(1L, byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte()), MemberLanguage.EN)
 
-        assertEquals(listOf("egg"), names)
+        assertEquals(listOf(IngredientCandidate("egg", BigDecimal(2), "ea", uncertain = true)), candidates)
         assertTrue(capturedBody!!.contains("name=\"image\""))
         assertTrue(capturedBody!!.contains("name=\"language\""))
         assertTrue(capturedBody!!.contains("en"))

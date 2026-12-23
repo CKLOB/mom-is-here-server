@@ -1,5 +1,7 @@
 package com.cklob.momishere.domain.calendar
 
+import java.time.Instant
+
 interface CalendarService {
     fun getSetting(memberId: Long): CalendarSettingResDto
 
@@ -27,6 +29,13 @@ interface CalendarService {
     /** 날씨 제공자를 부르지 않고 오늘 일정만 돌려준다. 연동이나 동의가 없으면 빈 목록이다. */
     fun getTodayEvents(memberId: Long): List<CalendarEventResDto>
 
+    /** 두 시각 사이에 시작하는 일정의 시작 시각만 돌려준다. 제목은 읽지 않는다. 연동이나 동의가 없으면 null이다. */
+    fun findEventStartTimes(
+        memberId: Long,
+        from: Instant,
+        toExclusive: Instant,
+    ): List<Instant>?
+
     /** 해당 월의 연동 일정과 루틴 기반 집안일 예정일을 날짜별로 돌려준다. 조회 범위는 현재 월 기준 전후 12개월이다. */
     fun getMonth(
         memberId: Long,
@@ -41,6 +50,13 @@ interface CalendarService {
         memberId: Long,
         days: Long,
     ): UpcomingEventsResDto
+
+    /** 두 시각 사이에 시작하는 일정을 이른 순으로 모두 돌려준다. 연동이나 동의가 없으면 조회하지 않고 null이다. */
+    fun findEvents(
+        memberId: Long,
+        from: Instant,
+        toExclusive: Instant,
+    ): List<CalendarEventResDto>?
 
     /** 설정한 지역의 날씨. 지역이 없거나 제공자가 실패하면 null이다. 요약은 한국어다. */
     fun getWeather(memberId: Long): WeatherForecast?

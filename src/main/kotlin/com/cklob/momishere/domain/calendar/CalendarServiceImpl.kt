@@ -103,14 +103,14 @@ class CalendarServiceImpl(
         return TodayResDto(calendarIntegrated = integrated, events = events, weather = weather)
     }
 
-    override fun getTodayEvents(memberId: Long): List<CalendarEventResDto> {
-        val integrated =
-            isCalendarIntegrated(
-                findSettingOrDefault(memberId).enabled,
-                consentService.isAgreed(memberId, ConsentType.CALENDAR_INTEGRATION),
-            )
-        return if (integrated) findTodayEvents(memberId) else emptyList()
-    }
+    override fun getTodayEvents(memberId: Long): List<CalendarEventResDto> =
+        if (isIntegrated(memberId)) findTodayEvents(memberId) else emptyList()
+
+    override fun findEventStartTimes(
+        memberId: Long,
+        from: Instant,
+        toExclusive: Instant,
+    ): List<Instant>? = if (isIntegrated(memberId)) calendarEventRepository.findStartTimes(memberId, from, toExclusive) else null
 
     override fun getUpcomingEvents(
         memberId: Long,
@@ -128,6 +128,17 @@ class CalendarServiceImpl(
                 today.plusDays(days).atStartOfDay(clock.zone).toInstant(),
             )
         return UpcomingEventsResDto(calendarIntegrated = true, events = events.map { it.toResDto() })
+    }
+
+    override fun findEvents(
+        memberId: Long,
+        from: Instant,
+        toExclusive: Instant,
+    ): List<CalendarEventResDto>? {
+        if (!isIntegrated(memberId)) return null
+        return calendarEventRepository
+            .findAllByMemberIdAndStartAtGreaterThanEqualAndStartAtLessThanOrderByStartAtAsc(memberId, from, toExclusive)
+            .map { it.toResDto() }
     }
 
     // 날씨 제공자를 기다리는 동안 DB 커넥션을 잡지 않는다.
@@ -192,6 +203,12 @@ class CalendarServiceImpl(
                 name = region.name,
             )
         }
+
+    private fun isIntegrated(memberId: Long): Boolean =
+        isCalendarIntegrated(
+            findSettingOrDefault(memberId).enabled,
+            consentService.isAgreed(memberId, ConsentType.CALENDAR_INTEGRATION),
+        )
 
     private fun findTodayEvents(memberId: Long): List<CalendarEventResDto> {
         val zone = clock.zone

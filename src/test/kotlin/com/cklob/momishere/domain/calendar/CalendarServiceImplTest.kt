@@ -85,6 +85,22 @@ class CalendarServiceImplTest {
     }
 
     @Test
+    fun `기간으로 찾은 일정도 동의를 철회하거나 다른 회원이면 조회하지 않는다`() {
+        val from = Instant.parse("2026-12-31T15:00:00Z")
+        val to = Instant.parse("2027-01-31T15:00:00Z")
+        val event = CalendarEvent(memberId = 1L, title = "치과", startAt = from, endAt = from, id = 3L)
+        given(settingRepository.findByMemberId(1L)).willReturn(CalendarSyncSetting(memberId = 1L, enabled = true))
+        given(consentService.isAgreed(1L, ConsentType.CALENDAR_INTEGRATION)).willReturn(true, false)
+        given(eventRepository.findAllByMemberIdAndStartAtGreaterThanEqualAndStartAtLessThanOrderByStartAtAsc(1L, from, to))
+            .willReturn(listOf(event))
+
+        assertEquals(listOf("치과"), service.findEvents(1L, from, to)?.map { it.title })
+        assertNull(service.findEvents(1L, from, to))
+        assertNull(service.findEvents(2L, from, to))
+        verify(eventRepository).findAllByMemberIdAndStartAtGreaterThanEqualAndStartAtLessThanOrderByStartAtAsc(1L, from, to)
+    }
+
+    @Test
     fun `연동이 켜져 있고 동의가 있으면 해당 월의 일정과 집안일을 함께 돌려준다`() {
         val memberId = 1L
         val monthStart = LocalDate.of(2026, 12, 1).atStartOfDay(zone).toInstant()
@@ -406,6 +422,25 @@ class CalendarServiceImplTest {
         given(settingRepository.findByMemberId(1L)).willReturn(CalendarSyncSetting(memberId = 1L, enabled = false, regionCode = "11"))
         assertEquals(emptyList(), service.getTodayEvents(1L))
         verify(weatherProvider, never()).getForecast(anyString())
+    }
+
+    @Test
+    fun `일정 시작 시각은 연동과 동의가 모두 있을 때만 읽는다`() {
+        val from = Instant.parse("2026-12-17T15:00:00Z")
+        val to = Instant.parse("2026-12-19T15:00:00Z")
+        given(eventRepository.findStartTimes(1L, from, to)).willReturn(listOf(from))
+
+        given(settingRepository.findByMemberId(1L)).willReturn(CalendarSyncSetting(memberId = 1L, enabled = false))
+        given(consentService.isAgreed(1L, ConsentType.CALENDAR_INTEGRATION)).willReturn(true)
+        assertNull(service.findEventStartTimes(1L, from, to))
+
+        given(settingRepository.findByMemberId(1L)).willReturn(CalendarSyncSetting(memberId = 1L, enabled = true))
+        given(consentService.isAgreed(1L, ConsentType.CALENDAR_INTEGRATION)).willReturn(false)
+        assertNull(service.findEventStartTimes(1L, from, to))
+        verify(eventRepository, never()).findStartTimes(1L, from, to)
+
+        given(consentService.isAgreed(1L, ConsentType.CALENDAR_INTEGRATION)).willReturn(true)
+        assertEquals(listOf(from), service.findEventStartTimes(1L, from, to))
     }
 
     @Test

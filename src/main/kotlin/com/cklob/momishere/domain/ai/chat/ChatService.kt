@@ -12,6 +12,8 @@ import com.cklob.momishere.domain.ai.persona.AiPersonaService
 import com.cklob.momishere.domain.auth.MemberLanguage
 import com.cklob.momishere.domain.auth.MemberService
 import com.cklob.momishere.domain.connect.ConnectService
+import com.cklob.momishere.domain.consent.ConsentService
+import com.cklob.momishere.domain.consent.ConsentType
 import com.cklob.momishere.global.ai.AiServiceClient
 import com.cklob.momishere.global.ai.aiObjectMapper
 import com.cklob.momishere.global.ai.client.models.ChatRequest
@@ -62,6 +64,7 @@ class ChatServiceImpl(
     private val memberService: MemberService,
     private val lifeContextService: LifeContextService,
     private val memoryService: MemoryService,
+    private val consentService: ConsentService,
     private val aiServiceClient: AiServiceClient,
     private val transactionTemplate: TransactionTemplate,
     private val chatProperties: ChatProperties,
@@ -73,7 +76,7 @@ class ChatServiceImpl(
         val history =
             reqDto.conversationId?.let {
                 checkOwner(it, reqDto.memberId)
-                aiMessageRepository.findTop20ByConversationIdOrderByIdDesc(it)
+                findHistoryForAi(it, reqDto.memberId)
             } ?: emptyList()
         val persona = reqDto.personaId?.let { aiPersonaService.findOwnedForPrompt(AiPersonaIdReqDto(reqDto.memberId, it)) }
         val style = persona?.tonePreset ?: aiStyleService.get(GetAiStyleReqDto(reqDto.memberId)).style
@@ -93,7 +96,12 @@ class ChatServiceImpl(
                 style,
                 parent,
                 persona?.toCustomPersona(),
-                lifeContextService.build(reqDto.memberId, usedCloneId),
+                lifeContextService.build(
+                    reqDto.memberId,
+                    usedCloneId,
+                    question = reqDto.question,
+                    previousQuestion = history.firstOrNull { it.role == ChatRole.USER }?.content,
+                ),
                 remember,
             )
         val result = aiServiceClient.call(reqDto.memberId) { readChat(it, request, language) }
@@ -136,12 +144,12 @@ class ChatServiceImpl(
                             conversationId = conversationId,
                             role = ChatRole.ASSISTANT,
                             content = result.answer,
-                            sources = toChatSources(result.done),
+                            sources = (toChatSources(result.done) + toRecipeSources(request.lifeContext)).distinct(),
                             familySources = citedFamilySources(family, result.done),
                             cloneId = usedCloneId,
                             suggestedTasks = result.done.taskCandidates.map { SuggestedTask(it.title, it.dueHint) },
                             askParent = result.done.askParent?.let { AskParentSuggestion(it.question, it.reason) },
-                            counterpart = counterpart.takeIf { isSoleCounterpart(history, it) },
+                            counterpart = if (isSoleCounterpart(history, counterpart)) counterpart else MIXED_PREFIX + counterpart,
                             // 앞 답변에 있던 개인 정보를 다시 말할 수 있어 이어받은 대화도 함께 본다.
                             personal = request.lifeContext?.isPersonal() == true || history.any { it.personal },
                             createdAt = now,
@@ -150,6 +158,25 @@ class ChatServiceImpl(
             }
         if (remember) memoryService.remember(reqDto.memberId, askedAt, result.done.memories)
         return requireNotNull(saved)
+    }
+
+    /** 최신순. 해제했거나 삭제됐거나 동의가 철회된 클론의 답변은 뺀다. 앱에 보여 주는 [queryMessages]는 그대로다. */
+    private fun findHistoryForAi(
+        conversationId: Long,
+        memberId: Long,
+    ): List<AiMessage> {
+        val origins = aiMessageRepository.findAllByConversationIdAndRole(conversationId, ChatRole.ASSISTANT)
+        val cloneIds = origins.mapNotNull { usedCloneId(it.cloneId, it.counterpart) }
+        val usableCloneIds = findUsableCloneIds(memberId, cloneIds)
+        // 클론은 자녀가 동의해야 만들 수 있다. 동의한 적이 없으면 상대를 모르는 옛 답변에도 클론의 말이 없다.
+        val neverUsedClone = consentService.listConsents(memberId).none { it.consentType == ConsentType.CLONE && it.actedAt != null }
+        return dropUnusableAnswers(
+            aiMessageRepository.findTop20ByConversationIdOrderByIdDesc(conversationId),
+            usableCloneIds,
+            // 섞인 말이 어느 클론의 것인지는 남기지 않으므로 대화에 나온 클론을 모두 쓸 수 있어야 한다.
+            keepMixed = usableCloneIds.containsAll(cloneIds),
+            keepUnknown = neverUsedClone,
+        )
     }
 
     // SSE를 done까지 읽고 앱에는 동기 JSON으로 답한다. 스트림 도중 error 이벤트는 HTTP 오류와 같은 규칙으로 바꾼다.
