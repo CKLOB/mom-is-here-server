@@ -139,7 +139,7 @@ class ChatServiceImpl(
                             cloneId = usedCloneId,
                             suggestedTasks = result.done.taskCandidates.map { SuggestedTask(it.title, it.dueHint) },
                             askParent = result.done.askParent?.let { AskParentSuggestion(it.question, it.reason) },
-                            counterpart = counterpart.takeIf { isSoleCounterpart(history, it) },
+                            counterpart = if (isSoleCounterpart(history, counterpart)) counterpart else MIXED_PREFIX + counterpart,
                             // 앞 답변에 있던 개인 정보를 다시 말할 수 있어 이어받은 대화도 함께 본다.
                             personal = request.lifeContext?.isPersonal() == true || history.any { it.personal },
                             createdAt = now,
@@ -154,17 +154,17 @@ class ChatServiceImpl(
         conversationId: Long,
         memberId: Long,
     ): List<AiMessage> {
-        val origins = aiMessageRepository.findAllByConversationIdAndRoleOrderByIdAsc(conversationId, ChatRole.ASSISTANT)
+        val origins = aiMessageRepository.findAllByConversationIdAndRole(conversationId, ChatRole.ASSISTANT)
         val cloneIds = origins.mapNotNull { usedCloneId(it.cloneId, it.counterpart) }
         val usableCloneIds = findUsableCloneIds(memberId, cloneIds)
-        // 클론은 자녀가 동의해야 만들 수 있다. 동의한 적이 없으면 옛 답변에도 클론의 말이 없다.
+        // 클론은 자녀가 동의해야 만들 수 있다. 동의한 적이 없으면 상대를 모르는 옛 답변에도 클론의 말이 없다.
         val neverUsedClone = consentService.listConsents(memberId).none { it.consentType == ConsentType.CLONE && it.actedAt != null }
-        // 상대가 없는 답변은 앞 답변의 말이 섞인 것이다. 첫 답변부터 상대가 없으면 상대를 남기기 전의 대화라 누구의 말인지 모른다.
-        val keepUnknown = neverUsedClone || (origins.firstOrNull()?.counterpart != null && usableCloneIds.containsAll(cloneIds))
         return dropUnusableAnswers(
             aiMessageRepository.findTop20ByConversationIdOrderByIdDesc(conversationId),
             usableCloneIds,
-            keepUnknown,
+            // 섞인 말이 어느 클론의 것인지는 남기지 않으므로 대화에 나온 클론을 모두 쓸 수 있어야 한다.
+            keepMixed = usableCloneIds.containsAll(cloneIds),
+            keepUnknown = neverUsedClone,
         )
     }
 

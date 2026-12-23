@@ -22,5 +22,5 @@ ALTER TABLE ai_message
     ADD COLUMN counterpart VARCHAR(60),
     ADD COLUMN personal BOOLEAN NOT NULL DEFAULT FALSE;
 
-COMMENT ON COLUMN ai_message.counterpart IS '답변한 AI 상대: DEFAULT, CLONE:{클론 ID}, PERSONA:{페르소나 ID}, PERSONA:{페르소나 ID}/CLONE:{클론 ID}. 통화가 같은 상대의 답변만 이어받는 데 쓴다. 모르거나 다른 상대의 말이 섞였으면 NULL';
+COMMENT ON COLUMN ai_message.counterpart IS '답변한 AI 상대: DEFAULT, CLONE:{클론 ID}, PERSONA:{페르소나 ID}, PERSONA:{페르소나 ID}/CLONE:{클론 ID}. 다른 상대의 말이 섞였을 수 있으면 앞에 MIXED/를 붙인다. 통화가 같은 상대의 답변만 이어받고, 채팅이 쓸 수 없는 클론의 답변을 빼는 데 쓴다. 이 값이 없던 때의 답변과 사용자 질문은 NULL';
 COMMENT ON COLUMN ai_message.personal IS '회원의 생활 정보나 지난 통화 요약을 넣고 만든 답변인지. true면 부모에게 보내는 질문에 붙이지 않는다';

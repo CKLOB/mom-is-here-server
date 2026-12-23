@@ -79,7 +79,7 @@ interface AiMessageRepository : JpaRepository<AiMessage, Long> {
     fun findTop20ByConversationIdOrderByIdDesc(conversationId: Long): List<AiMessage>
 
     // ponytail: 대화의 모든 답변에서 상대만 읽는다. 대화 하나가 수만 건이 되면 DISTINCT 쿼리로 바꾼다.
-    fun findAllByConversationIdAndRoleOrderByIdAsc(
+    fun findAllByConversationIdAndRole(
         conversationId: Long,
         role: ChatRole,
     ): List<AnswerOrigin>

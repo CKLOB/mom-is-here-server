@@ -7,7 +7,9 @@ import com.cklob.momishere.domain.ai.GetAiStyleReqDto
 import com.cklob.momishere.domain.ai.clone.CloneProfileItem
 import com.cklob.momishere.domain.ai.clone.CloneService
 import com.cklob.momishere.domain.ai.clone.FindUsableProfileReqDto
+import com.cklob.momishere.domain.ai.clone.ParentLabel
 import com.cklob.momishere.domain.ai.clone.ProfileCategory
+import com.cklob.momishere.domain.ai.clone.UsableClone
 import com.cklob.momishere.domain.ai.context.LifeContextService
 import com.cklob.momishere.domain.ai.persona.AiPersonaIdReqDto
 import com.cklob.momishere.domain.ai.persona.AiPersonaPromptData
@@ -273,14 +275,15 @@ class ChatServiceImplTest {
     }
 
     @Test
-    fun `상대 값은 가장 긴 ID도 열에 들어가고 다른 상대의 말이 섞인 답변은 상대를 남기지 않는다`() {
+    fun `상대 값은 가장 긴 ID도 열에 들어가고 다른 상대의 말이 섞인 답변은 같은 상대로 보지 않는다`() {
         assertEquals("PERSONA:5/CLONE:7", toCounterpart(7L, 5L))
-        assertTrue(toCounterpart(Long.MAX_VALUE, Long.MAX_VALUE).length <= 60)
+        assertTrue((MIXED_PREFIX + toCounterpart(Long.MAX_VALUE, Long.MAX_VALUE)).length <= 60)
 
         val default = message(ChatRole.ASSISTANT, "a", counterpart = "DEFAULT")
         assertTrue(isSoleCounterpart(listOf(default, message(ChatRole.USER, "q")), "DEFAULT"))
         assertFalse(isSoleCounterpart(listOf(default, message(ChatRole.ASSISTANT, "b", counterpart = "CLONE:7")), "DEFAULT"))
         assertFalse(isSoleCounterpart(listOf(message(ChatRole.ASSISTANT, "옛 답변")), "DEFAULT"))
+        assertFalse(isSoleCounterpart(listOf(message(ChatRole.ASSISTANT, "섞인 답변", counterpart = "MIXED/DEFAULT")), "DEFAULT"))
     }
 
     @Test
@@ -548,7 +551,10 @@ class ChatServiceImplTest {
     @Test
     fun `클론의 말이 섞였을 수 있는 답변은 섞인 클론 답변이 최근 20개 밖에 있어도 함께 뺀다`() {
         givenCloneConsentHistory()
-        val filler = (1..10).flatMap { listOf(message(ChatRole.USER, "질문 $it"), message(ChatRole.ASSISTANT, "섞인 답변 $it")) }
+        val filler =
+            (1..10).flatMap {
+                listOf(message(ChatRole.USER, "질문 $it"), message(ChatRole.ASSISTANT, "섞인 답변 $it", counterpart = "MIXED/DEFAULT"))
+            }
 
         fun sentAnswers(cloneId: Long?) =
             sendAndCaptureHistory(
@@ -593,6 +599,95 @@ class ChatServiceImplTest {
         org.mockito.Mockito.verifyNoInteractions(messageRepository)
     }
 
+    @Test
+    fun `기본 답변 뒤에 클론에게 받은 섞인 답변은 클론이 삭제되면 AI에 보내지 않는다`() {
+        givenCloneConsentHistory()
+        givenUsableClone(7L)
+        val talk = Talk()
+        talk.ask("기본 답변")
+        assertEquals(listOf("기본 답변"), talk.ask("클론 답변", cloneId = 7L))
+        assertEquals("MIXED/CLONE:7", talk.messages.last().counterpart)
+        // 클론을 쓸 수 있으면 그대로 보낸다
+        assertEquals(listOf("기본 답변", "클론 답변"), talk.ask("페르소나와 클론 답변", cloneId = 7L, personaId = 5L))
+        assertEquals("MIXED/PERSONA:5/CLONE:7", talk.messages.last().counterpart)
+
+        talk.deleteClone(7L)
+
+        assertEquals(listOf("기본 답변"), talk.ask("새 답변"))
+        assertEquals("DEFAULT", talk.messages.last().counterpart)
+        assertEquals(listOf("기본 답변", "새 답변"), talk.ask("다음 답변"))
+    }
+
+    @Test
+    fun `클론 답변을 이어받은 기본 답변은 클론을 쓸 수 있을 때만 AI에 보내고 통화는 이어받지 않는다`() {
+        givenCloneConsentHistory()
+        givenUsableClone(7L)
+        val talk = Talk()
+        talk.ask("기본 답변")
+        talk.ask("클론 답변", cloneId = 7L)
+        talk.ask("섞인 답변")
+        assertEquals("MIXED/DEFAULT", talk.messages.last().counterpart)
+        assertEquals(listOf("기본 답변", "클론 답변", "섞인 답변"), talk.sentAnswers())
+
+        // 통화는 클론을 쓸 수 있어도 섞인 답변을 이어받지 않는다
+        fun callAnswers(cloneId: Long?): List<String> {
+            given(conversationRepository.findLatestWithClone(eqLong(1L), eqNullableLong(cloneId), anyInstant()))
+                .willReturn(AiConversation(memberId = 1L, id = 30L))
+            given(messageRepository.findTop20ByConversationIdOrderByIdDesc(30L)).willReturn(talk.messages.reversed())
+            return service
+                .findCallHistory(FindCallHistoryReqDto(memberId = 1L, cloneId = cloneId))
+                .filter { it.role == ChatTurn.Role.ASSISTANT }
+                .map { it.content }
+        }
+        assertEquals(listOf("기본 답변"), callAnswers(cloneId = null))
+        assertEquals(emptyList(), callAnswers(cloneId = 7L))
+
+        // 동의를 철회하면 cloneId는 남고, 삭제하면 null이 된다
+        given(cloneService.findUsableProfile(FindUsableProfileReqDto(1L, 7L))).willReturn(emptyList())
+        assertEquals(listOf("기본 답변"), talk.sentAnswers())
+        talk.deleteClone(7L)
+        assertEquals(listOf("기본 답변"), talk.sentAnswers())
+        assertEquals(listOf("기본 답변"), callAnswers(cloneId = null))
+    }
+
+    @Test
+    fun `페르소나와 기본 답변만 섞인 대화는 그대로 AI에 보낸다`() {
+        givenCloneConsentHistory()
+        val talk = Talk()
+        talk.ask("기본 답변")
+        talk.ask("페르소나 답변", personaId = 5L)
+        assertEquals("MIXED/PERSONA:5", talk.messages.last().counterpart)
+        talk.ask("다시 기본 답변")
+
+        assertEquals(listOf("기본 답변", "페르소나 답변", "다시 기본 답변"), talk.sentAnswers())
+    }
+
+    /** 회원 1의 대화 30에서 [ask]로 실제 저장 값을 쌓아 가며 이어 묻는다. */
+    private inner class Talk {
+        var messages = emptyList<AiMessage>()
+
+        /** 이번 요청으로 AI가 받은 지난 답변을 돌려주고, 받은 답변을 [answer]라는 본문으로 쌓는다. */
+        fun ask(
+            answer: String,
+            cloneId: Long? = null,
+            personaId: Long? = null,
+        ): List<String> {
+            val sent = sendAndCaptureHistory(messages, cloneId, personaId)
+            messages = messages + message(ChatRole.USER, "질문") +
+                message(ChatRole.ASSISTANT, answer, sent.savedAnswer.cloneId, sent.savedAnswer.counterpart)
+            return sent.contents.filter { it != "질문" }
+        }
+
+        fun sentAnswers(): List<String> = sendAndCaptureHistory(messages).contents.filter { it != "질문" }
+
+        /** 클론을 삭제하면 ON DELETE SET NULL로 메시지의 cloneId만 null이 된다. */
+        fun deleteClone(cloneId: Long) {
+            given(cloneService.findUsableProfile(FindUsableProfileReqDto(1L, cloneId))).willReturn(emptyList())
+            given(cloneService.findUsableClone(FindUsableProfileReqDto(1L, cloneId))).willReturn(null)
+            messages = messages.map { message(it.role, it.content, it.cloneId.takeIf { id -> id != cloneId }, it.counterpart) }
+        }
+    }
+
     private fun givenCloneConsentHistory() {
         given(consentService.listConsents(1L)).willReturn(
             listOf(ConsentResDto(consentType = ConsentType.CLONE, agreed = false, actedAt = Instant.EPOCH)),
@@ -605,24 +700,33 @@ class ChatServiceImplTest {
     )
 
     private fun givenUsableClone(cloneId: Long) {
-        given(cloneService.findUsableProfile(FindUsableProfileReqDto(1L, cloneId))).willReturn(
-            listOf(CloneProfileItem(id = 1, category = ProfileCategory.ADVICE, summary = "요약", quote = "인용", questionNo = 1)),
-        )
+        val profile = listOf(CloneProfileItem(id = 1, category = ProfileCategory.ADVICE, summary = "요약", quote = "인용", questionNo = 1))
+        given(cloneService.findUsableProfile(FindUsableProfileReqDto(1L, cloneId))).willReturn(profile)
+        given(cloneService.findUsableClone(FindUsableProfileReqDto(1L, cloneId))).willReturn(UsableClone(2L, ParentLabel.MOM, profile))
     }
 
-    /** 오래된 순 [messages]가 있는 회원 1의 대화 30에서 기본 AI에게 이어 묻고, AI가 받은 이력과 저장한 답변을 돌려준다. */
-    private fun sendAndCaptureHistory(messages: List<AiMessage>): SentChat {
+    /** 오래된 순 [messages]가 있는 회원 1의 대화 30에서 이어 묻고, AI가 받은 이력과 저장한 답변을 돌려준다. */
+    private fun sendAndCaptureHistory(
+        messages: List<AiMessage>,
+        cloneId: Long? = null,
+        personaId: Long? = null,
+    ): SentChat {
         val sseBody = "event: delta\ndata: {\"text\":\"응\"}\n\nevent: done\ndata: {\"sources\":[],\"taskCandidates\":[]}\n\n"
         val (server, baseUrl, capturedBody) = startFakeAiChatServer(sseBody)
         try {
             val conversation = AiConversation(memberId = 1L, title = "제목", id = 30L)
             given(styleService.get(GetAiStyleReqDto(1L))).willReturn(AiStyleResDto(style = AiStyle.GENTLE, label = "다정형"))
+            personaId?.let {
+                given(aiPersonaService.findOwnedForPrompt(AiPersonaIdReqDto(memberId = 1L, personaId = it))).willReturn(
+                    AiPersonaPromptData(name = "할머니", relationLabel = "할머니", traits = null, tonePreset = null),
+                )
+            }
             given(connectService.listConnections(1L)).willReturn(emptyList())
             given(conversationRepository.existsByIdAndMemberId(30L, 1L)).willReturn(true)
             given(conversationRepository.findByIdAndMemberId(30L, 1L)).willReturn(conversation)
             given(conversationRepository.save(anyConversation())).willReturn(conversation)
             given(messageRepository.findTop20ByConversationIdOrderByIdDesc(30L)).willReturn(messages.reversed().take(20))
-            given(messageRepository.findAllByConversationIdAndRoleOrderByIdAsc(30L, ChatRole.ASSISTANT)).willReturn(
+            given(messageRepository.findAllByConversationIdAndRole(30L, ChatRole.ASSISTANT)).willReturn(
                 messages.filter { it.role == ChatRole.ASSISTANT }.map { answer ->
                     object : AnswerOrigin {
                         override val cloneId = answer.cloneId
@@ -637,7 +741,9 @@ class ChatServiceImplTest {
                 AiMessage(conversationId = 30L, role = msg.role, content = msg.content, id = 102L)
             }
 
-            chatServiceWithFakeAi(baseUrl).send(SendChatQuestionReqDto(memberId = 1L, conversationId = 30L, question = "이어서"))
+            chatServiceWithFakeAi(baseUrl).send(
+                SendChatQuestionReqDto(memberId = 1L, conversationId = 30L, question = "이어서", cloneId = cloneId, personaId = personaId),
+            )
 
             val history = Serializer.jacksonObjectMapper.readTree(capturedBody.toString()).path("history")
             return SentChat(history.map { it.path("content").asText() }, saved.last())
