@@ -12,8 +12,8 @@ import jakarta.persistence.Table
 import java.time.Instant
 import java.time.LocalDateTime
 
-/** AI 판정 요청이 이만큼 실패하면(약 30분) 그만두고 운영자에게 남긴다. */
-private const val MAX_MODERATION_ATTEMPTS = 6
+/** AI 판정 요청이 이만큼 실패하면(약 이틀) 그만두고 운영자에게 남긴다. AI의 하루 사용량이 소진돼도 풀린 뒤 판정하도록 하루보다 길게 둔다. */
+private const val MAX_MODERATION_ATTEMPTS = 54
 
 /** AI가 이만큼 거절한 글은 고쳐도 운영자만 게시할 수 있다. */
 private const val MAX_MODERATION_REJECTIONS = 3
