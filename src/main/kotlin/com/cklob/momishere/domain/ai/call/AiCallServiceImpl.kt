@@ -59,13 +59,14 @@ class AiCallServiceImpl(
             }
         val customPersona = reqDto.personaId?.let { aiPersonaService.findOwnedForPrompt(AiPersonaIdReqDto(reqDto.memberId, it)) }
         val style = customPersona?.tonePreset ?: aiStyleService.get(GetAiStyleReqDto(reqDto.memberId)).style
+        val persona = customPersona?.let { callPersonaFor(it.relationLabel, reqDto.persona) } ?: reqDto.persona
         val profile =
             reqDto.cloneId?.let { cloneService.findUsableProfile(FindUsableProfileReqDto(reqDto.memberId, it)) } ?: emptyList()
         val usableCloneId = reqDto.cloneId.takeIf { profile.isNotEmpty() }
         val context =
             CallContext(
                 style = style.toCallStyle(),
-                parentProfile = toParentProfile(reqDto.persona, profile),
+                parentProfile = toParentProfile(persona, profile),
                 familyId = findFamilyParentId(reqDto.memberId, usableCloneId)?.toString(),
                 customPersona = customPersona?.toCustomPersona(),
                 history = findHistory(reqDto.memberId, usableCloneId),
@@ -79,7 +80,7 @@ class AiCallServiceImpl(
                         aiCallRepository.save(
                             AiCall(
                                 memberId = reqDto.memberId,
-                                persona = reqDto.persona,
+                                persona = persona,
                                 model = AI_CALL_MODEL,
                                 setupLatencyMs = ((System.nanoTime() - startedNanos) / 1_000_000).toInt(),
                             ),
@@ -93,7 +94,7 @@ class AiCallServiceImpl(
                             userId = reqDto.memberId,
                             callSessionId = savedId.toString(),
                             context = context,
-                            persona = reqDto.persona.toTicketPersona(),
+                            persona = persona.toTicketPersona(),
                             voiceId = voiceId,
                             language = language,
                             checkIn = reqDto.checkInCallId != null,
