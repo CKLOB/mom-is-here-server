@@ -23,7 +23,7 @@ class ShortReadTransactionTest {
                 VoiceCloneRepository::class.java to "findByMemberId",
                 VoiceDeletionRepository::class.java to "findTop20ByNextAttemptAtLessThanEqualOrderByNextAttemptAtAsc",
                 CalendarSyncSettingRepository::class.java to "findByMemberId",
-                CalendarEventRepository::class.java to "findAllByMemberIdAndStartAtBetween",
+                CalendarEventRepository::class.java to "findOverlapping",
                 ConnectionRepository::class.java to "findByMemberLowIdAndMemberHighId",
                 CloneInterviewAnswerRepository::class.java to "findAllByCloneIdOrderByQuestionNoAsc",
                 CheckInCallSettingRepository::class.java to "findAllByEnabledTrue",

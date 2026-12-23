@@ -10,6 +10,7 @@
 - **방해 금지 시간(조용한 시간) 또는 스누즈(미루기)** 중 처리는 알림에 따라 다르다 (이슈 #175).
   - `saveNotice`(가족 알림 등): 기기 푸시만 생략하고, **알림 이력에는 남긴다**.
   - `sendNagging`(잔소리): 푸시·이력·중복 방지 기록을 모두 남기지 않고 건너뛴다. 방해 금지·스누즈가 끝난 뒤 첫 매시 정각 실행에서 푸시와 이력을 함께 남긴다. 단, `careEnabled = false`인 회원은 미룰 푸시가 없으므로 바로 이력만 남긴다.
+- 일정 전 알림(`saveEventReminder`)은 잔소리와 같은 중복 방지·하루 한도를 쓰고, 보내지 않는 때에는 이력도 남기지 않는다 ([일정 명세](calendar-event.md) 4절, 이슈 #225).
 - 기기 토큰이 없거나 푸시 권한이 꺼진 회원도 이력에는 남는다.
 - 이력(잔소리는 중복 방지 기록 포함)을 커밋한 뒤 푸시를 보낸다. 저장이 실패하면 푸시하지 않는다. 푸시가 실패해도 이력은 남고 다시 보내지 않는다 (이슈 #188).
 - 맞춤형 잔소리(`sendNagging`)의 당일 중복 방지(`dedup_key`)와 일일 한도는 이력 저장 전 단계에서 적용하므로, 같은 항목이 매시 중복 기록되지 않는다.
@@ -27,7 +28,7 @@
 
 | 값 | 설명 |
 | --- | --- |
-| `CARE` | 생활 케어 잔소리 알림 (`sendNagging`) |
+| `CARE` | 생활 케어 잔소리 알림 (`sendNagging`), 일정 전 알림 |
 | `FAMILY` | 가족 질문·답변 등 가족 연결 알림 |
 | `AI` | AI 엄빠 관련 알림, 공유 팁 검토 결과와 운영자용 신고(팁·소식) 알림 |
 | `ROUTINE` | 루틴 관련 알림 |
@@ -163,11 +164,12 @@
   "quietHoursEnd": "07:00:00",
   "snoozeUntil": null,
   "careEnabled": true,
-  "familyEnabled": true
+  "familyEnabled": true,
+  "eventReminderEnabled": true
 }
 ```
 
-- 설정이 아직 없는 회원은 기본값(`enabled = true`, `intensity = MEDIUM`, `careEnabled = true`, `familyEnabled = true`)으로 반환한다.
+- 설정이 아직 없는 회원은 기본값(`enabled = true`, `intensity = MEDIUM`, `careEnabled = true`, `familyEnabled = true`, `eventReminderEnabled = true`)으로 반환한다.
 
 ### 6-2. 알림 설정 변경
 
@@ -182,7 +184,8 @@
   "quietHoursStart": "22:00:00",
   "quietHoursEnd": "07:00:00",
   "careEnabled": false,
-  "familyEnabled": true
+  "familyEnabled": true,
+  "eventReminderEnabled": true
 }
 ```
 
@@ -194,5 +197,6 @@
 | `quietHoursEnd` | | 방해 금지 종료 시각 (`HH:mm:ss`). 정하지 않았거나 `null`로 저장하면 기본값 `08:00:00`을 쓴다. |
 | `careEnabled` | | 할 일 잔소리(`CARE`) 푸시 받기. 생략(`null`) 시 기존 값 유지 (하위 호환) |
 | `familyEnabled` | | 가족 질문·답장(`FAMILY`) 푸시 받기. 생략(`null`) 시 기존 값 유지 (하위 호환) |
+| `eventReminderEnabled` | | 일정 전 알림 받기. 생략(`null`) 시 기존 값 유지 (하위 호환) |
 
 응답 `200 OK` — 조회 응답과 동일한 `NotificationSettingResDto`를 반환한다.

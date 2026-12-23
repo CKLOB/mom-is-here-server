@@ -84,6 +84,7 @@ class NotificationControllerTest {
                 snoozeUntil = null,
                 careEnabled = false,
                 familyEnabled = true,
+                eventReminderEnabled = true,
             ),
         )
 
@@ -93,6 +94,7 @@ class NotificationControllerTest {
             .andExpect(jsonPath("$.enabled").value(true))
             .andExpect(jsonPath("$.careEnabled").value(false))
             .andExpect(jsonPath("$.familyEnabled").value(true))
+            .andExpect(jsonPath("$.eventReminderEnabled").value(true))
     }
 
     @Test
@@ -115,6 +117,7 @@ class NotificationControllerTest {
                 snoozeUntil = null,
                 careEnabled = false,
                 familyEnabled = true,
+                eventReminderEnabled = true,
             ),
         )
 

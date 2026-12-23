@@ -32,7 +32,7 @@ fun morningMessage(
         buildList {
             content.weather?.let { add("${it.summary} ${it.temperatureCelsius}°C") }
             if (content.events.isNotEmpty()) {
-                val names = content.events.sortedBy { it.startAt }.map { eventLabel(it, zone) }
+                val names = content.events.sortedBy { it.startAt }.map { eventLabel(it, today, zone) }
                 add(countLine(language, "일정", "Events", "予定", names))
             }
             if (content.tasks.isNotEmpty()) add(countLine(language, "할 일", "To do", "やること", content.tasks))
@@ -48,13 +48,22 @@ fun morningMessage(
     return (listOf(greeting) + lines).joinToString("\n")
 }
 
-/** 종일 일정은 0시에 시작하는 것으로 와서 시각을 적지 않는다. */
+/** 종일 일정(예전 앱은 표시 없이 0시 시작으로 보낸다)과 어제부터 이어진 일정에는 시각을 적지 않는다. */
 private fun eventLabel(
     event: CalendarEventResDto,
+    today: LocalDate,
     zone: ZoneId,
 ): String {
-    val time = event.startAt.atZone(zone).toLocalTime()
-    return if (time == LocalTime.MIDNIGHT) event.title else "${time.format(HOUR_MINUTE)} ${event.title}"
+    val start = event.startAt.atZone(zone)
+    val time = start.toLocalTime()
+    return if (event.allDay ||
+        time == LocalTime.MIDNIGHT ||
+        start.toLocalDate() != today
+    ) {
+        event.title
+    } else {
+        "${time.format(HOUR_MINUTE)} ${event.title}"
+    }
 }
 
 private fun countLine(

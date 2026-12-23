@@ -17,6 +17,7 @@ import org.mockito.ArgumentMatchers.any
 import org.mockito.ArgumentMatchers.anyLong
 import org.mockito.ArgumentMatchers.anyString
 import org.mockito.BDDMockito.given
+import org.mockito.BDDMockito.willThrow
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.never
 import org.mockito.Mockito.verify
@@ -145,11 +146,7 @@ class CalendarServiceImplTest {
         given(settingRepository.findByMemberId(memberId)).willReturn(CalendarSyncSetting(memberId = memberId, enabled = true))
         given(consentService.isAgreed(memberId, ConsentType.CALENDAR_INTEGRATION)).willReturn(true)
         given(
-            eventRepository.findAllByMemberIdAndStartAtGreaterThanEqualAndStartAtLessThanOrderByStartAtAsc(
-                memberId,
-                monthStart,
-                nextMonthStart,
-            ),
+            eventRepository.findOverlapping(memberId, monthStart, nextMonthStart, CalendarEventSource.entries),
         ).willReturn(
             listOf(
                 CalendarEvent(id = 10L, memberId = memberId, title = "치과 예약", startAt = eventStart, endAt = eventEnd),
@@ -193,13 +190,15 @@ class CalendarServiceImplTest {
     }
 
     @Test
-    fun `캘린더 연동이 꺼져 있으면 일정은 조회하지 않고 집안일만 돌려준다`() {
+    fun `캘린더 연동이 꺼져 있으면 휴대폰 일정은 조회하지 않고 직접 적은 일정과 집안일만 돌려준다`() {
         val memberId = 1L
         val monthStart = LocalDate.of(2026, 12, 1).atStartOfDay(zone).toInstant()
         val nextMonthStart = LocalDate.of(2027, 1, 1).atStartOfDay(zone).toInstant()
 
         given(settingRepository.findByMemberId(memberId)).willReturn(CalendarSyncSetting(memberId = memberId, enabled = false))
         given(consentService.isAgreed(memberId, ConsentType.CALENDAR_INTEGRATION)).willReturn(true)
+        given(eventRepository.findOverlapping(memberId, monthStart, nextMonthStart, listOf(CalendarEventSource.MANUAL)))
+            .willReturn(listOf(manualEvent(id = 7L, start = Instant.parse("2026-12-10T10:00:00Z"))))
         given(routineService.listRoutines(memberId)).willReturn(
             listOf(
                 RoutineResDto(
@@ -229,14 +228,9 @@ class CalendarServiceImplTest {
 
         assertFalse(res.calendarIntegrated)
         assertEquals(1, res.days.size)
-        assertEquals(emptyList(), res.days[0].events)
+        assertEquals(listOf(7L), res.days[0].events.map { it.id })
         assertEquals(listOf("분리수거"), res.days[0].chores.map { it.title })
-        verify(eventRepository, never())
-            .findAllByMemberIdAndStartAtGreaterThanEqualAndStartAtLessThanOrderByStartAtAsc(
-                memberId,
-                monthStart,
-                nextMonthStart,
-            )
+        verify(eventRepository, never()).findOverlapping(memberId, monthStart, nextMonthStart, CalendarEventSource.entries)
     }
 
     @Test
@@ -386,6 +380,147 @@ class CalendarServiceImplTest {
         verify(eventRepository, never()).delete(any())
     }
 
+    @Test
+    fun `연동을 끄면 휴대폰에서 온 일정만 지운다`() {
+        given(settingRepository.findByMemberId(1L)).willReturn(CalendarSyncSetting(memberId = 1L, enabled = true))
+        given(settingRepository.save(any(CalendarSyncSetting::class.java))).willAnswer { it.getArgument(0) }
+
+        service.updateSetting(1L, UpdateCalendarSettingReqDto(enabled = false, regionCode = "11"))
+
+        verify(eventRepository).deleteAllByMemberIdAndSource(1L, CalendarEventSource.DEVICE)
+        verify(eventRepository, never()).deleteAllByMemberIdAndSource(1L, CalendarEventSource.MANUAL)
+    }
+
+    @Test
+    fun `연동하지 않아도 직접 적은 일정은 장소와 함께 저장한다`() {
+        val store = mutableListOf<CalendarEvent>()
+        stubStatefulEventStore(store) { 1L }
+
+        val saved =
+            service.addEvent(
+                1L,
+                CreateCalendarEventReqDto(
+                    title = "제주 여행",
+                    startAt = Instant.parse("2026-12-24T15:00:00Z"),
+                    endAt = Instant.parse("2026-12-27T15:00:00Z"),
+                    allDay = true,
+                    location = " 제주 공항 ",
+                ),
+            )
+
+        assertEquals(CalendarEventSource.MANUAL, saved.source)
+        assertEquals("제주 공항", saved.location)
+        assertTrue(saved.allDay)
+        assertEquals(CalendarEventSource.MANUAL, store.single().source)
+        verify(consentService, never()).requireAgreed(1L, ConsentType.CALENDAR_INTEGRATION)
+    }
+
+    @Test
+    fun `휴대폰 일정은 연동과 동의가 있어야 받고 장소는 저장하지 않는다`() {
+        val store = mutableListOf<CalendarEvent>()
+        stubStatefulEventStore(store) { 1L }
+        val start = Instant.parse("2026-12-24T01:00:00Z")
+        val req = CreateCalendarEventReqDto("회의", start, start.plusSeconds(3600), externalId = "ios-1", location = "강남역")
+
+        assertEquals(HttpStatus.FORBIDDEN, assertFailsWith<ExpectedException> { service.addEvent(1L, req) }.status)
+
+        given(settingRepository.findByMemberId(1L)).willReturn(CalendarSyncSetting(memberId = 1L, enabled = true))
+        willThrow(ExpectedException("동의가 필요합니다.", HttpStatus.FORBIDDEN))
+            .willDoNothing()
+            .given(consentService)
+            .requireAgreed(1L, ConsentType.CALENDAR_INTEGRATION)
+        assertEquals(HttpStatus.FORBIDDEN, assertFailsWith<ExpectedException> { service.addEvent(1L, req) }.status)
+        assertEquals(emptyList(), store)
+
+        repeat(2) {
+            val saved = service.addEvent(1L, req)
+            assertEquals(CalendarEventSource.DEVICE, saved.source)
+            assertNull(saved.location)
+        }
+        assertNull(store.single().location)
+    }
+
+    @Test
+    fun `직접 적은 일정은 종료가 시작보다 앞서면 추가도 수정도 할 수 없다`() {
+        val start = Instant.parse("2026-12-24T01:00:00Z")
+        given(eventRepository.findByIdAndMemberId(5L, 1L)).willReturn(manualEvent(5L, start))
+
+        val add =
+            assertFailsWith<ExpectedException> { service.addEvent(1L, CreateCalendarEventReqDto("장보기", start, start.minusSeconds(1))) }
+        val update =
+            assertFailsWith<ExpectedException> {
+                service.updateEvent(
+                    1L,
+                    5L,
+                    UpdateCalendarEventReqDto("장보기", start, start.minusSeconds(1)),
+                )
+            }
+
+        assertEquals(listOf(HttpStatus.BAD_REQUEST, HttpStatus.BAD_REQUEST), listOf(add.status, update.status))
+        verify(eventRepository, never()).save(any(CalendarEvent::class.java))
+    }
+
+    @Test
+    fun `수정하면 보낸 값으로 모두 바꾸고 출처를 모르던 예전 일정은 직접 적은 일정이 된다`() {
+        val start = Instant.parse("2026-12-24T01:00:00Z")
+        val legacy = CalendarEvent(id = 5L, memberId = 1L, title = "치과", startAt = start, endAt = start)
+        assertEquals(CalendarEventSource.DEVICE, legacy.source)
+        given(eventRepository.findByIdAndMemberId(5L, 1L)).willReturn(legacy)
+
+        val newStart = start.plusSeconds(86_400)
+        val updated =
+            service.updateEvent(1L, 5L, UpdateCalendarEventReqDto("치과 검진", newStart, newStart.plusSeconds(3600), location = "강남역"))
+
+        assertEquals(
+            CalendarEventResDto(5L, "치과 검진", newStart, newStart.plusSeconds(3600), location = "강남역", source = CalendarEventSource.MANUAL),
+            updated,
+        )
+        assertNull(service.updateEvent(1L, 5L, UpdateCalendarEventReqDto("치과", start, start, location = " ")).location)
+    }
+
+    @Test
+    fun `다른 회원의 일정이나 휴대폰 일정은 수정할 수 없다`() {
+        val start = Instant.parse("2026-12-24T01:00:00Z")
+        val phone = CalendarEvent(id = 5L, memberId = 1L, title = "회의", startAt = start, endAt = start, externalId = "ios-1")
+        given(eventRepository.findByIdAndMemberId(5L, 1L)).willReturn(phone)
+        val req = UpdateCalendarEventReqDto("바꿈", start, start)
+
+        assertEquals(HttpStatus.NOT_FOUND, assertFailsWith<ExpectedException> { service.updateEvent(2L, 5L, req) }.status)
+        assertEquals(HttpStatus.CONFLICT, assertFailsWith<ExpectedException> { service.updateEvent(1L, 5L, req) }.status)
+        assertEquals("회의", phone.title)
+    }
+
+    @Test
+    fun `동의를 철회하면 오늘 조회에 직접 적은 일정만 남고 AI가 쓰는 조회에는 아무 일정도 나오지 않는다`() {
+        val start = LocalDate.of(2026, 12, 18).atStartOfDay(zone).toInstant()
+        val end = LocalDate.of(2026, 12, 19).atStartOfDay(zone).toInstant()
+        given(settingRepository.findByMemberId(1L)).willReturn(CalendarSyncSetting(memberId = 1L, enabled = true))
+        given(consentService.isAgreed(1L, ConsentType.CALENDAR_INTEGRATION)).willReturn(false)
+        given(
+            eventRepository.findOverlapping(1L, start, end, listOf(CalendarEventSource.MANUAL)),
+        ).willReturn(listOf(manualEvent(7L, start)))
+
+        val today = service.getToday(1L)
+
+        assertFalse(today.calendarIntegrated)
+        assertEquals(listOf(7L), today.events.map { it.id })
+        assertEquals(emptyList(), service.getTodayEvents(1L))
+        assertEquals(emptyList(), service.getUpcomingEvents(1L, 7L).events)
+        assertNull(service.findEvents(1L, start, end))
+    }
+
+    private fun manualEvent(
+        id: Long,
+        start: Instant,
+    ) = CalendarEvent(
+        id = id,
+        memberId = 1L,
+        title = "장보기",
+        startAt = start,
+        endAt = start.plusSeconds(3600),
+        source = CalendarEventSource.MANUAL,
+    )
+
     private fun stubStatefulEventStore(
         store: MutableList<CalendarEvent>,
         idGenerator: () -> Long,
@@ -406,6 +541,9 @@ class CalendarServiceImplTest {
                         startAt = entity.startAt,
                         endAt = entity.endAt,
                         externalId = entity.externalId,
+                        allDay = entity.allDay,
+                        location = entity.location,
+                        source = entity.source,
                         createdAt = entity.createdAt,
                     )
                 store.add(persisted)
@@ -437,7 +575,7 @@ class CalendarServiceImplTest {
         val start = LocalDate.of(2026, 12, 18).atStartOfDay(zone).toInstant()
         val end = LocalDate.of(2026, 12, 19).atStartOfDay(zone).toInstant()
         given(consentService.isAgreed(1L, ConsentType.CALENDAR_INTEGRATION)).willReturn(true)
-        given(eventRepository.findAllByMemberIdAndStartAtBetween(1L, start, end))
+        given(eventRepository.findOverlapping(1L, start, end, CalendarEventSource.entries))
             .willReturn(listOf(CalendarEvent(id = 10L, memberId = 1L, title = "치과", startAt = start, endAt = end)))
 
         given(settingRepository.findByMemberId(1L)).willReturn(CalendarSyncSetting(memberId = 1L, enabled = true, regionCode = "11"))

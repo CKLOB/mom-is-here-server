@@ -5,16 +5,26 @@ import java.time.Instant
 interface CalendarService {
     fun getSetting(memberId: Long): CalendarSettingResDto
 
-    /** 켜려면 CALENDAR_INTEGRATION 동의가 있어야 한다. 끄면 그동안 전달받은 일정을 지운다. */
+    /** 켜려면 CALENDAR_INTEGRATION 동의가 있어야 한다. 끄면 휴대폰에서 온 일정만 지우고 직접 적은 일정은 남긴다. */
     fun updateSetting(
         memberId: Long,
         reqDto: UpdateCalendarSettingReqDto,
     ): CalendarSettingResDto
 
-    /** 연동이 꺼져 있거나 동의가 없으면 받지 않는다. externalId가 있으면 같은 회원의 기존 일정을 갱신한다. */
+    /**
+     * externalId가 없으면 직접 적은 일정이라 연동 없이 만든다.
+     * 있으면 휴대폰 일정이라 연동과 동의가 있을 때만 받고, 같은 회원의 기존 일정을 갱신한다. 장소는 저장하지 않는다.
+     */
     fun addEvent(
         memberId: Long,
         reqDto: CreateCalendarEventReqDto,
+    ): CalendarEventResDto
+
+    /** 직접 적은 본인 일정만 수정한다. 출처를 모르는 예전 일정은 수정하면 직접 적은 일정이 된다. */
+    fun updateEvent(
+        memberId: Long,
+        eventId: Long,
+        reqDto: UpdateCalendarEventReqDto,
     ): CalendarEventResDto
 
     /** 본인 일정만 삭제한다. 없거나 다른 회원의 일정이면 404를 던진다. */
@@ -23,10 +33,10 @@ interface CalendarService {
         eventId: Long,
     )
 
-    /** 연동·동의가 모두 있으면 오늘 일정을, 아니면 빈 목록을 돌려준다. 날씨는 지역 설정만 있으면 항상 돌려준다. */
+    /** 오늘 걸친 일정을 돌려준다. 휴대폰 일정은 연동·동의가 모두 있을 때만 넣는다. 날씨는 지역 설정만 있으면 항상 돌려준다. */
     fun getToday(memberId: Long): TodayResDto
 
-    /** 날씨 제공자를 부르지 않고 오늘 일정만 돌려준다. 연동이나 동의가 없으면 빈 목록이다. */
+    /** 날씨 제공자를 부르지 않고 AI에 보낼 수 있는 오늘 일정만 돌려준다. 연동이나 동의가 없으면 직접 적은 일정도 빼고 빈 목록이다. */
     fun getTodayEvents(memberId: Long): List<CalendarEventResDto>
 
     /** 두 시각 사이에 시작하는 일정의 시작 시각만 돌려준다. 제목은 읽지 않는다. 연동이나 동의가 없으면 null이다. */
@@ -36,7 +46,7 @@ interface CalendarService {
         toExclusive: Instant,
     ): List<Instant>?
 
-    /** 해당 월의 연동 일정과 루틴 기반 집안일 예정일을 날짜별로 돌려준다. 조회 범위는 현재 월 기준 전후 12개월이다. */
+    /** 해당 월에 걸친 일정과 루틴 기반 집안일 예정일을 날짜별로 돌려준다. 조회 범위는 현재 월 기준 전후 12개월이다. */
     fun getMonth(
         memberId: Long,
         reqDto: CalendarMonthReqDto,

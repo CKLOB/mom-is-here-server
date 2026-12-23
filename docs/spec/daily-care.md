@@ -16,6 +16,8 @@
 - 문구는 서버 템플릿이다. AI를 부르지 않는다.
 - 주간 횟수에서는 루틴을 만들 때 적은 '마지막으로 한 날'을 뺀다([생활 패턴 분석](life-pattern.md)).
 
+- 오늘 일정에는 오늘까지 이어지는 여러 날 일정과, 연동하지 않은 회원이 직접 적은 일정도 넣는다. 일정 시작 전 알림은 [일정 명세](calendar-event.md) 4절이다.
+
 ## 2. 유통기한
 
 - `POST /v1/shopping/owned-items`에 `expiresOn`(선택)을 넣거나 `PUT /v1/shopping/owned-items/{id}/expiry`로 저장한다. `null`이면 지운다.
