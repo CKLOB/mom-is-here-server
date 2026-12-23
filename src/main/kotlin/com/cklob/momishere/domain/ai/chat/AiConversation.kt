@@ -75,6 +75,12 @@ class AiMessage(
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(columnDefinition = "jsonb")
     val askParent: AskParentSuggestion? = null,
+    /** 답변한 상대([toCounterpart]). 이 값이 없던 때의 답변, 다른 상대의 말이 섞인 답변, 사용자 질문은 null이다. */
+    @Column(length = 60)
+    val counterpart: String? = null,
+    /** 회원의 생활 정보나 지난 통화 요약을 넣고 만든 답변인지. true면 부모에게 보내는 질문에 붙이지 않는다. */
+    @Column(nullable = false)
+    val personal: Boolean = false,
     @Column(nullable = false)
     val createdAt: Instant = Instant.now(),
     @Id

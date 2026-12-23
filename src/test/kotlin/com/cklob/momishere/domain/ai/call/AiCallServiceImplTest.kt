@@ -10,6 +10,7 @@ import com.cklob.momishere.domain.ai.clone.CloneProfileItem
 import com.cklob.momishere.domain.ai.clone.CloneService
 import com.cklob.momishere.domain.ai.clone.FindUsableProfileReqDto
 import com.cklob.momishere.domain.ai.clone.ProfileCategory
+import com.cklob.momishere.domain.ai.context.LifeContextService
 import com.cklob.momishere.domain.ai.persona.AiPersonaIdReqDto
 import com.cklob.momishere.domain.ai.persona.AiPersonaPromptData
 import com.cklob.momishere.domain.ai.persona.AiPersonaService
@@ -23,6 +24,7 @@ import com.cklob.momishere.global.ai.AiServiceProperties
 import com.cklob.momishere.global.ai.CallTicketIssuer
 import com.cklob.momishere.global.ai.client.infrastructure.Serializer
 import com.cklob.momishere.global.ai.client.models.ChatTurn
+import com.cklob.momishere.global.ai.client.models.LifeContext
 import com.cklob.momishere.global.exception.ExpectedException
 import org.mockito.BDDMockito.given
 import org.mockito.Mockito.any
@@ -60,6 +62,8 @@ class AiCallServiceImplTest {
             callTicketSecret = "0123456789abcdef0123456789abcdef",
         )
     private val chatService = mock(ChatService::class.java)
+    private val lifeContextService = mock(LifeContextService::class.java)
+    private val callMemoService = mock(CallMemoService::class.java)
     private val callTicketIssuer = CallTicketIssuer(properties)
     private val transactionTemplate =
         object : TransactionTemplate() {
@@ -77,6 +81,8 @@ class AiCallServiceImplTest {
             checkInCallService = checkInCallService,
             memberService = memberService,
             chatService = chatService,
+            lifeContextService = lifeContextService,
+            callMemoService = callMemoService,
             callTicketIssuer = callTicketIssuer,
             properties = properties,
             transactionTemplate = transactionTemplate,
@@ -137,6 +143,8 @@ class AiCallServiceImplTest {
         val hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(res.context.toByteArray()))
         assertEquals(hash, claims.path("ctxHash").asText())
         assertEquals(false, claims.has("checkIn"))
+        assertEquals(false, claims.has("keepMemo"))
+        assertEquals(AI_CALL_NOTICE, res.notice)
     }
 
     @Test
@@ -166,6 +174,24 @@ class AiCallServiceImplTest {
 
         verify(chatService).findCallHistory(FindCallHistoryReqDto(1L, 7L))
         verify(chatService).findCallHistory(FindCallHistoryReqDto(1L, null))
+    }
+
+    @Test
+    fun `채팅과 같은 생활 정보를 맥락에 넣고 요약을 남길 통화면 티켓과 안내에 담는다`() {
+        givenBasicCall()
+        given(lifeContextService.build(1L, null)).willReturn(LifeContext(shopping = listOf("우유"), tasks = emptyList()))
+        given(callMemoService.open(42L, 1L, null)).willReturn(true)
+        given(callMemoService.isEnabled()).willReturn(true)
+
+        val res = service.start(StartAiCallReqDto(memberId = 1L, persona = CallPersona.MOM))
+
+        val life = Serializer.jacksonObjectMapper.readTree(res.context).path("lifeContext")
+        // 확인하지 못한 부분은 빠지고, 없는 것은 빈 배열로 간다.
+        assertEquals("""{"tasks":[],"shopping":["우유"]}""", life.toString())
+        val claims = Serializer.jacksonObjectMapper.readTree(Base64.getUrlDecoder().decode(res.ticket.split(".")[1]))
+        assertEquals(true, claims.path("keepMemo").asBoolean())
+        assertEquals("42", claims.path("sid").asText())
+        assertEquals(AI_CALL_MEMO_NOTICE, res.notice)
     }
 
     private fun givenBasicCall() {

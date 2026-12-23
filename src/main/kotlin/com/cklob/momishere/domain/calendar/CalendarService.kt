@@ -44,4 +44,13 @@ interface CalendarService {
 
     /** 날씨 설정(regionCode)에 사용할 수 있는 지원 지역 목록을 돌려준다. */
     fun listWeatherRegions(): List<WeatherRegionResDto>
+
+    /** 오늘에 걸친 일정부터 오늘을 포함해 [days]일 안에 시작하는 일정까지 이른 순으로 최대 50개 돌려준다. 연동이나 동의가 없으면 빈 목록이다. */
+    fun getUpcomingEvents(
+        memberId: Long,
+        days: Long,
+    ): UpcomingEventsResDto
+
+    /** 설정한 지역의 날씨. 지역이 없거나 제공자가 실패하면 null이다. 요약은 한국어다. */
+    fun getWeather(memberId: Long): WeatherForecast?
 }

@@ -57,6 +57,11 @@ data class TodayResDto(
     val weather: WeatherForecast?,
 )
 
+data class UpcomingEventsResDto(
+    val calendarIntegrated: Boolean,
+    val events: List<CalendarEventResDto>,
+)
+
 data class CalendarMonthReqDto(
     @Schema(description = "조회할 연도입니다.", example = "2026")
     @field:NotNull(message = "year는 필수입니다.")

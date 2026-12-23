@@ -112,6 +112,29 @@ class CalendarServiceImpl(
         toExclusive: Instant,
     ): List<Instant>? = if (isIntegrated(memberId)) calendarEventRepository.findStartTimes(memberId, from, toExclusive) else null
 
+    override fun getUpcomingEvents(
+        memberId: Long,
+        days: Long,
+    ): UpcomingEventsResDto {
+        val enabled = findSettingOrDefault(memberId).enabled
+        if (!isCalendarIntegrated(enabled, consentService.isAgreed(memberId, ConsentType.CALENDAR_INTEGRATION))) {
+            return UpcomingEventsResDto(calendarIntegrated = false, events = emptyList())
+        }
+        val today = LocalDate.now(clock)
+        val events =
+            calendarEventRepository.findTop50ByMemberIdAndEndAtAfterAndStartAtBeforeOrderByStartAtAsc(
+                memberId,
+                today.atStartOfDay(clock.zone).toInstant(),
+                today.plusDays(days).atStartOfDay(clock.zone).toInstant(),
+            )
+        return UpcomingEventsResDto(calendarIntegrated = true, events = events.map { it.toResDto() })
+    }
+
+    // 날씨 제공자를 기다리는 동안 DB 커넥션을 잡지 않는다.
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    override fun getWeather(memberId: Long): WeatherForecast? =
+        findSettingOrDefault(memberId).regionCode?.let { weatherProvider.getForecast(it) }
+
     override fun getMonth(
         memberId: Long,
         reqDto: CalendarMonthReqDto,

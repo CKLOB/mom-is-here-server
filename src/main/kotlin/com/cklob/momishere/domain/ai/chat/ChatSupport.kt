@@ -11,6 +11,7 @@ import com.cklob.momishere.global.ai.client.models.ChatDelta
 import com.cklob.momishere.global.ai.client.models.ChatRequest
 import com.cklob.momishere.global.ai.client.models.ChatTurn
 import com.cklob.momishere.global.ai.client.models.CustomPersona
+import com.cklob.momishere.global.ai.client.models.LifeContext
 import com.cklob.momishere.global.ai.client.models.Problem
 import com.cklob.momishere.global.ai.client.models.ProfileSource
 import com.cklob.momishere.global.ai.client.models.TaskCandidate
@@ -69,6 +70,9 @@ data class ChatStreamResult(
 // AI 서비스 ChatTurn.content 상한
 private const val MAX_TURN_LENGTH = 4000
 
+// 통화가 이어받는 AI 답변의 상한. 무슨 말을 했는지만 알면 된다.
+private const val MAX_CALL_ANSWER_LENGTH = 300
+
 /** 대화에 쓰는 부모. 클론을 쓸 수 있으면 그 클론의 부모와 승인된 프로필, 아니면 가장 먼저 연결된 부모(프로필 없음)다. */
 data class ChatParent(
     val memberId: Long,
@@ -102,6 +106,7 @@ fun buildChatRequest(
     style: AiStyle,
     parent: ChatParent?,
     customPersona: CustomPersona? = null,
+    lifeContext: LifeContext? = null,
 ): ChatRequest =
     ChatRequest(
         message = question,
@@ -110,6 +115,7 @@ fun buildChatRequest(
         parentProfile = parent?.label?.let { buildParentProfile(it, parent.profile) },
         familyId = parent?.memberId?.toString(),
         customPersona = customPersona,
+        lifeContext = lifeContext,
     )
 
 /** 최신순 메시지를 오래된 순 대화 이력으로 바꾼다. 이력은 사용자 질문으로 시작해야 하므로 맨 앞의 AI 답변은 뺀다. */
@@ -125,22 +131,46 @@ fun toChatTurns(newestFirst: List<AiMessage>): List<ChatTurn> =
         }
 
 /**
+ * 답변한 상대를 [AiMessage.counterpart]에 담을 값. 클론이 삭제되면 메시지의 cloneId는 null이 되므로,
+ * 페르소나와 클론을 함께 썼으면 둘 다 남겨 클론 없이 한 답변과 섞이지 않게 한다.
+ */
+fun toCounterpart(
+    cloneId: Long?,
+    personaId: Long?,
+): String =
+    listOfNotNull(personaId?.let { "PERSONA:$it" }, cloneId?.let { "CLONE:$it" })
+        .joinToString("/")
+        .ifEmpty { "DEFAULT" }
+
+/** 이어받은 [history]에 다른 상대나 누구인지 모르는 답변이 있으면 그 말이 섞일 수 있다. 이런 답변은 통화가 이어받지 않는다. */
+fun isSoleCounterpart(
+    history: List<AiMessage>,
+    counterpart: String,
+): Boolean = history.none { it.role == ChatRole.ASSISTANT && it.counterpart != counterpart }
+
+/**
  * 통화가 이어받을 이력. 이번 통화와 같은 상대([cloneId])가 답한 질문만 오래된 순으로 남긴다.
  *
- * AI 답변은 넣지 않는다. 메시지에는 클론 ID만 있어 사용자 지정 페르소나나 삭제된 클론이 한 답변을 구분할 수 없고,
- * 다른 상대가 한 말을 이번 상대가 한 말처럼 이어받을 수 있다.
+ * AI 답변은 [counterpart]가 같을 때만 줄여서 넣는다. 다른 상대가 한 말을 이번 상대가 한 말처럼 이어받지 않게 한다.
  */
 fun toCallHistory(
     newestFirst: List<AiMessage>,
     cloneId: Long?,
+    counterpart: String,
 ): List<ChatTurn> =
-    toChatTurns(
-        newestFirst
-            .zipWithNext()
-            .filter { (answer, question) ->
-                answer.role == ChatRole.ASSISTANT && answer.cloneId == cloneId && question.role == ChatRole.USER
-            }.map { (_, question) -> question },
-    )
+    newestFirst
+        .zipWithNext()
+        .filter { (answer, question) ->
+            answer.role == ChatRole.ASSISTANT && answer.cloneId == cloneId && question.role == ChatRole.USER
+        }.reversed()
+        .flatMap { (answer, question) ->
+            listOfNotNull(
+                ChatTurn(role = ChatTurn.Role.USER, content = question.content.take(MAX_TURN_LENGTH)),
+                answer
+                    .takeIf { it.counterpart == counterpart }
+                    ?.let { ChatTurn(role = ChatTurn.Role.ASSISTANT, content = it.content.take(MAX_CALL_ANSWER_LENGTH)) },
+            )
+        }
 
 /**
  * SSE를 `done`까지 읽는다. `delta`를 이어 붙여 답변으로 삼고, `error` 이벤트는 [toException]으로 바꿔 던진다.

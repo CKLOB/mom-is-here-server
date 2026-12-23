@@ -1107,6 +1107,63 @@
           }
         }
       }
+    },
+    "/v1/call-summaries/{sid}": {
+      "get": {
+        "tags": [
+          "calls"
+        ],
+        "summary": "끝난 통화의 요약과 정한 일 가져오기",
+        "description": "통화 중이거나, 요약을 만드는 중이거나, 남기지 않은 통화면 404다. 이유는 구분하지 않는다.",
+        "operationId": "get_call_summary_v1_call_summaries__sid__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "sid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Sid"
+            }
+          },
+          {
+            "name": "x-user-id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "X-User-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallMemo"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1455,6 +1512,18 @@
             ],
             "default": null,
             "description": "사용자가 직접 만든 AI 페르소나. 있으면 해당 캐릭터로 말한다"
+          },
+          "lifeContext": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LifeContext"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "사용자 본인의 생활 정보. 채팅과 같은 모양이다. 없으면 쓰지 않는다"
           }
         },
         "required": [
@@ -1747,6 +1816,17 @@
             ],
             "default": null,
             "description": "사용자가 직접 만든 AI 페르소나. 있으면 해당 캐릭터로 답한다"
+          },
+          "lifeContext": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LifeContext"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "사용자 본인의 생활 정보. 통화와 같은 모양이다. 없으면 쓰지 않는다"
           }
         },
         "type": "object",
@@ -3865,6 +3945,307 @@
           "steps"
         ],
         "title": "FamilyRecipe"
+      },
+      "CallMemo": {
+        "properties": {
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "decisions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Decisions"
+          }
+        },
+        "type": "object",
+        "required": [
+          "summary",
+          "decisions"
+        ],
+        "title": "CallMemo",
+        "description": "통화 요약과 정한 일. 남길 것이 없으면(말이 없었거나 위급한 말이 있었으면) 비어 있다."
+      },
+      "LifeCall": {
+        "properties": {
+          "calledOn": {
+            "type": "string",
+            "format": "date",
+            "title": "Calledon",
+            "description": "통화한 날"
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Summary"
+          },
+          "decisions": {
+            "items": {
+              "type": "string",
+              "maxLength": 100
+            },
+            "type": "array",
+            "maxItems": 5,
+            "title": "Decisions",
+            "description": "통화에서 정한 일",
+            "default": []
+          }
+        },
+        "type": "object",
+        "required": [
+          "calledOn",
+          "summary"
+        ],
+        "title": "LifeCall",
+        "description": "지난 AI 통화의 요약. server가 저장을 켰을 때만 온다."
+      },
+      "LifeContext": {
+        "properties": {
+          "calendarConnected": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Calendarconnected",
+            "description": "캘린더 연동과 동의가 모두 켜졌는지. false면 연결을 안내한다"
+          },
+          "events": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/LifeEvent"
+                },
+                "type": "array",
+                "maxItems": 30
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Events",
+            "description": "오늘과 가까운 일정. 이른 것부터"
+          },
+          "tasks": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/LifeTask"
+                },
+                "type": "array",
+                "maxItems": 30
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tasks",
+            "description": "오늘 할 일과 루틴. 급한 것부터"
+          },
+          "shopping": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "maxLength": 100
+                },
+                "type": "array",
+                "maxItems": 50
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shopping",
+            "description": "살 것"
+          },
+          "pantry": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/LifePantryItem"
+                },
+                "type": "array",
+                "maxItems": 50
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pantry",
+            "description": "집에 있는 것"
+          },
+          "recipes": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "maxLength": 100
+                },
+                "type": "array",
+                "maxItems": 50
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recipes",
+            "description": "가족 레시피 제목. 내용은 familyId로 찾는다"
+          },
+          "weather": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LifeWeather"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "설정한 지역의 오늘 날씨"
+          },
+          "recentCalls": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/LifeCall"
+                },
+                "type": "array",
+                "maxItems": 5
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recentcalls",
+            "description": "지난 AI 통화 요약. 최근 것부터"
+          }
+        },
+        "type": "object",
+        "title": "LifeContext",
+        "description": "요청한 회원 본인의 생활 정보. 목록이 null이면 확인하지 못한 것, 비어 있으면 없는 것이다."
+      },
+      "LifeEvent": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 100,
+            "title": "Title",
+            "description": "일정 제목"
+          },
+          "start": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Start",
+            "description": "시작 시각 (시간대 포함)"
+          },
+          "end": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End",
+            "description": "종료 시각"
+          }
+        },
+        "type": "object",
+        "required": [
+          "title",
+          "start"
+        ],
+        "title": "LifeEvent"
+      },
+      "LifePantryItem": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 100,
+            "title": "Name",
+            "description": "집에 있는 재료나 물품"
+          },
+          "expiresOn": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expireson",
+            "description": "유통기한"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "LifePantryItem"
+      },
+      "LifeTask": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 100,
+            "title": "Title",
+            "description": "할 일이나 루틴 이름"
+          },
+          "dueOn": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dueon",
+            "description": "다음 예정일. 지났으면 밀린 일이다"
+          },
+          "doneToday": {
+            "type": "boolean",
+            "title": "Donetoday",
+            "description": "오늘 이미 했는지",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "title"
+        ],
+        "title": "LifeTask"
+      },
+      "LifeWeather": {
+        "properties": {
+          "summary": {
+            "type": "string",
+            "maxLength": 100,
+            "title": "Summary",
+            "description": "날씨 요약 (예: 흐리고 비)"
+          },
+          "temperature": {
+            "type": "number",
+            "title": "Temperature",
+            "description": "기온(℃)"
+          }
+        },
+        "type": "object",
+        "required": [
+          "summary",
+          "temperature"
+        ],
+        "title": "LifeWeather"
       }
     },
     "securitySchemes": {
