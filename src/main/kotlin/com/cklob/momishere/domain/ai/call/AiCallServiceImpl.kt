@@ -12,7 +12,9 @@ import com.cklob.momishere.domain.ai.context.LifeContextService
 import com.cklob.momishere.domain.ai.memory.MemoryService
 import com.cklob.momishere.domain.ai.persona.AiPersonaIdReqDto
 import com.cklob.momishere.domain.ai.persona.AiPersonaService
+import com.cklob.momishere.domain.ai.voice.DefaultVoiceProperties
 import com.cklob.momishere.domain.ai.voiceclone.VoiceCloneService
+import com.cklob.momishere.domain.ai.voiceclone.VoiceSource
 import com.cklob.momishere.domain.auth.MemberService
 import com.cklob.momishere.domain.checkincall.CheckInCallService
 import com.cklob.momishere.domain.connect.ConnectService
@@ -21,6 +23,7 @@ import com.cklob.momishere.domain.routine.RoutineResDto
 import com.cklob.momishere.domain.routine.RoutineService
 import com.cklob.momishere.global.ai.AiServiceProperties
 import com.cklob.momishere.global.ai.CallTicketIssuer
+import com.cklob.momishere.global.ai.CallVoice
 import com.cklob.momishere.global.ai.client.models.CallContext
 import com.cklob.momishere.global.ai.client.models.ChatTurn
 import com.cklob.momishere.global.exception.ExpectedException
@@ -52,6 +55,7 @@ class AiCallServiceImpl(
     private val callTicketIssuer: CallTicketIssuer,
     private val properties: AiServiceProperties,
     private val transactionTemplate: TransactionTemplate,
+    private val defaultVoices: DefaultVoiceProperties,
 ) : AiCallService {
     private val log = LoggerFactory.getLogger(javaClass)
 
@@ -92,7 +96,11 @@ class AiCallServiceImpl(
                 history = findHistory(reqDto.memberId, usableCloneId, reqDto.personaId),
                 lifeContext = lifeContextService.build(reqDto.memberId, usableCloneId),
             )
-        val voiceId = reqDto.voiceOwnerId?.let { voiceCloneService.findCallVoiceId(reqDto.memberId, it) }
+        val voice =
+            reqDto.voiceOwnerId
+                ?.let { voiceCloneService.findCallVoiceId(reqDto.memberId, it) }
+                ?.let { CallVoice(it, VoiceSource.CLONED) }
+                ?: customPersona?.voiceKey?.let(::findDefaultVoice)
         val language = memberService.findLanguage(reqDto.memberId)
         // 통화에서 들은 사실은 통화 요약과 함께 가져오므로 요약을 남기는 통화에서만 기억한다.
         val remember = callMemoService.isEnabled() && memoryService.isActive(reqDto.memberId)
@@ -118,7 +126,7 @@ class AiCallServiceImpl(
                             callSessionId = savedId.toString(),
                             context = context,
                             persona = persona.toTicketPersona(),
-                            voiceId = voiceId,
+                            voice = voice,
                             language = language,
                             checkIn = reqDto.checkInCallId != null,
                             keepMemo = callMemoService.open(savedId, reqDto.memberId, usableCloneId),
@@ -131,7 +139,7 @@ class AiCallServiceImpl(
             call.id,
             call.setupLatencyMs,
             profile.isNotEmpty(),
-            voiceId != null,
+            voice?.source,
         )
         return AiCallStartResDto(
             callId = requireNotNull(call.id),
@@ -144,7 +152,18 @@ class AiCallServiceImpl(
             ticket = issued.ticket,
             ticketExpiresAt = issued.expiresAt,
             context = issued.context,
+            voiceSource = voice?.source ?: VoiceSource.DEFAULT,
         )
+    }
+
+    // 설정에 회원이 등록한 음색이 섞이면 합성 음성 안내 없이 그 목소리로 말하게 된다. 그 음성은 쓰지 않는다.
+    private fun findDefaultVoice(key: String): CallVoice? {
+        val option = defaultVoices.find(key) ?: return null
+        if (voiceCloneService.isRegisteredVoice(option.voiceId)) {
+            log.error("Default voice is a registered voice, ignoring key={}", key)
+            return null
+        }
+        return CallVoice(option.voiceId, VoiceSource.DEFAULT)
     }
 
     // 이력은 있으면 좋은 정보라 조회가 실패해도 이력 없이 통화를 시작한다. 대화 내용이 로그에 남지 않게 예외 종류만 적는다.

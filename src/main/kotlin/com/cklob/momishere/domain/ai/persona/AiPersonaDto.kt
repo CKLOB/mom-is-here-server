@@ -1,6 +1,7 @@
 package com.cklob.momishere.domain.ai.persona
 
 import com.cklob.momishere.domain.ai.AiStyle
+import com.cklob.momishere.domain.ai.voice.DefaultVoiceProperties
 import com.cklob.momishere.global.ai.client.models.CustomPersona
 import io.swagger.v3.oas.annotations.media.Schema
 import jakarta.validation.constraints.NotBlank
@@ -21,6 +22,8 @@ data class CreateAiPersonaBodyReqDto(
     val traits: String? = null,
     @Schema(description = "기본 말투 프리셋입니다. 선택이며, 설정하면 채팅·통화 시 이 말투를 우선 사용합니다.")
     val tonePreset: AiStyle? = null,
+    @Schema(description = "통화에 쓸 기본 목소리 키입니다. GET /v1/ai-voice/defaults의 key입니다. 생략하면 기본 음성이고, 목록에 없으면 400입니다.")
+    val voiceKey: String? = null,
 ) {
     fun toServiceReqDto(memberId: Long) =
         CreateAiPersonaReqDto(
@@ -29,6 +32,7 @@ data class CreateAiPersonaBodyReqDto(
             relationLabel = relationLabel,
             traits = traits,
             tonePreset = tonePreset,
+            voiceKey = voiceKey,
         )
 }
 
@@ -44,6 +48,12 @@ data class UpdateAiPersonaBodyReqDto(
     val traits: String? = null,
     @Schema(description = "변경할 말투 프리셋입니다. 생략하면 유지합니다.")
     val tonePreset: AiStyle? = null,
+    @Schema(
+        description =
+            "변경할 목소리 키입니다. 생략하면 유지하고, 빈 문자열(\"\")을 보내면 기본 음성으로 되돌립니다. 목록에 없으면 400입니다. " +
+                "관계를 엄마 쪽에서 아빠 쪽으로(또는 반대로) 바꾸면서 생략하면 어울리지 않는 목소리는 기본 음성으로 돌아갑니다.",
+    )
+    val voiceKey: String? = null,
 ) {
     fun toServiceReqDto(
         memberId: Long,
@@ -55,6 +65,7 @@ data class UpdateAiPersonaBodyReqDto(
         relationLabel = relationLabel,
         traits = traits,
         tonePreset = tonePreset,
+        voiceKey = voiceKey,
     )
 }
 
@@ -64,6 +75,7 @@ data class CreateAiPersonaReqDto(
     val relationLabel: String,
     val traits: String? = null,
     val tonePreset: AiStyle? = null,
+    val voiceKey: String? = null,
 )
 
 data class UpdateAiPersonaReqDto(
@@ -73,6 +85,7 @@ data class UpdateAiPersonaReqDto(
     val relationLabel: String? = null,
     val traits: String? = null,
     val tonePreset: AiStyle? = null,
+    val voiceKey: String? = null,
 )
 
 data class AiPersonaIdReqDto(
@@ -105,6 +118,8 @@ data class AiPersonaResDto(
     val relationLabel: String,
     val traits: String?,
     val tonePreset: AiStyle?,
+    @Schema(description = "고른 목소리 키입니다. 고르지 않았거나 더는 제공하지 않는 목소리면 null이고 기본 음성으로 통화합니다.")
+    val voiceKey: String? = null,
     val hasPhoto: Boolean,
     val createdAt: Instant,
     val updatedAt: Instant,
@@ -129,6 +144,7 @@ data class AiPersonaPromptData(
     val relationLabel: String,
     val traits: String?,
     val tonePreset: AiStyle?,
+    val voiceKey: String? = null,
 ) {
     fun toCustomPersona(): CustomPersona =
         CustomPersona(
@@ -138,13 +154,14 @@ data class AiPersonaPromptData(
         )
 }
 
-fun AiPersona.toResDto() =
+fun AiPersona.toResDto(voices: DefaultVoiceProperties) =
     AiPersonaResDto(
         id = requireNotNull(id),
         name = name,
         relationLabel = relationLabel,
         traits = traits,
         tonePreset = tonePreset,
+        voiceKey = voiceKey?.takeIf { voices.find(it) != null },
         hasPhoto = hasPhoto,
         createdAt = createdAt,
         updatedAt = updatedAt,

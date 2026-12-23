@@ -18,6 +18,9 @@ interface VoiceCloneService {
         ownerId: Long,
     ): String?
 
+    /** 회원이 등록했거나 삭제를 기다리는 음색의 공급자 ID인지. 기본 목소리 설정에 잘못 넣은 음색을 거르는 데 쓴다. */
+    fun isRegisteredVoice(providerVoiceId: String): Boolean
+
     /** 음색이 없거나 동의가 철회됐으면 기본 음성으로 합성한다. */
     fun synthesize(reqDto: SynthesizeClonedSpeechReqDto): SynthesizedSpeechResDto
 }

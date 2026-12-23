@@ -26,6 +26,9 @@ class AiPersona(
     @Enumerated(EnumType.STRING)
     @Column(length = 20)
     var tonePreset: AiStyle? = null,
+    /** 고른 기본 목소리의 키(DefaultVoiceOption.key). 고르지 않았으면 null이다. */
+    @Column(length = 40)
+    var voiceKey: String? = null,
     @Column(nullable = false)
     var hasPhoto: Boolean = false,
     @Column(nullable = false)
@@ -42,12 +45,14 @@ class AiPersona(
         traits: String?,
         traitsProvided: Boolean,
         tonePreset: AiStyle?,
+        voiceKey: String?,
         now: Instant = Instant.now(),
     ) {
         if (name != null) this.name = name
         if (relationLabel != null) this.relationLabel = relationLabel
         if (traitsProvided) this.traits = traits
         if (tonePreset != null) this.tonePreset = tonePreset
+        this.voiceKey = voiceKey
         this.updatedAt = now
     }
 

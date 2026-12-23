@@ -41,6 +41,7 @@ class VoiceCloneServiceImplTest {
             when (it.method.name) {
                 "save" -> it.getArgument<VoiceDeletion>(0).also(pending::add)
                 "delete" -> null.also { _ -> pending.remove(it.getArgument(0)) }
+                "existsByProviderVoiceId" -> pending.any { row -> row.providerVoiceId == it.getArgument(0) }
                 else -> null
             }
         }
@@ -71,6 +72,14 @@ class VoiceCloneServiceImplTest {
         verify(voiceCloneRepository).delete(voiceClone)
         verify(aiVoiceCloneClient).deleteVoice("voice_abc")
         assertEquals(emptySet(), pending)
+    }
+
+    @Test
+    fun `등록했거나 삭제를 기다리는 음색만 회원의 음색으로 본다`() {
+        given(voiceCloneRepository.existsByProviderVoiceId("registered")).willReturn(true)
+        pending += VoiceDeletion(providerVoiceId = "revoked")
+
+        assertEquals(listOf(true, true, false), listOf("registered", "revoked", "default").map(service::isRegisteredVoice))
     }
 
     @Test
