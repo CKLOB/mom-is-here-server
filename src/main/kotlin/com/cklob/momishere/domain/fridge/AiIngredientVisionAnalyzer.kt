@@ -3,6 +3,7 @@ package com.cklob.momishere.domain.fridge
 import com.cklob.momishere.domain.auth.MemberLanguage
 import com.cklob.momishere.global.ai.AiServiceClient
 import com.cklob.momishere.global.ai.client.models.FridgeResponse
+import com.cklob.momishere.global.ai.client.models.IngredientCandidate
 import com.cklob.momishere.global.exception.ExpectedException
 import org.slf4j.LoggerFactory
 import org.springframework.core.io.ByteArrayResource
@@ -15,7 +16,7 @@ import org.springframework.util.LinkedMultiValueMap
 /**
  * 사진을 AI 서비스 `/v1/fridge`로 보내 재료 후보를 받는다 (docs/adr/0015).
  * 사진은 메모리 바이트로만 전송하고 디스크에 남기지 않는다 (docs/adr/0005).
- * AI 서비스가 실패하면 빈 목록을 돌려준다. 사용자가 재료를 직접 입력할 수 있다.
+ * AI 서비스가 실패하면 null을 돌려준다. 사용자가 재료를 직접 입력할 수 있다.
  */
 @Component
 class AiIngredientVisionAnalyzer(
@@ -27,7 +28,7 @@ class AiIngredientVisionAnalyzer(
         memberId: Long,
         image: ByteArray,
         language: MemberLanguage,
-    ): List<String> {
+    ): List<IngredientCandidate>? {
         val ext = imageExtension(image)
         val filePart =
             HttpEntity(
@@ -52,11 +53,9 @@ class AiIngredientVisionAnalyzer(
                         .retrieve()
                         .body(FridgeResponse::class.java)
                 }?.ingredients
-                ?.map { it.name }
-                ?: emptyList()
         } catch (e: ExpectedException) {
             log.warn("Fridge recognition skipped: {}", e.message)
-            emptyList()
+            null
         }
     }
 }

@@ -16,6 +16,10 @@ interface ShoppingService {
         reqDto: UpdateShoppingItemReqDto,
     ): ShoppingItemResDto
 
+    /**
+     * 샀다고 표시하면 구매를 기록하고 식재료는 보유 물품으로 옮긴다. 같은 이름이 있으면 확인 시각만 새로 고친다.
+     * 하루 안에 풀면 구매 기록과 그때 생긴 보유 물품을 되돌리고, 그 뒤에 풀면 둘 다 남긴다.
+     */
     fun setChecked(
         memberId: Long,
         itemId: Long,
@@ -35,6 +39,7 @@ interface ShoppingService {
 
     fun listOwnedItems(memberId: Long): List<OwnedItemResDto>
 
+    /** 같은 이름이 있으면 새로 만들지 않고 보낸 값만 바꾼다. */
     fun addOwnedItem(
         memberId: Long,
         reqDto: CreateOwnedItemReqDto,

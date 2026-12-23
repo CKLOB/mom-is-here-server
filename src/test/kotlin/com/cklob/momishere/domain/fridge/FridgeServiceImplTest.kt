@@ -6,19 +6,33 @@ import com.cklob.momishere.domain.knowhow.family.FamilyRecipeService
 import com.cklob.momishere.global.InMemoryTransactionManager
 import com.cklob.momishere.global.TxState
 import com.cklob.momishere.global.ai.AiServiceClient
+import com.cklob.momishere.global.ai.client.models.Dish
+import com.cklob.momishere.global.ai.client.models.IngredientCandidate
 import com.cklob.momishere.global.ai.client.models.RecipeResponse
 import com.cklob.momishere.global.currentTxState
+import com.cklob.momishere.global.exception.ExpectedException
 import com.cklob.momishere.global.transactionalProxy
 import org.mockito.BDDMockito.given
 import org.mockito.Mockito.mock
+import org.springframework.http.HttpStatus
 import org.springframework.transaction.support.TransactionTemplate
+import java.math.BigDecimal
+import java.util.Optional
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 
 class FridgeServiceImplTest {
     private val calls = mutableListOf<Pair<String, TxState>>()
-    private var onAnalyze: () -> List<String> = { listOf("두부", "대파") }
+    private var onAnalyze: () -> List<IngredientCandidate>? = {
+        listOf(
+            IngredientCandidate("두부", BigDecimal("0.5"), "모", uncertain = true),
+            IngredientCandidate("대파", null, null, uncertain = false),
+        )
+    }
+    private var dishes = emptyList<Dish>()
+    private var saved = emptyList<FridgeScanIngredient>()
 
     private val transactionManager = InMemoryTransactionManager()
     private val service: FridgeService =
@@ -26,13 +40,24 @@ class FridgeServiceImplTest {
             FridgeServiceImpl(
                 fridgeScanRepository =
                     mock(FridgeScanRepository::class.java) {
-                        calls += "saveScan" to currentTxState()
-                        FridgeScan(memberId = MEMBER_ID, id = 5L)
+                        if (it.method.name == "findById") {
+                            Optional.of(FridgeScan(memberId = MEMBER_ID, id = 5L))
+                        } else {
+                            calls += "saveScan" to currentTxState()
+                            FridgeScan(memberId = MEMBER_ID, recognitionFailed = it.getArgument<FridgeScan>(0).recognitionFailed, id = 5L)
+                        }
                     },
                 fridgeScanIngredientRepository =
                     mock(FridgeScanIngredientRepository::class.java) { invocation ->
-                        calls += "saveIngredients" to currentTxState()
-                        invocation.getArgument<Any>(0)
+                        when (invocation.method.name) {
+                            "findAllByScanId" -> saved
+                            "saveAll" -> {
+                                calls += "saveIngredients" to currentTxState()
+                                saved = invocation.getArgument(0)
+                                saved
+                            }
+                            else -> null
+                        }
                     },
                 visionAnalyzer =
                     mock(IngredientVisionAnalyzer::class.java) {
@@ -47,7 +72,7 @@ class FridgeServiceImplTest {
                 aiServiceClient =
                     mock(AiServiceClient::class.java) {
                         calls += "ai" to currentTxState()
-                        RecipeResponse(dishes = emptyList())
+                        RecipeResponse(dishes = dishes)
                     },
                 transactionTemplate = TransactionTemplate(transactionManager),
             ),
@@ -80,6 +105,53 @@ class FridgeServiceImplTest {
         service.recommend(MEMBER_ID, listOf("두부"))
 
         assertEquals(listOf("ai" to TxState.NONE), calls)
+    }
+
+    @Test
+    fun `AI가 준 분량과 불확실 표시를 내려주고 사용자가 확인하면 불확실 표시만 푼다`() {
+        val scan = service.createScan(MEMBER_ID, byteArrayOf(1))
+
+        assertEquals(FridgeCandidateResDto("두부", BigDecimal("0.5"), "모", uncertain = true), scan.candidates.first())
+        assertFalse(scan.recognitionFailed)
+
+        val confirmed = service.updateScanIngredients(MEMBER_ID, 5L, listOf("두부", "계란"))
+
+        assertEquals(
+            listOf(FridgeCandidateResDto("두부", BigDecimal("0.5"), "모"), FridgeCandidateResDto("계란")),
+            confirmed.candidates,
+        )
+    }
+
+    @Test
+    fun `인식 실패와 재료가 보이지 않는 사진을 구분한다`() {
+        onAnalyze = { null }
+        val failed = service.createScan(MEMBER_ID, byteArrayOf(1))
+        onAnalyze = { emptyList() }
+        val empty = service.createScan(MEMBER_ID, byteArrayOf(1))
+
+        assertEquals(listOf(true, false), listOf(failed.recognitionFailed, empty.recognitionFailed))
+        assertEquals(emptyList(), failed.ingredients + empty.ingredients)
+    }
+
+    @Test
+    fun `최근에 추천한 요리는 띄어쓰기가 달라도 뺀다`() {
+        dishes =
+            listOf("김치 볶음밥", "두부 조림").map { Dish(it, Dish.Source.COMMON, emptyList(), emptyList(), listOf("볶는다")) }
+
+        val result = service.recommend(MEMBER_ID, listOf("김치"), excludeTitles = listOf("김치볶음밥"))
+
+        assertEquals(listOf("두부 조림"), result.map { it.title })
+    }
+
+    @Test
+    fun `빈 재료 이름이나 너무 긴 이름이면 AI를 부르지 않고 400이다`() {
+        listOf(
+            { service.recommend(MEMBER_ID, listOf("두부", " ")) },
+            { service.recommend(MEMBER_ID, listOf("두부"), excludeTitles = listOf("가".repeat(201))) },
+        ).forEach {
+            assertEquals(HttpStatus.BAD_REQUEST, assertFailsWith<ExpectedException> { it() }.status)
+        }
+        assertEquals(emptyList(), calls)
     }
 
     private companion object {
