@@ -49,23 +49,41 @@ interface PatternService {
         activityKeys: Collection<String>,
     ): Map<String, PatternResDto>
 
-    /** 완료로 치지 않고 다음 예정일만 뒤로 미룬다. 이미 밀린 예정일은 지금부터 센다. */
+    /** 완료로 치지 않고 다음 예정일만 뒤로 미룬다. 이미 밀린 예정일은 지금부터 센다. 분석을 켠 회원이면 미룬 기록을 남긴다. */
     fun postpone(
         memberId: Long,
         activityKey: String,
         days: Int,
     ): PatternResDto
 
-    /** activityKey를 더는 쓰지 않을 때(예: 루틴 삭제) 추정 상태를 지운다. */
+    /** 다음 예정일을 [days]일 앞당긴다. 예정일이 없으면 그대로 둔다. */
+    fun advance(
+        memberId: Long,
+        activityKey: String,
+        days: Int,
+    ): PatternResDto
+
+    /** activityKey를 더는 쓰지 않을 때(예: 루틴 삭제) 추정 상태와 미룬 기록을 지운다. */
     fun deletePattern(
         memberId: Long,
         activityKey: String,
     )
 
-    /** 두 시각 사이의 완료 기록마다 activityKey를 하나씩 돌려준다. */
-    fun listCompletedKeys(
+    /** 두 시각 사이의 완료 기록을 돌려준다. */
+    fun listCompletions(
         memberId: Long,
         from: Instant,
         to: Instant,
-    ): List<String>
+    ): List<CompletedActivity>
+
+    /** 기록으로 생활 패턴을 분석할지 정한다. 끄면 분석에만 쓰던 미룬 기록을 지운다. */
+    fun setAnalysisEnabled(
+        memberId: Long,
+        enabled: Boolean,
+    )
 }
+
+data class CompletedActivity(
+    val activityKey: String,
+    val completedAt: Instant,
+)

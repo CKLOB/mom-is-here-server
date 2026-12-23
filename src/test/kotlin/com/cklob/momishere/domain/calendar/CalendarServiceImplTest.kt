@@ -390,6 +390,25 @@ class CalendarServiceImplTest {
     }
 
     @Test
+    fun `일정 시작 시각은 연동과 동의가 모두 있을 때만 읽는다`() {
+        val from = Instant.parse("2026-12-17T15:00:00Z")
+        val to = Instant.parse("2026-12-19T15:00:00Z")
+        given(eventRepository.findStartTimes(1L, from, to)).willReturn(listOf(from))
+
+        given(settingRepository.findByMemberId(1L)).willReturn(CalendarSyncSetting(memberId = 1L, enabled = false))
+        given(consentService.isAgreed(1L, ConsentType.CALENDAR_INTEGRATION)).willReturn(true)
+        assertNull(service.findEventStartTimes(1L, from, to))
+
+        given(settingRepository.findByMemberId(1L)).willReturn(CalendarSyncSetting(memberId = 1L, enabled = true))
+        given(consentService.isAgreed(1L, ConsentType.CALENDAR_INTEGRATION)).willReturn(false)
+        assertNull(service.findEventStartTimes(1L, from, to))
+        verify(eventRepository, never()).findStartTimes(1L, from, to)
+
+        given(consentService.isAgreed(1L, ConsentType.CALENDAR_INTEGRATION)).willReturn(true)
+        assertEquals(listOf(from), service.findEventStartTimes(1L, from, to))
+    }
+
+    @Test
     fun `오늘 조회는 트랜잭션 없이 날씨 제공자를 부른다`() {
         val txStates = mutableListOf<TxState>()
         given(settingRepository.findByMemberId(1L)).willReturn(CalendarSyncSetting(memberId = 1L, regionCode = "11"))
