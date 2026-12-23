@@ -38,14 +38,18 @@ interface FamilyRecipeService {
         recipeId: Long,
     )
 
+    /** [version]은 승인하는 사람이 본 내용의 버전이다. 지금 내용과 다르면 409다. 보내지 않는 옛 앱은 확인 없이 승인한다. */
     fun approve(
         memberId: Long,
         recipeId: Long,
+        version: Int? = null,
     ): FamilyRecipeResDto
 
+    /** [version]은 [approve]와 같다. */
     fun reject(
         memberId: Long,
         recipeId: Long,
+        version: Int? = null,
     ): FamilyRecipeResDto
 
     /** 추천용. 본인과 연결된 가족의 승인된 레시피 중 보유 재료가 많이 들어간 것부터 돌려준다. */

@@ -1,6 +1,7 @@
 package com.cklob.momishere.domain.knowhow.family
 
 import io.swagger.v3.oas.annotations.Operation
+import io.swagger.v3.oas.annotations.Parameter
 import io.swagger.v3.oas.annotations.tags.Tag
 import jakarta.validation.Valid
 import org.springdoc.core.annotations.ParameterObject
@@ -14,6 +15,7 @@ import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.PutMapping
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestMapping
+import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.ResponseStatus
 import org.springframework.web.bind.annotation.RestController
 
@@ -69,17 +71,23 @@ class FamilyRecipeController(
         @PathVariable recipeId: Long,
     ) = familyRecipeService.delete(memberId, recipeId)
 
-    @Operation(summary = "승인", description = "작성자와 연결된 가족만 승인할 수 있습니다. 본인 글은 승인할 수 없습니다.")
+    @Operation(summary = "승인", description = "작성자와 연결된 가족만 승인할 수 있습니다. 본인 글은 승인할 수 없습니다. 보낸 version이 지금 내용과 다르면 409입니다.")
     @PostMapping("/{recipeId}/approve")
     fun approve(
         @AuthenticationPrincipal memberId: Long,
         @PathVariable recipeId: Long,
-    ): FamilyRecipeResDto = familyRecipeService.approve(memberId, recipeId)
+        @Parameter(description = VERSION_DESCRIPTION) @RequestParam(required = false) version: Int?,
+    ): FamilyRecipeResDto = familyRecipeService.approve(memberId, recipeId, version)
 
-    @Operation(summary = "거절", description = "거절된 레시피는 추천에 쓰이지 않습니다.")
+    @Operation(summary = "거절", description = "거절된 레시피는 추천에 쓰이지 않습니다. 보낸 version이 지금 내용과 다르면 409입니다.")
     @PostMapping("/{recipeId}/reject")
     fun reject(
         @AuthenticationPrincipal memberId: Long,
         @PathVariable recipeId: Long,
-    ): FamilyRecipeResDto = familyRecipeService.reject(memberId, recipeId)
+        @Parameter(description = VERSION_DESCRIPTION) @RequestParam(required = false) version: Int?,
+    ): FamilyRecipeResDto = familyRecipeService.reject(memberId, recipeId, version)
+
+    private companion object {
+        const val VERSION_DESCRIPTION = "화면에 보여준 레시피의 version입니다. 비우면 확인하지 않습니다."
+    }
 }

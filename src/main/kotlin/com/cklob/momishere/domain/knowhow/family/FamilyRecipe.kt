@@ -36,6 +36,9 @@ class FamilyRecipe(
     /** 조리 시간(분). 적지 않았으면 null이다. */
     @Column
     var cookMinutes: Int? = null,
+    /** 내용 버전. 고칠 때마다 1씩 오른다. 승인하는 사람이 본 내용과 같은지 확인한다. */
+    @Column(nullable = false)
+    var version: Int = 1,
     @Column(nullable = false)
     val createdAt: Instant = Instant.now(),
     @Id

@@ -182,6 +182,31 @@ class FamilyRecipeServiceImplTest {
     }
 
     @Test
+    fun `승인하는 사람이 본 뒤 고친 레시피는 승인하거나 거절할 수 없다`() {
+        connect(2L, 1L to RelationType.PARENT)
+        stubContent()
+        val recipe = recipe()
+        given(recipes.findLockedById(7L)).willReturn(recipe)
+
+        assertEquals(2, service.update(1L, 7L, edited).version)
+
+        assertEquals(HttpStatus.CONFLICT, assertFailsWith<ExpectedException> { service.approve(2L, 7L, 1) }.status)
+        assertEquals(HttpStatus.CONFLICT, assertFailsWith<ExpectedException> { service.reject(2L, 7L, 1) }.status)
+        assertEquals(ApprovalStatus.PENDING, recipe.status)
+        verifyNoInteractions(indexService, notificationService)
+
+        assertEquals(ApprovalStatus.APPROVED, service.approve(2L, 7L, 2).status)
+    }
+
+    @Test
+    fun `버전을 보내지 않는 옛 앱도 그대로 승인할 수 있다`() {
+        connect(2L, 1L to RelationType.PARENT)
+        given(recipes.findLockedById(7L)).willReturn(recipe().apply { version = 5 })
+
+        assertEquals(ApprovalStatus.APPROVED, service.approve(2L, 7L).status)
+    }
+
+    @Test
     fun `바뀐 내용이 없으면 승인을 유지하고, 승인 대기 중에 고치면 다시 알리지 않는다`() {
         stubContent()
         val approved = approvedRecipe()

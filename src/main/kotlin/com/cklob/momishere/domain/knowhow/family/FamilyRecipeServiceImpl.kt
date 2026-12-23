@@ -65,7 +65,8 @@ class FamilyRecipeServiceImpl(
                 recipe.status = ApprovalStatus.PENDING
                 recipe.reviewedByMemberId = null
                 recipe.reviewedAt = null
-                val updated = after.copy(status = recipe.status, reviewedByMemberId = null)
+                recipe.version += 1
+                val updated = after.copy(status = recipe.status, reviewedByMemberId = null, version = recipe.version)
                 // 이미 승인을 기다리던 글은 등록할 때 알렸다
                 updated to (if (wasPending) emptyList() else requestApproval(memberId, updated, ::recipeEditedMessage))
             }
@@ -191,13 +192,21 @@ class FamilyRecipeServiceImpl(
     override fun approve(
         memberId: Long,
         recipeId: Long,
-    ): FamilyRecipeResDto = transactionTemplate.saveThenPush(notificationService) { review(memberId, recipeId, ApprovalStatus.APPROVED) }
+        version: Int?,
+    ): FamilyRecipeResDto =
+        transactionTemplate.saveThenPush(notificationService) {
+            review(memberId, recipeId, version, ApprovalStatus.APPROVED)
+        }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     override fun reject(
         memberId: Long,
         recipeId: Long,
-    ): FamilyRecipeResDto = transactionTemplate.saveThenPush(notificationService) { review(memberId, recipeId, ApprovalStatus.REJECTED) }
+        version: Int?,
+    ): FamilyRecipeResDto =
+        transactionTemplate.saveThenPush(notificationService) {
+            review(memberId, recipeId, version, ApprovalStatus.REJECTED)
+        }
 
     override fun findApprovedFor(reqDto: FindApprovedFamilyRecipesReqDto): List<FamilyRecipeResDto> {
         val approved =
@@ -208,11 +217,15 @@ class FamilyRecipeServiceImpl(
     private fun review(
         memberId: Long,
         recipeId: Long,
+        version: Int?,
         decision: ApprovalStatus,
     ): Pair<FamilyRecipeResDto, List<PushMessage>> {
         val recipe = familyRecipeRepository.findLockedById(recipeId) ?: throw notFound()
         val connections = familyConnections(memberId)
         requireReviewable(memberId, recipe.authorMemberId, connections.map { it.counterpartMemberId }, recipe.status)
+        if (version != null && version != recipe.version) {
+            throw ExpectedException("그사이 레시피가 바뀌었습니다. 내용을 다시 확인해 주세요.", HttpStatus.CONFLICT)
+        }
         val parentMemberId = connections.first { it.counterpartMemberId == recipe.authorMemberId }.parentMemberId
         applyReview(recipe, memberId, decision, parentMemberId)
         val push =
