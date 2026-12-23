@@ -59,6 +59,7 @@ class NotificationServiceImpl(
         setting.quietHoursEnd = reqDto.quietHoursEnd
         reqDto.careEnabled?.let { setting.careEnabled = it }
         reqDto.familyEnabled?.let { setting.familyEnabled = it }
+        reqDto.eventReminderEnabled?.let { setting.eventReminderEnabled = it }
         setting.updatedAt = Instant.now()
         return notificationSettingRepository.save(setting).toResDto()
     }
@@ -195,6 +196,35 @@ class NotificationServiceImpl(
     ): Boolean {
         val setting = notificationSettingRepository.findByMemberId(memberId) ?: NotificationSetting(memberId = memberId)
         return setting.enabled && !isPushSuppressed(memberId, setting, NotificationKind.CARE, now)
+    }
+
+    override fun canSendEventReminder(
+        memberId: Long,
+        dedupKey: String,
+        now: Instant,
+    ): Boolean {
+        val setting = notificationSettingRepository.findByMemberId(memberId) ?: NotificationSetting(memberId = memberId)
+        if (!setting.enabled || !setting.eventReminderEnabled) return false
+        if (isPushSuppressed(memberId, setting, NotificationKind.CARE, now)) return false
+        if (sentNotificationRepository.existsByMemberIdAndDedupKey(memberId, dedupKey)) return false
+        val startOfToday = now.atZone(ZoneId.systemDefault()).truncatedTo(ChronoUnit.DAYS).toInstant()
+        return sentNotificationRepository.countByMemberIdAndSentAtAfter(memberId, startOfToday) < dailyLimitFor(setting.intensity)
+    }
+
+    @Transactional
+    override fun saveEventReminder(
+        memberId: Long,
+        dedupKey: String,
+        title: String,
+        body: String,
+        now: Instant,
+    ): PushMessage? {
+        if (!canSendEventReminder(memberId, dedupKey, now)) return null
+        sentNotificationRepository.save(SentNotification(memberId = memberId, dedupKey = dedupKey, sentAt = now))
+        return saveHistory(
+            notificationSettingRepository.findByMemberId(memberId),
+            NotificationHistory(memberId = memberId, kind = NotificationKind.CARE, title = title, body = body, createdAt = now),
+        )
     }
 
     override fun isPaused(

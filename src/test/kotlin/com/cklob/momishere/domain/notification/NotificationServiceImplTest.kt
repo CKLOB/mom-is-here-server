@@ -593,6 +593,58 @@ class NotificationServiceImplTest {
     }
 
     @Test
+    fun `일정 알림은 기본으로 켜져 있고 보낸 값으로만 바꾼다`() {
+        val existing = NotificationSetting(memberId = 1L, id = 10L)
+        given(settingRepository.findByMemberId(1L)).willReturn(existing)
+        given(settingRepository.save(existing)).willReturn(existing)
+        val req = UpdateNotificationSettingReqDto(enabled = true, intensity = NotificationIntensity.MEDIUM)
+
+        assertTrue(service.updateSetting(1L, req).eventReminderEnabled)
+        assertFalse(service.updateSetting(1L, req.copy(eventReminderEnabled = false)).eventReminderEnabled)
+        assertFalse(service.updateSetting(1L, req).eventReminderEnabled)
+    }
+
+    @Test
+    fun `일정 알림은 하루 한도에 세도록 기록하고 이력과 푸시를 만든다`() {
+        givenNaggingTarget(awakeSetting(memberId = 1L))
+        val now = Instant.now()
+
+        val push = service.saveEventReminder(1L, "EVENT:5:1", "엄빠", "14:00에 '치과' 일정이 있어요.", now)
+
+        assertEquals(PushMessage(mapOf("t" to Platform.IOS), "엄빠", "14:00에 '치과' 일정이 있어요.", mapOf("notificationId" to "77")), push)
+        val sent = ArgumentCaptor.forClass(SentNotification::class.java)
+        verify(sentRepository).save(captureSent(sent))
+        assertEquals(listOf(1L, "EVENT:5:1", now), listOf(sent.value.memberId, sent.value.dedupKey, sent.value.sentAt))
+        verify(historyRepository).save(anyHistory())
+    }
+
+    @Test
+    fun `끄거나 쉬는 중이거나 이미 보냈거나 하루 한도에 닿으면 일정 알림을 기록도 하지 않는다`() {
+        val now = Instant.now()
+        val blocks =
+            listOf<(NotificationSetting) -> Unit>(
+                { it.enabled = false },
+                { it.careEnabled = false },
+                { it.eventReminderEnabled = false },
+                { it.snoozeUntil = now.plusSeconds(60) },
+                {
+                    it.quietHoursStart = LocalTime.MIN
+                    it.quietHoursEnd = LocalTime.MAX
+                },
+                { given(sentRepository.countByMemberIdAndSentAtAfter(anyLong(), anyInstant())).willReturn(2L) },
+                { given(sentRepository.existsByMemberIdAndDedupKey(1L, "EVENT:5:1")).willReturn(true) },
+            )
+
+        blocks.forEach { block ->
+            givenNaggingTarget(awakeSetting(memberId = 1L).also(block))
+            assertNull(service.saveEventReminder(1L, "EVENT:5:1", "엄빠", "일정", now))
+        }
+
+        verify(sentRepository, never()).save(anySent())
+        verify(historyRepository, never()).save(anyHistory())
+    }
+
+    @Test
     fun `조용한 시간을 정한 적이 없으면 밤 11시부터 아침 8시까지 쉰다`() {
         fun at(time: String) = LocalDateTime.parse("2026-12-23T$time").atZone(ZoneId.systemDefault()).toInstant()
 
@@ -954,6 +1006,11 @@ class NotificationServiceImplTest {
     private fun captureHistory(captor: ArgumentCaptor<NotificationHistory>): NotificationHistory {
         captor.capture()
         return NotificationHistory(memberId = 0L, kind = NotificationKind.CARE, title = "", body = "")
+    }
+
+    private fun captureSent(captor: ArgumentCaptor<SentNotification>): SentNotification {
+        captor.capture()
+        return SentNotification(memberId = 0L, dedupKey = "")
     }
 
     private fun captureInstant(captor: ArgumentCaptor<Instant>): Instant {

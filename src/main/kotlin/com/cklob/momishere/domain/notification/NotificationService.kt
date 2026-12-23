@@ -61,6 +61,22 @@ interface NotificationService {
         now: Instant,
     ): Boolean
 
+    /** 지금 이 일정 알림을 보내도 되는지. [canSendCare]에 더해 일정 알림 끄기, 중복, 잔소리와 함께 세는 하루 한도를 본다. */
+    fun canSendEventReminder(
+        memberId: Long,
+        dedupKey: String,
+        now: Instant,
+    ): Boolean
+
+    /** [canSendEventReminder]를 통과하면 중복·한도 기록과 이력을 저장하고 푸시를 돌려준다. 쓰는 법은 [saveNotice]와 같다. */
+    fun saveEventReminder(
+        memberId: Long,
+        dedupKey: String,
+        title: String,
+        body: String,
+        now: Instant,
+    ): PushMessage?
+
     fun listNotifications(
         memberId: Long,
         reqDto: QueryNotificationHistoryReqDto,
