@@ -26,6 +26,12 @@ data class CreateTipCommand(
     val reqDto: CreateTipReqDto,
 )
 
+data class UpdateTipCommand(
+    val tipId: Long,
+    val memberId: Long,
+    val reqDto: CreateTipReqDto,
+)
+
 data class QueryTipReqDto(
     @Schema(description = "제목이나 본문에 들어 있는 문구입니다. 비우면 전체를 찾습니다.")
     @field:Size(max = 100, message = "키워드는 100자 이하여야 합니다.")
@@ -94,7 +100,7 @@ data class TipResDto(
     val body: String,
     @Schema(description = "출처입니다. 없으면 null입니다.")
     val source: String?,
-    @Schema(description = "운영자 검토 상태입니다. 공개 검색에는 PUBLISHED만 나옵니다.")
+    @Schema(description = "검토 상태입니다. 공개 검색에는 PUBLISHED만 나옵니다.")
     val reviewStatus: TipReviewStatus,
     @Schema(description = "신뢰성이 확인되지 않은 팁이면 true입니다. 앱은 구분해서 표시합니다.")
     val unverified: Boolean,
@@ -111,7 +117,7 @@ data class MyTipResDto(
     val body: String,
     @Schema(description = "출처입니다. 없으면 null입니다.")
     val source: String?,
-    @Schema(description = "운영자 검토 상태입니다.")
+    @Schema(description = "검토 상태입니다.")
     val reviewStatus: TipReviewStatus,
     @Schema(description = "신뢰성이 확인되지 않은 팁이면 true입니다. 앱은 구분해서 표시합니다.")
     val unverified: Boolean,

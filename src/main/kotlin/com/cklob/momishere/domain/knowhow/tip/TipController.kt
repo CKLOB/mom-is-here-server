@@ -24,7 +24,7 @@ import org.springframework.web.bind.annotation.RestController
 class TipController(
     private val tipService: TipService,
 ) {
-    @Operation(summary = "팁 게시", description = "검토 전 상태로 저장합니다. 운영자가 게시해야 공개 검색에 나옵니다.")
+    @Operation(summary = "팁 게시", description = "검토 전 상태로 저장합니다. AI가 곧 판정해 게시하거나 숨기고, 애매하면 운영자가 검토합니다. 게시되어야 공개 검색에 나옵니다.")
     @ResponseStatus(HttpStatus.CREATED)
     @PostMapping
     fun create(
@@ -61,6 +61,19 @@ class TipController(
         @PathVariable tipId: Long,
     ): TipResDto = tipService.get(tipId)
 
+    @Operation(
+        summary = "팁 수정",
+        description =
+            "본인이 작성한 팁만 수정할 수 있습니다. 내용이 바뀌면 검토 전 상태로 돌아가 다시 검토받습니다. " +
+                "바뀐 내용이 없으면 그대로 둡니다. 존재하지 않거나 본인 팁이 아니면 404입니다.",
+    )
+    @PutMapping("/{tipId}")
+    fun update(
+        @AuthenticationPrincipal memberId: Long,
+        @PathVariable tipId: Long,
+        @Valid @RequestBody reqDto: CreateTipReqDto,
+    ): TipResDto = tipService.update(UpdateTipCommand(tipId, memberId, reqDto))
+
     @Operation(summary = "팁 삭제", description = "본인이 작성한 팁만 삭제할 수 있습니다. 존재하지 않거나 본인 팁이 아니면 404입니다.")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @DeleteMapping("/{tipId}")
@@ -85,7 +98,7 @@ class TipController(
         @PathVariable tipId: Long,
     ) = tipService.unsave(TipMemberReqDto(tipId, memberId))
 
-    @Operation(summary = "팁 신고", description = "같은 팁을 다시 신고하면 409입니다.")
+    @Operation(summary = "팁 신고", description = "같은 팁을 다시 신고하면 409입니다. 여러 회원이 신고하면 팁을 내리고 다시 검토합니다.")
     @ResponseStatus(HttpStatus.CREATED)
     @PostMapping("/{tipId}/reports")
     fun report(

@@ -1,9 +1,12 @@
 package com.cklob.momishere.domain.knowhow.tip
 
+import jakarta.persistence.LockModeType
 import org.springframework.data.domain.Page
 import org.springframework.data.domain.Pageable
 import org.springframework.data.jpa.repository.JpaRepository
+import org.springframework.data.jpa.repository.Lock
 import org.springframework.data.jpa.repository.Query
+import java.time.Instant
 
 interface TipRepository : JpaRepository<Tip, Long> {
     /** [pattern]이 null이면 상태만 본다. 패턴은 likePattern으로 만든 소문자 LIKE 패턴이다. */
@@ -43,6 +46,15 @@ interface TipRepository : JpaRepository<Tip, Long> {
         id: Long,
         memberId: Long,
     ): Tip?
+
+    /** 수정·신고·운영자 검토·AI 판정이 서로의 상태를 덮어쓰지 않게 줄 세운다(SELECT ... FOR UPDATE). */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    fun findLockedById(id: Long): Tip?
+
+    fun findTop20ByReviewStatusAndNextModerationAtLessThanEqualOrderByNextModerationAtAsc(
+        reviewStatus: TipReviewStatus,
+        now: Instant,
+    ): List<Tip>
 }
 
 interface TipSaveCountProjection {
@@ -85,4 +97,10 @@ interface TipReportRepository : JpaRepository<TipReport, Long> {
     ): Boolean
 
     fun deleteAllByTipId(tipId: Long)
+
+    /** 글쓴이가 자기 팁을 신고한 것은 세지 않는다. */
+    fun countByTipIdAndMemberIdNot(
+        tipId: Long,
+        authorMemberId: Long,
+    ): Long
 }
