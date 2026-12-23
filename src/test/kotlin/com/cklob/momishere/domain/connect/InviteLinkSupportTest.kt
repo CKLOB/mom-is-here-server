@@ -167,6 +167,43 @@ class InviteLinkSupportTest {
     }
 
     @Test
+    fun `유효한 초대는 링크 미리보기에 초대장 문구와 웹 배너를 넣는다`() {
+        val html =
+            renderInviteLandingHtml(
+                "ABCD2345",
+                InvitePageStatus.VALID,
+                InviteLinkProperties(baseUrl = "https://ummawatda.com/"),
+                RelationType.PARENT,
+            )
+
+        assertTrue(html.contains("<meta property=\"og:title\" content=\"엄마왔다 초대장이 도착했어요\">"))
+        assertTrue(html.contains("부모님으로 함께해 달라는 초대예요"))
+        assertTrue(html.contains("<meta property=\"og:image\" content=\"https://ummawatda.com/og-invite-parent.jpg\">"))
+    }
+
+    @Test
+    fun `초대 관계마다 다른 초대장 이미지를 쓰고 쓸 수 없는 초대는 서비스 배너를 쓴다`() {
+        val props = InviteLinkProperties(baseUrl = "https://ummawatda.com")
+        fun image(
+            status: InvitePageStatus,
+            relation: RelationType?,
+        ) = Regex("og:image\" content=\"([^\"]+)\"").find(renderInviteLandingHtml("ABCD2345", status, props, relation))!!.groupValues[1]
+
+        assertEquals("https://ummawatda.com/og-invite-sibling.jpg", image(InvitePageStatus.VALID, RelationType.SIBLING))
+        assertEquals("https://ummawatda.com/og-invite-friend.jpg", image(InvitePageStatus.VALID, RelationType.FRIEND))
+        assertEquals("https://ummawatda.com/og-invite-family.jpg", image(InvitePageStatus.VALID, RelationType.OTHER))
+        assertEquals("https://ummawatda.com/og.jpg", image(InvitePageStatus.EXPIRED, null))
+    }
+
+    @Test
+    fun `만료된 초대는 미리보기에 만료 안내를 넣고 도메인이 없으면 이미지를 뺀다`() {
+        val html = renderInviteLandingHtml("ABCD2345", InvitePageStatus.EXPIRED, InviteLinkProperties())
+
+        assertTrue(html.contains("<meta property=\"og:title\" content=\"만료된 엄마왔다 초대예요\">"))
+        assertFalse(html.contains("og:image"))
+    }
+
+    @Test
     fun `초대 코드의 특수 문자는 HTML 이스케이프와 URL 인코딩한다`() {
         val html = renderInviteLandingHtml("<script>\"x\"</script>", InvitePageStatus.VALID, InviteLinkProperties())
 
