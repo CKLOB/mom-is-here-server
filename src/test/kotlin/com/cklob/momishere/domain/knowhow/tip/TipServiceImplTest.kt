@@ -145,9 +145,9 @@ class TipServiceImplTest {
     }
 
     @Test
-    fun `숨긴 팁을 고치면 검토 대기로 돌아가 다시 판정을 기다린다`() {
+    fun `AI가 숨긴 팁을 고치면 검토 대기로 돌아가 다시 판정을 기다린다`() {
         val tip = Tip(memberId = 1L, title = "제목", body = "본문", source = null, id = 7L)
-        tip.review(TipReviewStatus.HIDDEN, unverified = false, hiddenReason = "홍보성 내용")
+        tip.hideByAi("홍보성 내용")
         given(tipRepository.findLockedById(7L)).willReturn(tip)
 
         val res = service.update(UpdateTipCommand(7L, 1L, CreateTipReqDto(title = " 새 제목 ", body = "새 본문", source = " ")))
@@ -188,15 +188,31 @@ class TipServiceImplTest {
     }
 
     @Test
-    fun `신고가 세 건 쌓이면 AI가 게시한 팁을 내려 다시 판정하고 운영자에게 알린다`() {
+    fun `출처에 있는 개인정보도 쓰기와 고치기에서 거절한다`() {
+        val tip = Tip(memberId = 1L, title = "제목", body = "본문", source = null, id = 7L)
+        given(tipRepository.findLockedById(7L)).willReturn(tip)
+        val reqDto = CreateTipReqDto(title = "제목", body = "본문", source = "옆집 010-1234-5678")
+
+        listOf(
+            { service.create(CreateTipCommand(1L, reqDto)) },
+            { service.update(UpdateTipCommand(7L, 1L, reqDto)) },
+        ).forEach { assertEquals(HttpStatus.BAD_REQUEST, assertFailsWith<ExpectedException> { it() }.status) }
+
+        verify(tipRepository, never()).save(anyTip())
+        assertNull(tip.source)
+    }
+
+    @Test
+    fun `신고가 세 건 쌓이면 AI가 게시한 팁을 게시한 채로 다시 판정하고 운영자에게 알린다`() {
         val tip = publishedTip(byOperator = false)
 
         report(tip, reportCount = 2)
-        assertEquals(TipReviewStatus.PUBLISHED, tip.reviewStatus)
+        assertNull(tip.nextModerationAt)
         verifyNoInteractions(notificationService)
 
         report(tip, reportCount = 3)
-        assertEquals(TipReviewStatus.PENDING, tip.reviewStatus)
+        assertEquals(TipReviewStatus.PUBLISHED, tip.reviewStatus)
+        assertEquals(true, tip.rechecking)
         assertNotNull(tip.nextModerationAt)
         verify(notificationService).saveNotice(100L, "엄빠", "신고가 3건 쌓인 팁을 확인해 주세요. (팁 번호 7)", NotificationKind.AI, null)
     }
@@ -218,13 +234,13 @@ class TipServiceImplTest {
 
         report(tip, reportCount = 3, reporterId = tip.memberId)
 
-        assertEquals(TipReviewStatus.PUBLISHED, tip.reviewStatus)
+        assertNull(tip.nextModerationAt)
         verifyNoInteractions(notificationService)
     }
 
     private fun publishedTip(byOperator: Boolean) =
         Tip(memberId = 2L, title = "제목", body = "본문", source = null, id = 7L).apply {
-            review(TipReviewStatus.PUBLISHED, unverified = null, byOperator = byOperator)
+            if (byOperator) review(TipReviewStatus.PUBLISHED, unverified = null) else publishByAi()
         }
 
     private fun report(

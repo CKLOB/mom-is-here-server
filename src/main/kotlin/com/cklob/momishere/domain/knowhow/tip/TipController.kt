@@ -65,6 +65,7 @@ class TipController(
         summary = "팁 수정",
         description =
             "본인이 작성한 팁만 수정할 수 있습니다. 내용이 바뀌면 검토 전 상태로 돌아가 다시 검토받습니다. " +
+                "운영자가 숨겼거나 여러 번 거절된 팁은 운영자가 검토합니다. " +
                 "바뀐 내용이 없으면 그대로 둡니다. 존재하지 않거나 본인 팁이 아니면 404입니다.",
     )
     @PutMapping("/{tipId}")
@@ -98,7 +99,7 @@ class TipController(
         @PathVariable tipId: Long,
     ) = tipService.unsave(TipMemberReqDto(tipId, memberId))
 
-    @Operation(summary = "팁 신고", description = "같은 팁을 다시 신고하면 409입니다. 여러 회원이 신고하면 팁을 내리고 다시 검토합니다.")
+    @Operation(summary = "팁 신고", description = "같은 팁을 다시 신고하면 409입니다. 여러 회원이 신고하면 다시 검토합니다.")
     @ResponseStatus(HttpStatus.CREATED)
     @PostMapping("/{tipId}/reports")
     fun report(

@@ -15,6 +15,9 @@ import java.time.LocalDateTime
 /** AI 판정 요청이 이만큼 실패하면(약 30분) 그만두고 운영자에게 남긴다. */
 private const val MAX_MODERATION_ATTEMPTS = 6
 
+/** AI가 이만큼 거절한 글은 고쳐도 운영자만 게시할 수 있다. */
+private const val MAX_MODERATION_REJECTIONS = 3
+
 @Entity
 @Table(name = "tip")
 class Tip(
@@ -52,6 +55,20 @@ class Tip(
     var moderationAttempts: Int = 0
         protected set
 
+    @Column(nullable = false)
+    var moderationRejections: Int = 0
+        protected set
+
+    /** 신고가 쌓여 게시한 채로 재판정을 기다리는지. */
+    @Column(nullable = false)
+    var rechecking: Boolean = false
+        protected set
+
+    /** 운영자만 게시할 수 있는지. 글을 고쳐도 풀리지 않고, 운영자가 게시하면 풀린다. */
+    @Column(nullable = false)
+    var needsOperator: Boolean = false
+        protected set
+
     /** 운영자가 직접 게시했는지. 신고가 쌓여도 자동으로 내리지 않는다. */
     @Column(nullable = false)
     var operatorPublished: Boolean = false
@@ -67,50 +84,79 @@ class Tip(
         status: TipReviewStatus,
         unverified: Boolean?,
         hiddenReason: String? = null,
-        byOperator: Boolean = true,
     ) {
-        reviewStatus = status
-        operatorPublished = byOperator && status == TipReviewStatus.PUBLISHED
-        nextModerationAt = null
+        changeStatus(status, hiddenReason)
         unverified?.let { this.unverified = it }
-        this.hiddenReason =
-            if (status == TipReviewStatus.HIDDEN) {
-                hiddenReason?.trim()?.takeIf { it.isNotEmpty() }
-            } else {
-                null
-            }
+        operatorPublished = status == TipReviewStatus.PUBLISHED
+        needsOperator = !operatorPublished
+        if (operatorPublished) moderationRejections = 0
     }
 
-    /** 고친 글은 새 글처럼 다시 검토받는다. */
+    /** AI가 통과시켰다. 사실을 확인한 것은 아니므로 미검증 표시는 그대로 둔다. */
+    fun publishByAi() = changeStatus(TipReviewStatus.PUBLISHED)
+
+    /** AI가 거절했다. 조금씩 고쳐 통과할 때까지 되풀이하지 못하게, 여러 번 거절되면 운영자만 게시할 수 있다. */
+    fun hideByAi(reason: String?) {
+        changeStatus(TipReviewStatus.HIDDEN, reason)
+        moderationRejections += 1
+        if (moderationRejections >= MAX_MODERATION_REJECTIONS) needsOperator = true
+    }
+
+    /** 고친 글은 새 글처럼 다시 검토받는다. 운영자가 숨겼거나 운영자에게 넘어간 글은 AI가 게시하지 않고 운영자를 기다린다. */
     fun edit(
         title: String,
         body: String,
         source: String?,
     ) {
+        // AI가 거절한 적 없이 숨은 글은 운영자가 숨긴 것이다. DB에서 직접 숨긴 글도 여기서 걸린다.
+        if (reviewStatus == TipReviewStatus.HIDDEN && moderationRejections == 0) needsOperator = true
         this.title = title
         this.body = body
         this.source = source
         unverified = true
-        requestModeration()
-    }
-
-    /** 검토 대기로 돌리고 AI 판정을 새로 기다린다. */
-    fun requestModeration() {
-        reviewStatus = TipReviewStatus.PENDING
-        hiddenReason = null
         operatorPublished = false
-        moderationAttempts = 0
-        nextModerationAt = Instant.now()
+        changeStatus(TipReviewStatus.PENDING)
+        if (!needsOperator) scheduleModeration()
     }
 
-    /** AI가 판단하지 못했다. 검토 대기로 두고 운영자가 본다. */
+    /** 신고가 쌓였다. 게시한 채로 AI 판정을 다시 받는다. */
+    fun requestRecheck() {
+        scheduleModeration()
+        rechecking = true
+    }
+
+    /** AI가 판단하지 못했다. 상태는 그대로 두고 운영자가 본다. */
     fun leaveToOperator() {
-        nextModerationAt = null
+        stopModeration()
+        needsOperator = true
     }
 
     /** 판정 요청이 실패했다. 간격을 늘려 다시 시도하고, 계속 실패하면 운영자에게 남긴다. */
     fun postponeModeration(now: Instant) {
         moderationAttempts += 1
-        nextModerationAt = if (moderationAttempts < MAX_MODERATION_ATTEMPTS) now.plus(indexRetryDelay(moderationAttempts)) else null
+        if (moderationAttempts < MAX_MODERATION_ATTEMPTS) {
+            nextModerationAt = now.plus(indexRetryDelay(moderationAttempts))
+        } else {
+            leaveToOperator()
+        }
+    }
+
+    private fun changeStatus(
+        status: TipReviewStatus,
+        reason: String? = null,
+    ) {
+        reviewStatus = status
+        hiddenReason = if (status == TipReviewStatus.HIDDEN) reason?.trim()?.takeIf { it.isNotEmpty() } else null
+        stopModeration()
+    }
+
+    private fun scheduleModeration() {
+        moderationAttempts = 0
+        nextModerationAt = Instant.now()
+    }
+
+    private fun stopModeration() {
+        nextModerationAt = null
+        rechecking = false
     }
 }

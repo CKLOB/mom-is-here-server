@@ -13,6 +13,7 @@ import org.mockito.BDDMockito.given
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.verifyNoInteractions
+import org.springframework.data.domain.PageRequest
 import org.springframework.transaction.support.TransactionTemplate
 import org.springframework.web.client.RestClient
 import java.net.InetSocketAddress
@@ -71,13 +72,13 @@ class TipModerationWorkerTest {
     private fun newTip() = Tip(memberId = 1L, title = "수건 냄새", body = "식초로 헹군다", source = null, id = 7L)
 
     /** 운영처럼 판정할 때 읽은 팁과 반영할 때 잠가 읽은 팁은 서로 다른 객체다. */
-    private fun moderate(current: Tip?) {
+    private fun moderate(
+        current: Tip?,
+        judged: Tip = newTip(),
+    ) {
         given(
-            tipRepository.findTop20ByReviewStatusAndNextModerationAtLessThanEqualOrderByNextModerationAtAsc(
-                eq(TipReviewStatus.PENDING),
-                anyInstant(),
-            ),
-        ).willReturn(listOf(newTip()))
+            tipRepository.findDueForModeration(anyInstant(), eq(PageRequest.of(0, 20))),
+        ).willReturn(listOf(judged))
         given(tipRepository.findLockedById(7L)).willReturn(current)
         worker.flush()
     }
@@ -167,6 +168,50 @@ class TipModerationWorkerTest {
 
         assertEquals(TipReviewStatus.PENDING, tip.reviewStatus)
         assertNotNull(tip.nextModerationAt)
+        verifyNoInteractions(notificationService)
+    }
+
+    private fun reportedTip() =
+        newTip().apply {
+            publishByAi()
+            requestRecheck()
+        }
+
+    @Test
+    fun `신고로 다시 판정한 팁은 거절될 때만 숨기고 알린다`() {
+        responseBody = """{"verdict":"REJECT","reason":"Not a tip.","categories":["NOT_A_TIP"]}"""
+        val tip = reportedTip()
+
+        moderate(tip, judged = reportedTip())
+
+        assertEquals(TipReviewStatus.HIDDEN, tip.reviewStatus)
+        assertEquals("Not a tip.", tip.hiddenReason)
+        verify(notificationService).saveNotice(
+            1L,
+            "Mom Is Here",
+            "Your tip wasn't published. See why in My tips.",
+            NotificationKind.AI,
+            "/knowhow/mine",
+        )
+    }
+
+    @Test
+    fun `신고로 다시 판정한 팁은 통과하거나 애매하거나 AI가 실패하면 알림 없이 게시된 채로 남는다`() {
+        listOf("APPROVE", "UNSURE").forEach { verdict ->
+            responseBody = """{"verdict":"$verdict","reason":null,"categories":[]}"""
+            val tip = reportedTip()
+            moderate(tip, judged = reportedTip())
+            assertEquals(TipReviewStatus.PUBLISHED, tip.reviewStatus, verdict)
+            assertNull(tip.nextModerationAt, verdict)
+        }
+
+        responseStatus = 503
+        val tip = reportedTip()
+        repeat(6) {
+            moderate(tip, judged = reportedTip())
+            assertEquals(TipReviewStatus.PUBLISHED, tip.reviewStatus)
+        }
+        assertNull(tip.nextModerationAt)
         verifyNoInteractions(notificationService)
     }
 

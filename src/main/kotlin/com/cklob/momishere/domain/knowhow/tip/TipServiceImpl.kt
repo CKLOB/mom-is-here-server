@@ -133,8 +133,8 @@ class TipServiceImpl(
                 .toResDto()
         val count = tipReportRepository.countByTipIdAndMemberIdNot(command.tipId, tip.memberId)
         if (command.memberId == tip.memberId || count % REPORTS_PER_RECHECK != 0L) return report to null
-        // 신고 수만으로 숨기면 몇 명이 짜고 남의 팁을 없앨 수 있다. AI가 다시 판정하는 동안만 내리고, 운영자가 게시한 팁은 알리기만 한다.
-        if (!tip.operatorPublished) tip.requestModeration()
+        // 신고 수만으로 내리면 몇 명이 짜고 남의 팁을 없앨 수 있다. 게시한 채로 다시 판정하고, 운영자가 게시한 팁은 알리기만 한다.
+        if (!tip.operatorPublished) tip.requestRecheck()
         return report to count
     }
 
@@ -170,7 +170,7 @@ class TipServiceImpl(
         }
 
     private fun requireNoPersonalData(reqDto: CreateTipReqDto) {
-        if (containsPersonalData(reqDto.title) || containsPersonalData(reqDto.body)) {
+        if (listOfNotNull(reqDto.title, reqDto.body, reqDto.source).any(::containsPersonalData)) {
             throw ExpectedException("전화번호나 이메일 주소는 팁에 올릴 수 없습니다.", HttpStatus.BAD_REQUEST)
         }
     }

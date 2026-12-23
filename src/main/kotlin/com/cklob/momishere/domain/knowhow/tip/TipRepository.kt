@@ -51,9 +51,18 @@ interface TipRepository : JpaRepository<Tip, Long> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     fun findLockedById(id: Long): Tip?
 
-    fun findTop20ByReviewStatusAndNextModerationAtLessThanEqualOrderByNextModerationAtAsc(
-        reviewStatus: TipReviewStatus,
+    /** 판정할 때가 된 새 글(검토 대기)과 신고가 쌓인 글(게시). 그사이 DB에서 직접 상태를 바꾼 팁은 나오지 않는다. */
+    @Query(
+        """
+        SELECT t FROM Tip t
+        WHERE t.nextModerationAt <= :now
+          AND ((t.rechecking = false AND t.reviewStatus = PENDING) OR (t.rechecking = true AND t.reviewStatus = PUBLISHED))
+        ORDER BY t.nextModerationAt
+        """,
+    )
+    fun findDueForModeration(
         now: Instant,
+        pageable: Pageable,
     ): List<Tip>
 }
 

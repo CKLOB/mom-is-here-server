@@ -15,7 +15,7 @@ data class CreateTipReqDto(
     @field:NotBlank(message = "본문을 입력해야 합니다.")
     @field:Size(max = 5000, message = "본문은 5000자 이하여야 합니다.")
     val body: String,
-    @Schema(description = "출처입니다. 책 이름이나 주소 등을 적습니다. 없으면 비웁니다.")
+    @Schema(description = "출처입니다. 책 이름이나 주소 등을 적습니다. 없으면 비웁니다. 전화번호나 이메일 주소가 있으면 거절합니다.")
     @field:Size(max = 500, message = "출처는 500자 이하여야 합니다.")
     val source: String? = null,
 )
