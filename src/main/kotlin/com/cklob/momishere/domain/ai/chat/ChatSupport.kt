@@ -132,6 +132,9 @@ fun toChatTurns(newestFirst: List<AiMessage>): List<ChatTurn> =
             )
         }
 
+/** 다른 상대의 답변을 이어받아 그 말이 섞였을 수 있는 답변의 [AiMessage.counterpart] 앞에 붙인다. 자기 상대는 뒤에 그대로 남긴다. */
+const val MIXED_PREFIX = "MIXED/"
+
 /**
  * 답변한 상대를 [AiMessage.counterpart]에 담을 값. 클론이 삭제되면 메시지의 cloneId는 null이 되므로,
  * 페르소나와 클론을 함께 썼으면 둘 다 남겨 클론 없이 한 답변과 섞이지 않게 한다.
@@ -151,23 +154,27 @@ fun usedCloneId(
 ): Long? = cloneId ?: counterpart?.substringAfter("CLONE:", "")?.toLongOrNull()
 
 /**
- * AI에 보낼 이력에서 더는 쓸 수 없는 클론의 답변과 [revokedFamily](지금 쓸 수 없는 가족 팁·레시피의 말이 든 답변)를 뺀다. 상대를 남기지 않은 답변은 [keepUnknown]일 때만 넣는다.
- * 사용자의 질문은 남긴다. AI가 지난 질문에서도 위험 신호를 찾는다.
+ * AI에 보낼 이력에서 더는 쓸 수 없는 클론의 답변과 [revokedFamily]([findRevokedFamilyAnswers])를 뺀다. 다른 상대의 말이 섞인 답변은 [keepMixed]일 때만,
+ * 상대를 모르는 옛 답변은 [keepUnknown]일 때만 넣는다. 사용자의 질문은 남긴다. AI가 지난 질문에서도 위험 신호를 찾는다.
  */
 fun dropUnusableAnswers(
     history: List<AiMessage>,
     usableCloneIds: Set<Long>,
+    keepMixed: Boolean,
     keepUnknown: Boolean,
     revokedFamily: Set<AiMessage>,
 ): List<AiMessage> =
     history.filter { message ->
-        val cloneId = usedCloneId(message.cloneId, message.counterpart)
-        message.role == ChatRole.USER ||
-            (
-                (cloneId == null || cloneId in usableCloneIds) &&
-                    (message.counterpart != null || keepUnknown) &&
-                    message !in revokedFamily
-            )
+        val counterpart = message.counterpart
+        val cloneId = usedCloneId(message.cloneId, counterpart)
+        when {
+            message.role == ChatRole.USER -> true
+            cloneId != null && cloneId !in usableCloneIds -> false
+            message in revokedFamily -> false
+            counterpart == null -> keepUnknown
+            counterpart.startsWith(MIXED_PREFIX) -> keepMixed
+            else -> true
+        }
     }
 
 /**
@@ -182,14 +189,11 @@ fun findRevokedFamilyAnswers(
     messages
         .filter { message ->
             val itemIds = message.familyItemIds
-            message.role == ChatRole.ASSISTANT &&
-                if (itemIds !=
-                    null
-                ) {
-                    !usableItemIds.containsAll(itemIds)
-                } else {
-                    untrackedFrom != null && requireNotNull(message.id) >= untrackedFrom
-                }
+            when {
+                message.role == ChatRole.USER -> false
+                itemIds != null -> !usableItemIds.containsAll(itemIds)
+                else -> untrackedFrom != null && requireNotNull(message.id) >= untrackedFrom
+            }
         }.toSet()
 
 /** 이어받은 [history]에 다른 상대나 누구인지 모르는 답변이 있으면 그 말이 섞일 수 있다. 이런 답변은 통화가 이어받지 않는다. */
