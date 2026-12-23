@@ -71,7 +71,7 @@
 | `days[].chores[].routineId` | 루틴 ID                                                                |
 | `days[].chores[].title`   | 루틴 이름                                                                |
 | `days[].chores[].dueDate` | 주기 기반 집안일 예정일 (`yyyy-MM-dd`)                                   |
-| `days[].chores[].cycleDays` | 루틴의 반복 주기(일). 요일 반복이거나 미확정이면 `null`                |
+| `days[].chores[].cycleDays` | 루틴의 반복 주기(일). 요일 반복이거나 한 번만 할 일이거나 미확정이면 `null` |
 | `days[].chores[].category` | 루틴 분류 (`LAUNDRY`, `CLEANING`, `RECYCLING`, `OTHER`)                 |
 
 오류
@@ -90,6 +90,7 @@
 - 미루기(`POST /v1/routines/{id}/postpone`)가 반영된 경우에도 `nextDueAt`이 기준이므로 변경된 예정일이 그대로 반영된다.
 - 요일 반복 루틴(`weekdays`, [루틴 명세](routine.md))은 기준 예정일과 그 뒤의 반복 요일을 모두 포함한다. 미룬 예정일은 반복 요일이 아니어도 넣는다.
 - 그 밖의 루틴은 기준 예정일부터 `cycleDays` 간격으로 앞으로 반복해 요청한 월 안에 들어오는 모든 날짜를 포함한다. 기준 예정일 이전 날짜로는 역산하지 않는다.
+- 한 번만 할 일은 예정일 하루에만 넣고, 끝내면 넣지 않는다.
 - `nextDueAt`과 `cycleDays`가 모두 아직 정해지지 않은 루틴(완료 기록 부족 등)은 목록에서 제외한다.
 
 ### 3-2. 캘린더 연동 일정 및 동기화·캐시 정책

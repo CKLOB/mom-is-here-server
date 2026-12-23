@@ -23,7 +23,7 @@ import java.time.Instant
 class RoutineController(
     private val routineService: RoutineService,
 ) {
-    @Operation(summary = "루틴 생성", description = "세탁·청소·분리수거 등 반복 작업을 며칠마다 또는 요일 반복으로 만듭니다.")
+    @Operation(summary = "루틴 생성", description = "세탁·청소·분리수거 등 반복 작업을 며칠마다 또는 요일 반복으로 만들거나, dueOn에 한 번만 할 일을 만듭니다.")
     @ResponseStatus(HttpStatus.CREATED)
     @PostMapping
     fun create(

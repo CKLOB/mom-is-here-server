@@ -22,6 +22,7 @@ import org.springframework.http.HttpStatus
 import java.time.Clock
 import java.time.DayOfWeek
 import java.time.Instant
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.util.Optional
@@ -31,6 +32,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /** 지금은 2026-12-23(수) 10:00이다. */
 class RoutineChangeTest {
@@ -52,6 +54,9 @@ class RoutineChangeTest {
         }
         given(patternRepository.save(any(ActivityPattern::class.java))).willAnswer { call ->
             call.getArgument<ActivityPattern>(0).also { if (it !in patterns) patterns += it }
+        }
+        given(patternRepository.findAllByMemberIdAndActivityKeyIn(anyLong(), anyCollection())).willAnswer { call ->
+            patterns.filter { it.memberId == call.getArgument<Long>(0) && it.activityKey in call.getArgument<Collection<String>>(1) }
         }
         given(patternRepository.findByMemberIdAndActivityKey(anyLong(), anyString())).willAnswer { call ->
             patterns.find { it.memberId == call.getArgument<Long>(0) && it.activityKey == call.getArgument<String>(1) }
@@ -102,11 +107,15 @@ class RoutineChangeTest {
     }
 
     @Test
-    fun `며칠마다와 요일은 둘 중 하나만 받는다`() {
+    fun `며칠마다와 요일과 한 번 할 날 중 하나만 받는다`() {
         givenRoutine()
 
         assertStatus(HttpStatus.BAD_REQUEST) { service.createRoutine(MEMBER_ID, createReq()) }
         assertStatus(HttpStatus.BAD_REQUEST) { service.createRoutine(MEMBER_ID, createReq(7, TUESDAY_AND_FRIDAY)) }
+        assertStatus(HttpStatus.BAD_REQUEST) { service.createRoutine(MEMBER_ID, createReq(7, dueOn = TOMORROW)) }
+        assertStatus(
+            HttpStatus.BAD_REQUEST,
+        ) { service.createRoutine(MEMBER_ID, createReq(weekdays = TUESDAY_AND_FRIDAY, dueOn = TOMORROW)) }
         assertStatus(HttpStatus.BAD_REQUEST) {
             service.updateRoutine(MEMBER_ID, ROUTINE_ID, UpdateRoutineReqDto(cycleDays = 7, weekdays = TUESDAY_AND_FRIDAY))
         }
@@ -292,6 +301,111 @@ class RoutineChangeTest {
         }
     }
 
+    @Test
+    fun `한 번만 할 일은 정한 날 저녁이 예정일이고 주기가 없다`() {
+        val created = service.createRoutine(MEMBER_ID, createReq(dueOn = TOMORROW))
+
+        assertTrue(created.oneTime)
+        assertNull(created.cycleDays)
+        assertEquals(emptyList(), created.weekdays)
+        assertNull(created.lastCompletedAt)
+        assertEquals(CycleSource.OBSERVED, created.source)
+        assertEquals(at("2026-12-24T18:00"), created.nextDueAt)
+    }
+
+    @Test
+    fun `한 번만 할 일을 완료하면 목록에서 빠지고 기록은 하나만 남으며 되돌리면 다시 나타난다`() {
+        givenOneTime()
+        val before = service.listRoutines(MEMBER_ID).single()
+
+        val completed = service.completeRoutine(MEMBER_ID, ROUTINE_ID, at("2026-12-23T10:00"))
+        service.completeRoutine(MEMBER_ID, ROUTINE_ID, at("2026-12-23T10:01"))
+
+        assertNull(completed.nextDueAt)
+        assertEquals(emptyList(), service.listRoutines(MEMBER_ID))
+        assertEquals(completed, service.findRoutine(MEMBER_ID, ROUTINE_ID))
+        assertEquals(listOf(at("2026-12-23T10:00")), completions.map { it.completedAt })
+
+        assertEquals(before, service.restoreSchedule(MEMBER_ID, ROUTINE_ID, before, at("2026-12-23T10:00")))
+        assertEquals(listOf(before), service.listRoutines(MEMBER_ID))
+        then(completionRepository)
+            .should()
+            .deleteAllByMemberIdAndActivityKeyAndCompletedAt(MEMBER_ID, activityKeyFor(ROUTINE_ID), at("2026-12-23T10:00"))
+    }
+
+    @Test
+    fun `한 번만 할 일도 미루고 되돌릴 수 있다`() {
+        givenOneTime()
+        val before = service.getRoutine(MEMBER_ID, ROUTINE_ID)
+
+        val postponed = service.postponeRoutine(MEMBER_ID, ROUTINE_ID, 2)
+
+        assertTrue(postponed.oneTime)
+        assertEquals(at("2026-12-26T18:00"), postponed.nextDueAt)
+        assertEquals(before, service.restoreSchedule(MEMBER_ID, ROUTINE_ID, before, at("2026-12-23T10:00")))
+    }
+
+    @Test
+    fun `지운 한 번만 할 일을 다시 만들면 한 번만 할 일이다`() {
+        givenOneTime()
+        val deleted = service.getRoutine(MEMBER_ID, ROUTINE_ID).copy(id = 9L)
+        patterns.clear()
+
+        assertEquals(deleted.copy(id = ROUTINE_ID), service.restoreRoutine(MEMBER_ID, deleted))
+    }
+
+    @Test
+    fun `한 번만 할 일의 이름을 배포된 앱이 고치면 반복이 되지만 예정일을 지키고 완료로 보이지 않는다`() {
+        givenOneTime()
+
+        // 배포된 앱의 수정 화면은 주기가 없는 할 일을 7일로 보여 주고 이름만 고쳐도 함께 보낸다.
+        val res = service.updateRoutine(MEMBER_ID, ROUTINE_ID, UpdateRoutineReqDto(name = "세탁소", cycleDays = 7))
+
+        assertFalse(res.oneTime)
+        assertEquals(7, res.cycleDays)
+        assertEquals(at("2026-12-24T18:00"), res.nextDueAt)
+        assertNull(res.lastCompletedAt)
+    }
+
+    @Test
+    fun `이름과 알림만 고치면 한 번만 할 일로 남는다`() {
+        givenOneTime()
+
+        val res = service.updateRoutine(MEMBER_ID, ROUTINE_ID, UpdateRoutineReqDto(name = "세탁소", notificationEnabled = false))
+
+        assertTrue(res.oneTime)
+        assertEquals(at("2026-12-24T18:00"), res.nextDueAt)
+    }
+
+    @Test
+    fun `한 번만 할 일에는 주기를 제안하지 않는다`() {
+        givenOneTime()
+        givenCompletions("2026-12-07T09:00", "2026-12-12T09:00", "2026-12-17T09:00", "2026-12-22T09:00")
+
+        assertNull(service.getRoutine(MEMBER_ID, ROUTINE_ID).cycleSuggestion)
+        assertStatus(HttpStatus.CONFLICT) { service.acceptCycleSuggestion(MEMBER_ID, ROUTINE_ID, 5) }
+    }
+
+    @Test
+    fun `다른 회원의 한 번만 할 일은 찾거나 완료하거나 되돌릴 수 없다`() {
+        givenOneTime()
+        val before = service.getRoutine(MEMBER_ID, ROUTINE_ID)
+
+        assertNull(service.findRoutine(OTHER_MEMBER_ID, ROUTINE_ID))
+        assertEquals(emptyList(), service.listRoutines(OTHER_MEMBER_ID))
+        assertStatus(HttpStatus.FORBIDDEN) { service.completeRoutine(OTHER_MEMBER_ID, ROUTINE_ID, at("2026-12-23T10:00")) }
+        assertStatus(HttpStatus.FORBIDDEN) { service.restoreSchedule(OTHER_MEMBER_ID, ROUTINE_ID, before, at("2026-12-23T10:00")) }
+        assertEquals(before, service.getRoutine(MEMBER_ID, ROUTINE_ID))
+    }
+
+    private fun givenOneTime() {
+        val routine = RoutineTask(MEMBER_ID, "세탁소 들르기", RoutineCategory.OTHER, CREATED_AT, ROUTINE_ID)
+        given(routineRepository.findById(ROUTINE_ID)).willReturn(Optional.of(routine))
+        given(routineRepository.findByIdAndMemberId(ROUTINE_ID, MEMBER_ID)).willReturn(routine)
+        given(routineRepository.findAllByMemberId(MEMBER_ID)).willReturn(listOf(routine))
+        service.createRoutine(MEMBER_ID, createReq(dueOn = TOMORROW))
+    }
+
     private fun serviceAt(now: String) =
         RoutineServiceImpl(
             routineRepository,
@@ -309,7 +423,8 @@ class RoutineChangeTest {
     private fun createReq(
         initialCycleDays: Int? = null,
         weekdays: Set<DayOfWeek>? = null,
-    ) = CreateRoutineReqDto("분리수거", RoutineCategory.RECYCLING, initialCycleDays, weekdays)
+        dueOn: LocalDate? = null,
+    ) = CreateRoutineReqDto("분리수거", RoutineCategory.RECYCLING, initialCycleDays, weekdays, dueOn)
 
     private fun givenRoutine(category: RoutineCategory = RoutineCategory.LAUNDRY) {
         given(
@@ -356,6 +471,7 @@ class RoutineChangeTest {
         const val OTHER_MEMBER_ID = 2L
         const val ROUTINE_ID = 3L
         val CREATED_AT: Instant = Instant.parse("2026-01-01T00:00:00Z")
+        val TOMORROW: LocalDate = LocalDate.of(2026, 12, 24)
         val TUESDAY_AND_FRIDAY = setOf(DayOfWeek.TUESDAY, DayOfWeek.FRIDAY)
     }
 }

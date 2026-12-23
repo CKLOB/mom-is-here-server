@@ -46,9 +46,6 @@ val ACTION_CONFIRM_WINDOW: Duration = Duration.ofMinutes(10)
 private const val MAX_TARGETS = 50
 private val DEFAULT_EVENT_LENGTH: Duration = Duration.ofHours(1)
 
-// 한 번만 할 일은 없고 모두 반복하는 루틴이다. 앱이 AI가 제안한 일을 등록할 때 쓰는 기본값과 같다.
-private const val DEFAULT_CYCLE_DAYS = 7
-
 private const val CALENDAR_BLOCKED = "캘린더 연동과 동의가 있어야 일정을 찾아 바꿀 수 있어요."
 private const val DEVICE_BLOCKED = "휴대폰 캘린더에서 온 일정은 여기서 바꿔도 다음 동기화에 되돌아가요. 휴대폰 캘린더에서 바꿔 주세요."
 
@@ -372,7 +369,7 @@ class AiActionService(
     ): ActionTarget? =
         when {
             target.event != null -> calendarService.findEvent(memberId, target.event.id)?.toTarget()
-            target.task != null -> routineService.listRoutines(memberId).find { it.id == target.task.id }?.toTarget()
+            target.task != null -> routineService.findRoutine(memberId, target.task.id)?.toTarget()
             target.shopping != null -> shoppingService.listItems(memberId).find { it.id == target.shopping.id }?.toTarget()
             else -> shoppingService.listOwnedItems(memberId).find { it.id == target.pantry?.id }?.toTarget()
         }
@@ -399,7 +396,7 @@ class AiActionService(
                 val endAt = command.endTime?.let { instantAt(date, it) } ?: (startAt + DEFAULT_EVENT_LENGTH)
                 ActionStep(after = calendarService.addEvent(memberId, valid(CreateCalendarEventReqDto(title, startAt, endAt))).toTarget())
             }
-            ActionKind.ADD_TASK -> ActionStep(after = addTask(memberId, title, command.date).toTarget())
+            ActionKind.ADD_TASK -> ActionStep(after = addTask(memberId, title, command).toTarget())
             ActionKind.ADD_SHOPPING -> {
                 val reqDto = valid(CreateShoppingItemReqDto(name = title, quantity = command.quantity))
                 ActionStep(after = shoppingService.addItem(memberId, reqDto).toTarget())
@@ -416,11 +413,15 @@ class AiActionService(
     private fun addTask(
         memberId: Long,
         title: String,
-        date: LocalDate?,
+        command: ParsedCommand,
     ): RoutineResDto {
-        if (date != null && date < now().toKstDate()) throw ActionStop(ActionStatus.INVALID, "지난 날짜로는 할 일을 추가할 수 없어요.")
-        val reqDto = CreateRoutineReqDto(name = title, category = RoutineCategory.OTHER, initialCycleDays = DEFAULT_CYCLE_DAYS)
-        val routine = routineService.createRoutine(memberId, valid(reqDto))
+        val date = command.date
+        val today = now().toKstDate()
+        if (date != null && date < today) throw ActionStop(ActionStatus.INVALID, "지난 날짜로는 할 일을 추가할 수 없어요.")
+        val once = CreateRoutineReqDto(name = title, category = RoutineCategory.OTHER, dueOn = date ?: today)
+        val repeatDays = command.repeatDays ?: return routineService.createRoutine(memberId, valid(once))
+        if (repeatDays < 1) throw ActionStop(ActionStatus.INVALID, "며칠마다 반복할지는 1일 이상이어야 해요.")
+        val routine = routineService.createRoutine(memberId, valid(once.copy(initialCycleDays = repeatDays, dueOn = null)))
         val due = routine.nextDueAt?.toKstDate()
         if (date == null || due == null || date == due) return routine
         // 음수면 뒤로 옮긴다. 미루기로 옮기면 회원이 미루지 않은 기록이 남는다.

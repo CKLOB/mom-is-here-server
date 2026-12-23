@@ -7,8 +7,8 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
 
-/** 요일 반복의 예정 시각. 이 시각 전까지는 브리핑이 놓친 일로 보지 않고, 잔소리는 당일 저녁에 나간다. */
-val WEEKDAY_DUE_TIME: LocalTime = LocalTime.of(18, 0)
+/** 요일 반복과 한 번만 할 일의 예정 시각. 이 시각 전까지는 브리핑이 놓친 일로 보지 않고, 잔소리는 당일 저녁에 나간다. */
+val DAY_DUE_TIME: LocalTime = LocalTime.of(18, 0)
 
 private const val DAYS_IN_WEEK = 7L
 
@@ -21,7 +21,7 @@ fun nextWeekdayDueAt(
     (0L until DAYS_IN_WEEK)
         .map(from::plusDays)
         .first { it.dayOfWeek in weekdays }
-        .atTime(WEEKDAY_DUE_TIME)
+        .atTime(DAY_DUE_TIME)
         .atZone(zone)
         .toInstant()
 

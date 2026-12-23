@@ -9,15 +9,22 @@ interface RoutineService {
         reqDto: CreateRoutineReqDto,
     ): RoutineResDto
 
+    /** 끝낸 한 번만 할 일은 뺀다. */
     fun listRoutines(memberId: Long): List<RoutineResDto>
 
-    /** 생활 패턴 분석에 쓸 루틴별 기록. '마지막으로 한 날'로 적은 완료는 뺀다. */
+    /** 생활 패턴 분석에 쓸 루틴별 기록. 한 번만 할 일과 '마지막으로 한 날'로 적은 완료는 뺀다. */
     fun listRoutineRecords(memberId: Long): List<RoutineRecord>
 
     fun getRoutine(
         memberId: Long,
         routineId: Long,
     ): RoutineResDto
+
+    /** 끝낸 한 번만 할 일도 찾는다. 없거나 다른 회원의 것이면 null이다. */
+    fun findRoutine(
+        memberId: Long,
+        routineId: Long,
+    ): RoutineResDto?
 
     /** 이름, 반복(며칠마다 또는 요일), 알림을 보낸 것만 바꾼다. */
     fun updateRoutine(

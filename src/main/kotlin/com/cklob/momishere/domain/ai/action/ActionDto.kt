@@ -64,6 +64,8 @@ data class ActionCommand(
     val newDate: String? = null,
     val newTime: String? = null,
     val quantity: String? = null,
+    @Schema(description = "ADD_TASK에서 며칠마다 반복할지입니다. 없으면 한 번만 할 일입니다.", example = "7")
+    val repeatDays: Int? = null,
     @Schema(description = "여러 개를 뜻하면 true입니다.")
     val all: Boolean? = null,
 )

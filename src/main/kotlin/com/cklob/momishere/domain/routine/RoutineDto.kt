@@ -14,6 +14,7 @@ import jakarta.validation.constraints.Pattern
 import jakarta.validation.constraints.Size
 import java.time.DayOfWeek
 import java.time.Instant
+import java.time.LocalDate
 
 data class CreateRoutineReqDto(
     @field:NotBlank(message = "name은 필수입니다.")
@@ -21,13 +22,15 @@ data class CreateRoutineReqDto(
     val name: String,
     @field:NotNull(message = "category는 필수입니다.")
     val category: RoutineCategory,
-    @Schema(description = "며칠마다 반복할지입니다. weekdays와 둘 중 하나만 보냅니다.")
+    @Schema(description = "며칠마다 반복할지입니다. initialCycleDays, weekdays, dueOn 중 하나만 보냅니다.")
     @field:Min(1, message = "initialCycleDays는 1 이상이어야 합니다.")
     val initialCycleDays: Int? = null,
-    @Schema(description = "반복할 요일입니다. initialCycleDays와 둘 중 하나만 보냅니다.", example = "[\"TUESDAY\", \"FRIDAY\"]")
+    @Schema(description = "반복할 요일입니다. initialCycleDays, weekdays, dueOn 중 하나만 보냅니다.", example = "[\"TUESDAY\", \"FRIDAY\"]")
     @field:Size(min = 1, message = "weekdays는 하나 이상이어야 합니다.")
     @param:JsonSetter(contentNulls = Nulls.FAIL)
     val weekdays: Set<DayOfWeek>? = null,
+    @Schema(description = "반복하지 않고 한 번만 할 날짜입니다. initialCycleDays, weekdays, dueOn 중 하나만 보냅니다.", example = "2026-12-24")
+    val dueOn: LocalDate? = null,
 )
 
 data class UpdateRoutineReqDto(
@@ -66,7 +69,7 @@ data class RoutineResDto(
     val id: Long,
     val name: String,
     val category: RoutineCategory,
-    @Schema(description = "회원이 정한 주기(일)입니다. 요일 반복이면 null입니다.")
+    @Schema(description = "회원이 정한 주기(일)입니다. 요일 반복이거나 한 번만 할 일이면 null입니다.")
     val cycleDays: Int?,
     val source: CycleSource,
     val lastCompletedAt: Instant?,
@@ -79,7 +82,12 @@ data class RoutineResDto(
     val recordedCycleDays: Int? = null,
     @Schema(description = "주기를 바꾸자는 제안입니다. 없으면 null입니다.")
     val cycleSuggestion: CycleSuggestionResDto? = null,
+    @Schema(description = "반복하지 않고 한 번만 할 일이면 true입니다. 완료하면 목록에서 빠집니다.")
+    val oneTime: Boolean = false,
 )
+
+/** 한 번만 할 일을 끝냈는지. 끝낸 일은 다음 예정일이 없다. */
+fun RoutineResDto.isFinished(): Boolean = oneTime && nextDueAt == null
 
 fun RoutineTask.toResDto(pattern: PatternResDto) =
     RoutineResDto(
@@ -96,4 +104,5 @@ fun RoutineTask.toResDto(pattern: PatternResDto) =
         recordedCycleDays = pattern.recordedCycleDays,
         // 분리수거는 배출일이 정해진 일이라 주기를 바꾸자고 하지 않는다.
         cycleSuggestion = pattern.cycleSuggestion.takeIf { category != RoutineCategory.RECYCLING },
+        oneTime = pattern.oneTime,
     )

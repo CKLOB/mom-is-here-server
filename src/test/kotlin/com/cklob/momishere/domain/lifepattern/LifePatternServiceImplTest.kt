@@ -164,7 +164,7 @@ class LifePatternServiceImplTest {
 
     @Test
     fun `기록이 없으면 부족하다고 알리고 제안하지 않는다`() {
-        givenRoutine(1L, "빨래")
+        givenRoutine(1L, "빨래", cycleDays = 7)
 
         val res = service.getLifePattern(MEMBER_ID)
 
@@ -185,6 +185,21 @@ class LifePatternServiceImplTest {
         assertFalse(res.calendarIntegrated)
         assertNull(res.busyDay)
         assertNull(res.suggestion)
+    }
+
+    @Test
+    fun `한 번만 할 일은 한 횟수로만 세고 습관과 제안에는 넣지 않는다`() {
+        routines += RoutineTask(MEMBER_ID, "세탁소 들르기", RoutineCategory.OTHER, at("2026-12-01T00:00"), 1L)
+        patterns += ActivityPattern(MEMBER_ID, activityKeyFor(1L), null, CycleSource.OBSERVED, nextDueAt = at("2026-12-24T18:00"))
+        postponeOn(1L, "2026-12-01T09:00", "2026-12-09T09:00", "2026-12-17T09:00")
+        complete(1L, "2026-12-21T09:00")
+        givenEvents(*BUSY_TOMORROW)
+
+        val res = service.getLifePattern(MEMBER_ID)
+
+        assertEquals(emptyList(), res.routines)
+        assertNull(res.suggestion)
+        assertEquals(listOf(RoutineCount("세탁소 들르기", 1)), res.weekly?.routines)
     }
 
     @Test

@@ -23,6 +23,7 @@ import org.springframework.web.method.support.HandlerMethodArgumentResolver
 import org.springframework.web.method.support.ModelAndViewContainer
 import java.time.DayOfWeek
 import java.time.Instant
+import java.time.LocalDate
 import kotlin.test.Test
 
 class RoutineControllerTest {
@@ -69,6 +70,21 @@ class RoutineControllerTest {
             .andExpect(jsonPath("$.notificationEnabled").value(true))
             .andExpect(jsonPath("$.cycleSuggestion.suggestedCycleDays").value(5))
             .andExpect(jsonPath("$.cycleSuggestion.intervalCount").value(3))
+    }
+
+    @Test
+    fun `한 번만 할 일은 dueOn으로 만들고 oneTime으로 알려준다`() {
+        val reqDto = CreateRoutineReqDto("세탁소 들르기", RoutineCategory.OTHER, dueOn = LocalDate.of(2026, 12, 24))
+        given(routineService.createRoutine(1L, reqDto)).willReturn(routineRes(cycleDays = null).copy(oneTime = true))
+
+        mockMvc
+            .perform(
+                post("/v1/routines")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{"name":"세탁소 들르기","category":"OTHER","dueOn":"2026-12-24"}"""),
+            ).andExpect(status().isCreated)
+            .andExpect(jsonPath("$.oneTime").value(true))
+            .andExpect(jsonPath("$.cycleDays").isEmpty)
     }
 
     @Test
