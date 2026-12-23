@@ -1,12 +1,17 @@
 package com.cklob.momishere.domain.ai.voiceclone
 
 import com.cklob.momishere.domain.ai.chat.ChatService
+import com.cklob.momishere.domain.ai.chat.FindAiAnswerReqDto
+import com.cklob.momishere.domain.ai.clone.CloneService
 import com.cklob.momishere.domain.ai.voice.AiSpeechClient
 import com.cklob.momishere.domain.auth.AuthService
 import com.cklob.momishere.domain.auth.MemberLanguage
 import com.cklob.momishere.domain.auth.MemberService
+import com.cklob.momishere.domain.connect.Connection
 import com.cklob.momishere.domain.connect.ConnectionRepository
+import com.cklob.momishere.domain.connect.RelationType
 import com.cklob.momishere.domain.consent.ConsentService
+import com.cklob.momishere.domain.consent.ConsentType
 import com.cklob.momishere.global.InMemoryTransactionManager
 import com.cklob.momishere.global.exception.ExpectedException
 import org.mockito.BDDMockito.given
@@ -27,6 +32,7 @@ class VoiceCloneServiceImplTest {
     private val aiVoiceCloneClient = mock(AiVoiceCloneClient::class.java)
     private val aiSpeechClient = mock(AiSpeechClient::class.java)
     private val consentService = mock(ConsentService::class.java)
+    private val cloneService = mock(CloneService::class.java)
     private val connectionRepository = mock(ConnectionRepository::class.java)
     private val authService = mock(AuthService::class.java)
     private val chatService = mock(ChatService::class.java)
@@ -50,6 +56,7 @@ class VoiceCloneServiceImplTest {
             aiVoiceCloneClient = aiVoiceCloneClient,
             aiSpeechClient = aiSpeechClient,
             consentService = consentService,
+            cloneService = cloneService,
             connectionRepository = connectionRepository,
             authService = authService,
             chatService = chatService,
@@ -104,5 +111,24 @@ class VoiceCloneServiceImplTest {
 
         verify(mockService).delete(20L)
         assertEquals(HttpStatus.NO_CONTENT, response.statusCode)
+    }
+
+    @Test
+    fun `부모가 클론을 끄면 자녀의 통화와 답변 읽기에 그 부모의 음색을 쓰지 않는다`() {
+        given(voiceCloneRepository.findByMemberId(20L)).willReturn(VoiceClone(memberId = 20L, providerVoiceId = "voice_abc", id = 1L))
+        given(consentService.isAgreed(20L, ConsentType.VOICE_CLONE)).willReturn(true)
+        given(
+            connectionRepository.findByMemberLowIdAndMemberHighId(10L, 20L),
+        ).willReturn(Connection(10L, 20L, RelationType.PARENT, parentMemberId = 20L))
+        given(chatService.findAiAnswer(FindAiAnswerReqDto(10L, 5L))).willReturn("밥 먹어라")
+        given(aiSpeechClient.synthesize(10L, "밥 먹어라", null)).willReturn(byteArrayOf(1))
+        assertEquals("voice_abc", service.findCallVoiceId(10L, 20L))
+
+        given(cloneService.findPausedParentIds(10L)).willReturn(setOf(20L))
+
+        assertEquals(null, service.findCallVoiceId(10L, 20L))
+        assertEquals(VoiceSource.DEFAULT, service.synthesize(SynthesizeClonedSpeechReqDto(10L, 20L, null, 5L)).source)
+        // 본인은 자기 음색을 계속 들을 수 있다.
+        assertEquals("voice_abc", service.findCallVoiceId(20L, 20L))
     }
 }

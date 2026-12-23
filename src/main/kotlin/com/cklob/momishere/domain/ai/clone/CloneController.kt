@@ -61,7 +61,9 @@ class CloneController(
 
     @Operation(
         summary = "AI 인터뷰 답변 저장",
-        description = "부모가 질문에 답합니다. 같은 질문에 다시 답하면 덮어쓰고, 만들어 둔 프로필 초안은 지웁니다.",
+        description =
+            "부모가 질문에 답합니다. 같은 질문에 다시 답하면 덮어쓰고, 만들어 둔 프로필 초안은 지웁니다. " +
+                "활성 클론에 답하면 활성 상태를 유지하고, 승인하기 전에는 AI 답변에 쓰지 않습니다. 부모의 CLONE 동의가 필요합니다.",
     )
     @PutMapping("/{cloneId}/interview/answers/{questionNo}")
     fun answer(
@@ -73,7 +75,9 @@ class CloneController(
 
     @Operation(
         summary = "프로필 초안 생성",
-        description = "인터뷰 답변을 AI가 생활 방식·조언·표현으로 정리합니다. 부모 답변에 그대로 있는 구절을 인용한 항목만 남깁니다.",
+        description =
+            "인터뷰 답변을 AI가 생활 방식·조언·표현으로 정리합니다. 부모 답변에 그대로 있는 구절을 인용한 항목만 남깁니다. " +
+                "활성 클론이면 더하거나 고친 답변만 정리합니다. 부모의 CLONE 동의가 필요합니다.",
     )
     @PostMapping("/{cloneId}/profile")
     fun generateProfile(
@@ -90,7 +94,9 @@ class CloneController(
 
     @Operation(
         summary = "프로필 승인",
-        description = "부모가 고른 항목만 승인하고 클론을 활성화합니다. 승인한 항목만 AI 답변에 쓰입니다.",
+        description =
+            "부모가 고른 항목만 승인하고 클론을 활성화합니다. 승인한 항목만 AI 답변에 쓰입니다. " +
+                "이미 활성이면 전에 승인한 항목에 합칩니다. 분류마다 20개까지 승인할 수 있습니다.",
     )
     @PostMapping("/{cloneId}/approve")
     fun approve(
@@ -98,6 +104,19 @@ class CloneController(
         @PathVariable cloneId: Long,
         @Valid @RequestBody reqDto: ApproveProfileBodyReqDto,
     ): CloneProfileResDto = cloneService.approve(ApproveProfileReqDto(memberId, cloneId, reqDto.itemIds))
+
+    @Operation(
+        summary = "클론 사용 끄기와 켜기",
+        description =
+            "부모만 할 수 있습니다. 끄면 이 자녀의 AI 채팅과 통화에서 부모의 프로필, 가족 지식, 음색과 지난 답변을 쓰지 않습니다. " +
+                "프로필과 답변은 지우지 않으며 다시 켜면 돌아옵니다.",
+    )
+    @PutMapping("/{cloneId}/enabled")
+    fun setEnabled(
+        @AuthenticationPrincipal memberId: Long,
+        @PathVariable cloneId: Long,
+        @Valid @RequestBody reqDto: SetCloneEnabledBodyReqDto,
+    ): CloneResDto = cloneService.setEnabled(SetCloneEnabledReqDto(memberId, cloneId, requireNotNull(reqDto.enabled)))
 
     @Operation(
         summary = "클론 해제",

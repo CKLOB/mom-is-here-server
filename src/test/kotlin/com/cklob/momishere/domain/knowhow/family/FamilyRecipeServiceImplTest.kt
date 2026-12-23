@@ -1,5 +1,6 @@
 package com.cklob.momishere.domain.knowhow.family
 
+import com.cklob.momishere.domain.ai.clone.CloneService
 import com.cklob.momishere.domain.auth.MemberLanguage
 import com.cklob.momishere.domain.auth.MemberService
 import com.cklob.momishere.domain.connect.ConnectService
@@ -39,6 +40,7 @@ class FamilyRecipeServiceImplTest {
     private val memberService =
         mock(MemberService::class.java).apply { given(findLanguage(anyLong())).willReturn(MemberLanguage.KO) }
     private val consentService = mock(ConsentService::class.java)
+    private val cloneService = mock(CloneService::class.java)
     private val service =
         FamilyRecipeServiceImpl(
             familyRecipeRepository = recipes,
@@ -49,6 +51,7 @@ class FamilyRecipeServiceImplTest {
             notificationService = notificationService,
             memberService = memberService,
             consentService = consentService,
+            cloneService = cloneService,
             transactionTemplate = TransactionTemplate(InMemoryTransactionManager()),
         )
 
@@ -399,5 +402,39 @@ class FamilyRecipeServiceImplTest {
         assertEquals(HttpStatus.BAD_REQUEST, assertFailsWith<ExpectedException> { service.update(1L, 7L, asTip) }.status)
         assertEquals("된장찌개", recipe.title)
         verifyNoInteractions(indexService, notificationService)
+    }
+
+    @Test
+    fun `부모가 클론을 끄면 그 부모의 글과 색인을 그 자녀의 AI에 쓰지 않고 다시 켜면 쓴다`() {
+        connect(1L, 2L to RelationType.PARENT, 6L to RelationType.PARENT)
+        connect(5L, 2L to RelationType.PARENT)
+        given(consentService.isAgreed(anyLong(), eqType(ConsentType.FAMILY_CONNECT))).willReturn(true)
+        val items =
+            listOf(
+                approved("끈 부모 글", 2L, 1L, id = 11L).apply { indexFamilyId = 2L },
+                approved("형제 글", 5L, 2L, id = 12L).apply { indexFamilyId = 2L },
+                approved("내 글", 1L, 2L, id = 13L).apply { indexFamilyId = 2L },
+                approved("다른 부모 글", 6L, 1L, id = 14L).apply { indexFamilyId = 6L },
+            )
+        given(recipes.findAllById(anySet())).willAnswer { call -> items.filter { it.id in call.getArgument<Set<Long>>(0) } }
+        given(recipes.findAllByAuthorMemberIdInAndStatusOrderByIdDesc(anyList(), eqStatus(ApprovalStatus.APPROVED)))
+            .willAnswer { call -> items.filter { it.authorMemberId in call.getArgument<List<Long>>(0) } }
+        val ids = (11L..14L).toList()
+
+        given(cloneService.findPausedParentIds(1L)).willReturn(setOf(2L))
+        assertEquals(setOf(13L, 14L), service.findUsableIdsForAi(1L, ids))
+        assertEquals(listOf("내 글", "다른 부모 글"), service.findTitlesForAi(1L))
+        assertEquals(emptyList(), service.findForAi(1L, listOf("끈 부모 글")))
+        // 다른 자녀의 클론은 끄지 않았다.
+        assertEquals(setOf(11L, 12L, 13L), service.findUsableIdsForAi(5L, ids))
+
+        given(cloneService.findPausedParentIds(1L)).willReturn(emptySet())
+        assertEquals(ids.toSet(), service.findUsableIdsForAi(1L, ids))
+        assertEquals(listOf("끈 부모 글", "내 글", "다른 부모 글"), service.findTitlesForAi(1L))
+    }
+
+    private fun eqStatus(status: ApprovalStatus): ApprovalStatus {
+        org.mockito.Mockito.eq(status)
+        return status
     }
 }

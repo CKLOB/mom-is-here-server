@@ -159,9 +159,10 @@ class CloneServiceImplTest {
                 aiCallStates += currentTxState()
                 draft
             }
-        given(parentCloneRepository.findById(1L)).willAnswer {
+        given(parentCloneRepository.findById(1L)).willReturn(Optional.of(clone))
+        given(parentCloneRepository.findLockedById(1L)).willAnswer {
             loadStates += currentTxState()
-            Optional.of(clone)
+            clone
         }
         given(cloneInterviewAnswerRepository.findAllByCloneIdOrderByQuestionNoAsc(1L))
             .willReturn(listOf(CloneInterviewAnswer(cloneId = 1L, questionNo = 1, question = "질문", answer = "수건은 따로 빨아")))
@@ -212,7 +213,8 @@ class CloneServiceImplTest {
             mock(ParentCloneRepository::class.java) {
                 when (it.method.name) {
                     "save" -> clone
-                    "findById" -> Optional.of(clone)
+                    "findLockedById" -> clone
+                    "findAllByChildIdAndParentId" -> listOf(clone)
                     "existsByChildIdAndParentIdAndStatusNot" -> false
                     else -> null
                 }
