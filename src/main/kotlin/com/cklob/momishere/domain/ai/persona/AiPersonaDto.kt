@@ -118,11 +118,11 @@ data class AiPersonaResDto(
     val relationLabel: String,
     val traits: String?,
     val tonePreset: AiStyle?,
-    @Schema(description = "고른 목소리 키입니다. 고르지 않았거나 더는 제공하지 않는 목소리면 null이고 기본 음성으로 통화합니다.")
-    val voiceKey: String? = null,
     val hasPhoto: Boolean,
     val createdAt: Instant,
     val updatedAt: Instant,
+    @Schema(description = "고른 목소리 키입니다. 고르지 않았거나 더는 제공하지 않는 목소리면 null이고 기본 음성으로 통화합니다.")
+    val voiceKey: String? = null,
 )
 
 data class AiPersonaPhotoContent(
