@@ -178,7 +178,8 @@ class BriefingServiceImpl(
         today: LocalDate,
     ): BriefingDraft? {
         val snapshot = calendarService.getToday(memberId)
-        val source = loadSource(memberId, today, snapshot.events)
+        // 연동하지 않은 회원의 오늘 일정에는 직접 적은 일정이 들어 있다. AI에는 연동과 동의가 있을 때만 보낸다.
+        val source = loadSource(memberId, today, if (snapshot.calendarIntegrated) snapshot.events else emptyList())
         if (source.dueRoutines.isEmpty() && source.events.isEmpty() && snapshot.weather == null) return null
 
         // AI 서비스가 실패하거나 항목이 없으면 규칙 결과를 쓴다. 정해진 시각의 브리핑이 빠지면 안 된다 (ADR 0015 §3).

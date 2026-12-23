@@ -46,6 +46,7 @@ class BriefingServiceImplTest {
     private val routines = mutableListOf<RoutineResDto>()
     private val events = mutableListOf<CalendarEventResDto>()
     private val completed = mutableListOf<Long>()
+    private var calendarIntegrated = true
     private var weather: WeatherForecast? = WeatherForecast("11", "비", 4.0)
     private var language = MemberLanguage.KO
     private var style = AiStyle.GENTLE
@@ -94,9 +95,9 @@ class BriefingServiceImplTest {
             when (invocation.method.name) {
                 "getToday" -> {
                     calls += "weather" to currentTxState()
-                    TodayResDto(calendarIntegrated = true, events = events.toList(), weather = weather)
+                    TodayResDto(calendarIntegrated = calendarIntegrated, events = events.toList(), weather = weather)
                 }
-                else -> events.toList()
+                else -> events.filter { calendarIntegrated }
             }
         }
     private val aiServiceClient =
@@ -148,6 +149,16 @@ class BriefingServiceImplTest {
             ),
             calls,
         )
+    }
+
+    @Test
+    fun `연동하지 않은 회원이 직접 적은 일정은 브리핑 재료로 쓰지 않는다`() {
+        calendarIntegrated = false
+        weather = null
+        events += event(1L, "장보기")
+
+        assertEquals(emptyList(), titles())
+        assertEquals(0, calls.count { it.first == "ai" })
     }
 
     @Test

@@ -17,6 +17,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import org.springframework.test.web.servlet.setup.MockMvcBuilders
@@ -163,6 +164,42 @@ class CalendarControllerTest {
                     .content(objectMapper.writeValueAsString(req)),
             ).andExpect(status().isBadRequest)
             .andExpect(jsonPath("$.status").value(400))
+    }
+
+    @Test
+    fun `예전 앱처럼 제목과 시각만 보내도 일정을 받는다`() {
+        val start = Instant.parse("2026-12-04T05:00:00Z")
+        val end = Instant.parse("2026-12-04T06:00:00Z")
+        given(calendarService.addEvent(1L, CreateCalendarEventReqDto("치과", start, end)))
+            .willReturn(CalendarEventResDto(10L, "치과", start, end, source = CalendarEventSource.MANUAL))
+
+        mockMvc
+            .perform(
+                post("/v1/calendar/events")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{"title":"치과","startAt":"$start","endAt":"$end"}"""),
+            ).andExpect(status().isCreated)
+            .andExpect(jsonPath("$.allDay").value(false))
+            .andExpect(jsonPath("$.source").value("MANUAL"))
+    }
+
+    @Test
+    fun `일정을 수정하면 바뀐 일정을 돌려주고 장소가 100자를 넘으면 400이다`() {
+        val start = Instant.parse("2026-12-04T05:00:00Z")
+        val req = UpdateCalendarEventReqDto("여행", start, start.plusSeconds(86_400), allDay = true, location = "부산역")
+        given(calendarService.updateEvent(1L, 10L, req)).willReturn(
+            CalendarEventResDto(10L, "여행", start, req.endAt, null, true, "부산역", CalendarEventSource.MANUAL),
+        )
+
+        fun update(body: UpdateCalendarEventReqDto) =
+            mockMvc.perform(
+                put("/v1/calendar/events/10").contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(body)),
+            )
+        update(req)
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.allDay").value(true))
+            .andExpect(jsonPath("$.location").value("부산역"))
+        update(req.copy(location = "가".repeat(101))).andExpect(status().isBadRequest)
     }
 
     @Test

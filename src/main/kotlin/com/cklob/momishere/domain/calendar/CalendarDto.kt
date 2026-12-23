@@ -32,6 +32,26 @@ data class CreateCalendarEventReqDto(
     @Schema(description = "기기 캘린더 일정 식별자. 값이 있으면 같은 회원의 동일 식별자 일정을 갱신(upsert)합니다.")
     @field:Size(max = 255, message = "externalId는 255자 이하여야 합니다.")
     val externalId: String? = null,
+    @Schema(description = "종일 일정 여부입니다. startAt은 첫날 0시, endAt은 마지막 날 다음 날 0시로 보냅니다.")
+    val allDay: Boolean = false,
+    @Schema(description = "직접 적은 일정의 장소입니다. externalId가 있으면 저장하지 않습니다.")
+    @field:Size(max = 100, message = "location은 100자 이하여야 합니다.")
+    val location: String? = null,
+)
+
+data class UpdateCalendarEventReqDto(
+    @field:NotBlank(message = "title은 필수입니다.")
+    @field:Size(max = 100, message = "title은 100자 이하여야 합니다.")
+    val title: String,
+    @field:NotNull(message = "startAt은 필수입니다.")
+    val startAt: Instant,
+    @field:NotNull(message = "endAt은 필수입니다.")
+    val endAt: Instant,
+    @Schema(description = "종일 일정 여부입니다. 생략하면 false로 바꿉니다.")
+    val allDay: Boolean = false,
+    @Schema(description = "장소입니다. 생략하면 지웁니다.")
+    @field:Size(max = 100, message = "location은 100자 이하여야 합니다.")
+    val location: String? = null,
 )
 
 data class CalendarEventResDto(
@@ -40,6 +60,10 @@ data class CalendarEventResDto(
     val startAt: Instant,
     val endAt: Instant,
     val externalId: String? = null,
+    val allDay: Boolean = false,
+    val location: String? = null,
+    @Schema(description = "일정의 출처입니다. DEVICE는 연동을 끄면 지우고 MANUAL은 남깁니다.")
+    val source: CalendarEventSource = CalendarEventSource.DEVICE,
 )
 
 fun CalendarEvent.toResDto() =
@@ -49,6 +73,9 @@ fun CalendarEvent.toResDto() =
         startAt = startAt,
         endAt = endAt,
         externalId = externalId,
+        allDay = allDay,
+        location = location,
+        source = source,
     )
 
 data class TodayResDto(

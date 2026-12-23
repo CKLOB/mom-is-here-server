@@ -53,8 +53,7 @@ class DailyCareServiceImpl(
             val snapshot = calendarService.getToday(memberId)
             val content =
                 MorningContent(
-                    // 내일 0시에 시작하는 종일 일정이 오늘 일정에 섞여 온다.
-                    events = snapshot.events.filter { it.startAt.isBefore(endOfToday) },
+                    events = snapshot.events,
                     tasks = routineService.listRoutines(memberId).filter { it.nextDueAt?.isBefore(endOfToday) == true }.map { it.name },
                     bills = billService.list(memberId).filter { isBillReminderDay(it, today) },
                     weather = snapshot.weather,
