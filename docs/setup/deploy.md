@@ -75,7 +75,14 @@
 - `app`에 `healthcheck`(`/actuator/health`, `curl`)를 넣어 두 컨테이너의 전환 시점을 Docker가 알 수 있게 한다.
 - `application.yml`의 `server.shutdown: graceful`과 `spring.lifecycle.timeout-per-shutdown-phase: 20s`로, 옛 컨테이너가 진행 중인 요청을 끝내고 받기를 멈춘 뒤 종료하게 한다.
 - `docker-compose.prod.yml`의 `app` `stop_grace_period: 30s`로, graceful shutdown이 끝낼 시간(20s)보다 Docker의 SIGKILL 유예가 더 길게 한다.
-- Caddy(`proxy`)의 `app:8080` 쪽 `reverse_proxy`에 `lb_try_duration 40s`를 둬서, 옛 컨테이너가 받기를 멈춘 뒤 새 컨테이너가 뜰 때까지 Caddy가 요청을 최대 40초 붙들고 재시도하게 한다. 이 구간은 앱에서 지연으로 보일 뿐 502로 보이지 않는다.
+- Caddy(`proxy`)의 `app:8080` 쪽 `reverse_proxy`에 `lb_try_duration 50s`를 둬서, 옛 컨테이너가 받기를 멈춘 뒤 새 컨테이너가 뜰 때까지 Caddy가 요청을 최대 50초 붙들고 재시도하게 한다. 50초는 종료 유예 30초와 부팅 약 19초를 더한 값이다. 이 구간은 앱에서 지연으로 보일 뿐 502로 보이지 않는다.
+- Caddy는 app에 연결하지 못한 요청만 다시 보낸다. app이 이미 받은 POST는 두 번 처리될 수 있어 다시 보내지 않는다. 그래서 app이 내려가는 순간에 걸린 POST는 드물게 502가 난다.
 - `/v1/calls*` (AI 통화 WebSocket) 쪽은 그대로다. 이 구간에서 끊길 수 있다.
 
-로컬 재현 결과(실제 운영 서버로는 검증하지 못했다)는 PR #232 본문을 참고한다.
+### Caddy 설정을 바꿀 때
+
+`docker-compose.prod.yml`의 `configs.caddyfile`만 고치고 배포하면 된다. 서버에서 손으로 `--force-recreate` 하지 않는다.
+
+- `docker compose up -d`는 `configs` 내용이 바뀌어도 떠 있는 `proxy`를 다시 만들지 않는다. 그래서 같은 내용을 `proxy`의 라벨에도 넣는다(YAML 앵커라 한 곳만 고친다). 내용이 바뀌면 라벨이 바뀌어 `proxy`를 다시 만들고, 그대로면 건드리지 않는다.
+- CD는 먼저 `caddy validate`로 새 설정을 검사한다. 잘못됐으면 배포가 실패하고 떠 있는 `proxy`와 `app`은 그대로 남는다. 서버의 `docker-compose.prod.yml`은 이미 잘못된 파일로 바뀌어 있으니, 고쳐서 다시 배포하기 전에는 서버에서 `up -d`를 손으로 실행하지 않는다.
+- CD는 `proxy`를 `app`보다 먼저 바꾼다. `proxy`가 바뀌는 1초 미만 동안은 새 연결이 거부될 수 있다. `caddy:2` 이미지가 새로 나온 배포에서도 `proxy`가 바뀐다.
