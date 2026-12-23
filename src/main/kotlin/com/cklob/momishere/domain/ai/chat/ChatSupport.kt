@@ -1,7 +1,6 @@
 package com.cklob.momishere.domain.ai.chat
 
 import com.cklob.momishere.domain.ai.AiStyle
-import com.cklob.momishere.domain.ai.action.ActionResult
 import com.cklob.momishere.domain.ai.clone.CloneProfileItem
 import com.cklob.momishere.domain.ai.clone.ParentLabel
 import com.cklob.momishere.domain.ai.clone.buildParentProfile
@@ -118,7 +117,7 @@ fun buildChatRequest(
     customPersona: CustomPersona? = null,
     lifeContext: LifeContext? = null,
     remember: Boolean = false,
-    actions: List<ActionResult> = emptyList(),
+    acted: ActionOutcome = ActionOutcome(),
 ): ChatRequest =
     ChatRequest(
         message = question,
@@ -129,7 +128,8 @@ fun buildChatRequest(
         customPersona = customPersona,
         lifeContext = lifeContext,
         remember = true.takeIf { remember },
-        actionResults = actions.map { it.toAiResult() }.ifEmpty { null },
+        actionResults = acted.results.map { it.toAiResult() }.ifEmpty { null },
+        actionsTruncated = true.takeIf { acted.truncated },
     )
 
 /** 최신순 메시지를 오래된 순 대화 이력으로 바꾼다. 이력은 사용자 질문으로 시작해야 하므로 맨 앞의 AI 답변은 뺀다. */

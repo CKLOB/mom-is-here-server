@@ -3,16 +3,27 @@ package com.cklob.momishere.domain.ai.chat
 import com.cklob.momishere.domain.ai.action.ActionCommand
 import com.cklob.momishere.domain.ai.action.ActionResult
 import com.cklob.momishere.domain.ai.action.ActionStatus
+import com.cklob.momishere.domain.ai.action.MAX_ACTION_COMMANDS
 import java.util.UUID
 import com.cklob.momishere.global.ai.client.models.ActionResult as AiActionResult
 
 /** AI 서비스 `/v1/actions/plan`의 응답. 생성 모델로 읽으면 모르는 `kind` 하나에 전체가 실패하므로 server의 명령으로 바로 읽는다. */
 data class ActionPlan(
     val commands: List<ActionCommand>,
+    /** 한 번에 시킨 일이 많아 뒤의 것을 뺐는지. 이 값이 없던 AI 서비스면 false다. */
+    val truncated: Boolean = false,
+)
+
+/** 이번 말이 시킨 일의 결과. [truncated]면 뒤에 말한 일은 [results]에 없고 하지도 않았다. */
+data class ActionOutcome(
+    val results: List<ActionResult> = emptyList(),
+    val truncated: Boolean = false,
 )
 
 /** plan이 실패해 무엇을 시켰는지 모를 때의 결과. AI와 앱은 모르는 kind를 하지 않은 것으로 다룬다. */
 val PLAN_FAILED = ActionResult("UNKNOWN", ActionStatus.FAILED, "말한 일을 알아듣지 못해서 아무것도 하지 않았어요. 다시 말해 주세요.")
+
+private const val TRUNCATED_LINE = "한 번에 ${MAX_ACTION_COMMANDS}개까지만 할 수 있어서 나머지는 아직 하지 못했어요. 다시 말해 주세요."
 
 private val ORDER =
     Regex(
@@ -37,8 +48,11 @@ fun isClearOrder(question: String): Boolean = ORDER.containsMatchIn(question)
 fun ActionResult.toAiResult() = AiActionResult(kind = kind, status = status.name, text = text, undoable = undoable, candidates = candidates)
 
 /** 답변을 만들지 못했을 때 결과의 글로 만드는 답. */
-fun buildActionAnswer(results: List<ActionResult>): String =
-    results.joinToString("\n") { it.text + if (it.candidates.isEmpty()) "" else it.candidates.joinToString(prefix = " (", postfix = ")") }
+fun buildActionAnswer(outcome: ActionOutcome): String {
+    val lines =
+        outcome.results.map { it.text + if (it.candidates.isEmpty()) "" else it.candidates.joinToString(prefix = " (", postfix = ")") }
+    return (if (outcome.truncated) lines + TRUNCATED_LINE else lines).joinToString("\n")
+}
 
 /**
  * 같은 요청을 두 번 실행하지 않는 데 쓰는 값. 앱이 requestId를 보내면 그 값이다.
