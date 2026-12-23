@@ -103,14 +103,14 @@ class CalendarServiceImpl(
         return TodayResDto(calendarIntegrated = integrated, events = events, weather = weather)
     }
 
-    override fun getTodayEvents(memberId: Long): List<CalendarEventResDto> {
-        val integrated =
-            isCalendarIntegrated(
-                findSettingOrDefault(memberId).enabled,
-                consentService.isAgreed(memberId, ConsentType.CALENDAR_INTEGRATION),
-            )
-        return if (integrated) findTodayEvents(memberId) else emptyList()
-    }
+    override fun getTodayEvents(memberId: Long): List<CalendarEventResDto> =
+        if (isIntegrated(memberId)) findTodayEvents(memberId) else emptyList()
+
+    override fun findEventStartTimes(
+        memberId: Long,
+        from: Instant,
+        toExclusive: Instant,
+    ): List<Instant>? = if (isIntegrated(memberId)) calendarEventRepository.findStartTimes(memberId, from, toExclusive) else null
 
     override fun getMonth(
         memberId: Long,
@@ -169,6 +169,12 @@ class CalendarServiceImpl(
                 name = region.name,
             )
         }
+
+    private fun isIntegrated(memberId: Long): Boolean =
+        isCalendarIntegrated(
+            findSettingOrDefault(memberId).enabled,
+            consentService.isAgreed(memberId, ConsentType.CALENDAR_INTEGRATION),
+        )
 
     private fun findTodayEvents(memberId: Long): List<CalendarEventResDto> {
         val zone = clock.zone
