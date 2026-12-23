@@ -140,7 +140,7 @@ class ChatServiceImpl(
             )
         var lifeContext = buildLifeContext()
         // 대화와 페르소나가 본인 것인지 모두 확인한 뒤에만 실행한다.
-        val actions = planning?.join()?.invoke().orEmpty()
+        val actions = toToldResults(reqDto.question, planning?.join()?.invoke().orEmpty())
         // 바뀐 것이 있으면 앞에서 만든 생활 정보는 낡은 값이다.
         if (actions.any { it.status == ActionStatus.DONE }) {
             familyItemIds.clear()

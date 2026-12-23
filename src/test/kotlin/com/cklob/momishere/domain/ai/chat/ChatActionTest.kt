@@ -289,6 +289,37 @@ class ChatActionTest {
     }
 
     @Test
+    fun `시키지 않은 지난 이야기에서 찾지 못한 일은 빼고 평소처럼 답한다`() {
+        val task = ActionResult("COMPLETE_TASK", ActionStatus.NOT_FOUND, "'등산' 할 일을 찾지 못했어요.")
+        val item = ActionResult("CHECK_SHOPPING", ActionStatus.NOT_FOUND, "'bed' 장보기 항목을 찾지 못했어요.")
+        results = listOf(task, item)
+
+        val told = say("주말에 등산 갔다 왔어", requestId = "r-1")
+        say("i bought a new bed and it squeaks")
+        given(actionService.findResults(ME, executed.first().requestKey)).willReturn(results)
+        val again = say("주말에 등산 갔다 왔어", requestId = "r-1")
+
+        assertEquals(listOf(emptyList(), emptyList()), listOf(told, again).map { it.actions })
+        assertEquals("답변", told.content)
+        assertTrue(chatBodies.none { it.has("actionResults") })
+        assertTrue(messages.all { it.actions.isEmpty() })
+        chatStatus = 503
+        assertFailsWith<ExpectedException> { say("주말에 등산 갔다 왔어") }
+    }
+
+    @Test
+    fun `분명히 시켰거나 찾은 일과 다른 종류의 결과는 빼지 않는다`() {
+        val missing = ActionResult("COMPLETE_TASK", ActionStatus.NOT_FOUND, "'빨래' 할 일을 찾지 못했어요.")
+        val completed = ActionResult("COMPLETE_TASK", ActionStatus.DONE, "'빨래' 할 일을 오늘 한 것으로 표시했어요.", 103L, true)
+        val postponed = ActionResult("POSTPONE_TASK", ActionStatus.NOT_FOUND, "'빨래' 할 일을 찾지 못했어요.")
+
+        results = listOf(missing)
+        assertEquals(results, say("빨래 완료해줘").actions)
+        results = listOf(missing, completed, postponed)
+        assertEquals(listOf(completed, postponed), say("빨래 했어").actions)
+    }
+
+    @Test
     fun `바로 앞 답변이 물어본 일만 확인을 기다리는 일로 본다`() {
         results = listOf(ASK_MILK)
         say("우유 지워줘")
