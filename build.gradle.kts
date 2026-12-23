@@ -61,6 +61,7 @@ allOpen {
 // AI 서비스 클라이언트 (ai ADR 0002 §5). 스키마 원천은 mom-is-here-ai의 openapi.json이다.
 // 고정한 커밋: CKLOB/mom-is-here-ai@c05c93bf132aba208b26b9113dd502c63f6a447f5c394389d6bd2a0f3ce95033 (develop).
 // 공유 팁 자동 판정(/v1/tips/moderation)만 mom-is-here-ai@1dc59bc969f3d9a5c49ddac360a0393c6bf0cac2 (main)에서 더했다 (#208).
+// 요리 추천의 시간 조건, 제외할 요리, 가족이 적은 조리 시간(/v1/recipes)만 mom-is-here-ai@7ae41bb3048b61db3ae326b04210e0cbb3b5ae1664d1c480d67d13a07a0892ab (develop)에서 더했다 (#228).
 // 생활 정보(lifeContext)와 통화 요약(/v1/call-summaries)만 mom-is-here-ai@7983666b25fa7def5b95527d173aaf5d4c6973985b61d1acd8371045245b60a6에서 더했다 (#227).
 // 질문에 맞춰 더 찾은 기록(lifeContext.lookup)만 mom-is-here-ai@61e343aafffeb0c75e5ccb5f64deaf82486b222079c119f7bb9908a322b4e2f6에서 더했다 (#227).
 // 올릴 때는 그 커밋의 openapi.json으로 src/main/openapi/ai-openapi.json을 바꾸고 위 커밋을 고친다.

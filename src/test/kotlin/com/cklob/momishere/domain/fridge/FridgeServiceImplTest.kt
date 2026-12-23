@@ -144,6 +144,31 @@ class FridgeServiceImplTest {
     }
 
     @Test
+    fun `시간 조건이 있으면 시간을 넘기거나 시간을 모르는 요리를 뺀다`() {
+        dishes = listOf(dish("계란말이", 10), dish("두부 조림", 15), dish("된장찌개", null))
+
+        val result = service.recommend(MEMBER_ID, listOf("두부"), maxCookMinutes = 10)
+
+        assertEquals(listOf("계란말이" to 10), result.map { it.title to it.cookMinutes })
+    }
+
+    @Test
+    fun `AI가 시간 조건을 모르는 옛 버전이면 빈 목록이다`() {
+        dishes = listOf(dish("계란말이", null), dish("두부 조림", null))
+
+        assertEquals(emptyList(), service.recommend(MEMBER_ID, listOf("두부"), maxCookMinutes = 10))
+    }
+
+    @Test
+    fun `시간 조건이 없으면 시간을 모르는 요리도 그대로 준다`() {
+        dishes = listOf(dish("계란말이", 10), dish("된장찌개", null))
+
+        val result = service.recommend(MEMBER_ID, listOf("두부"))
+
+        assertEquals(listOf("계란말이" to 10, "된장찌개" to null), result.map { it.title to it.cookMinutes })
+    }
+
+    @Test
     fun `빈 재료 이름이나 너무 긴 이름이면 AI를 부르지 않고 400이다`() {
         listOf(
             { service.recommend(MEMBER_ID, listOf("두부", " ")) },
@@ -153,6 +178,11 @@ class FridgeServiceImplTest {
         }
         assertEquals(emptyList(), calls)
     }
+
+    private fun dish(
+        name: String,
+        cookMinutes: Int?,
+    ) = Dish(name, Dish.Source.COMMON, emptyList(), emptyList(), listOf("익힌다"), cookMinutes)
 
     private companion object {
         const val MEMBER_ID = 1L
