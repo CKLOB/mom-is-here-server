@@ -42,7 +42,7 @@ interface CheckInCallService {
     fun findCaller(memberId: Long): CheckInCaller
 }
 
-/** clone은 활성 클론일 때만 있다. */
+/** clone은 부모가 켜 둔 활성 클론일 때만 있다. */
 data class CheckInCaller(
     val parentLabel: ParentLabel,
     val clone: CloneResDto?,

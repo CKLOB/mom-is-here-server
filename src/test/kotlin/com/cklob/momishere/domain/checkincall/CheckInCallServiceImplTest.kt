@@ -584,4 +584,19 @@ class CheckInCallServiceImplTest {
         any(CheckInCall::class.java)
         return CheckInCall(memberId = 0L, scheduledDate = LocalDate.EPOCH, scheduledAt = Instant.EPOCH)
     }
+
+    @Test
+    fun `부모가 꺼 둔 클론은 안부 전화를 걸지 않고 켜진 다른 클론이 건다`() {
+        fun clone(
+            id: Long,
+            label: ParentLabel,
+            enabled: Boolean,
+        ) = CloneResDto(id, 1L, id * 10, label, CloneStatus.ACTIVE, Instant.EPOCH, Instant.EPOCH, enabled)
+        val mom = clone(1L, ParentLabel.MOM, enabled = true)
+        given(cloneService.list(ListClonesReqDto(1L))).willReturn(listOf(clone(2L, ParentLabel.DAD, enabled = false), mom))
+        assertEquals(CheckInCaller(ParentLabel.MOM, mom), service.findCaller(1L))
+
+        given(cloneService.list(ListClonesReqDto(1L))).willReturn(listOf(clone(2L, ParentLabel.DAD, enabled = false)))
+        assertEquals(CheckInCaller(ParentLabel.DAD, null), service.findCaller(1L))
+    }
 }

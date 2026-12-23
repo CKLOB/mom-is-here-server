@@ -1,9 +1,17 @@
 package com.cklob.momishere.domain.ai.clone
 
+import jakarta.persistence.LockModeType
 import org.springframework.data.jpa.repository.JpaRepository
+import org.springframework.data.jpa.repository.Lock
 import org.springframework.transaction.annotation.Transactional
 
 interface ParentCloneRepository : JpaRepository<ParentClone, Long> {
+    // 끄기와 승인·해제가 겹쳐도 서로의 변경을 옛 값으로 덮어쓰지 않게 한다.
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    fun findLockedById(id: Long): ParentClone?
+
+    fun findAllByChildIdAndPausedAtIsNotNull(childId: Long): List<ParentClone>
+
     fun findAllByChildIdOrParentIdOrderByIdDesc(
         childId: Long,
         parentId: Long,

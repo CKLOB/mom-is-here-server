@@ -58,6 +58,18 @@ data class ApproveProfileReqDto(
     val itemIds: List<Int>,
 )
 
+data class SetCloneEnabledBodyReqDto(
+    @Schema(description = "AI 답변에 쓸지입니다. false면 끄고 true면 다시 켭니다.")
+    @field:NotNull(message = "enabled는 필수입니다.")
+    val enabled: Boolean?,
+)
+
+data class SetCloneEnabledReqDto(
+    val memberId: Long,
+    val cloneId: Long,
+    val enabled: Boolean,
+)
+
 data class FindUsableProfileReqDto(
     val childId: Long,
     val cloneId: Long,
@@ -72,6 +84,8 @@ data class CloneResDto(
     val status: CloneStatus,
     val createdAt: Instant,
     val updatedAt: Instant,
+    @Schema(description = "부모가 사용을 켜 두었는지입니다. false면 status가 ACTIVE여도 AI 답변에 쓰지 않습니다.")
+    val enabled: Boolean = true,
 )
 
 data class InterviewQuestionResDto(
@@ -80,6 +94,8 @@ data class InterviewQuestionResDto(
     val question: String,
     @Schema(description = "부모가 쓴 답변입니다. 아직 답하지 않았으면 null입니다.")
     val answer: String?,
+    @Schema(description = "활성 클론에 더했거나 고친 뒤 아직 승인하지 않은 답변인지입니다.")
+    val pending: Boolean = false,
 )
 
 data class CloneInterviewResDto(
@@ -116,6 +132,7 @@ fun ParentClone.toResDto() =
         status = status,
         createdAt = createdAt,
         updatedAt = updatedAt,
+        enabled = pausedAt == null,
     )
 
 fun ParentClone.toProfileResDto() =

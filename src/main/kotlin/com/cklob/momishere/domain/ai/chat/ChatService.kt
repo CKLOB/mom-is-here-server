@@ -87,7 +87,10 @@ class ChatServiceImpl(
             reqDto.cloneId
                 ?.let { cloneService.findUsableClone(FindUsableProfileReqDto(reqDto.memberId, it)) }
                 ?.let { ChatParent(it.parentId, it.profile, it.parentLabel) }
-        val parent = pickChatParent(clone, connectService.listConnections(reqDto.memberId))
+        // 부모가 클론을 끄면 그 부모의 가족 지식도 찾지 않는다.
+        val pausedParentIds = cloneService.findPausedParentIds(reqDto.memberId)
+        val connections = connectService.listConnections(reqDto.memberId).filter { it.counterpartMemberId !in pausedParentIds }
+        val parent = pickChatParent(clone, connections)
         val language = memberService.findLanguage(reqDto.memberId)
         val usedCloneId = reqDto.cloneId.takeIf { clone?.profile?.isNotEmpty() == true }
         val counterpart = toCounterpart(usedCloneId, reqDto.personaId)

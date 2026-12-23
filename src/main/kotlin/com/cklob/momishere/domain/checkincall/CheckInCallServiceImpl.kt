@@ -270,7 +270,7 @@ class CheckInCallServiceImpl(
 
     override fun findCaller(memberId: Long): CheckInCaller {
         val clone = preferredClone(memberId)
-        return CheckInCaller(clone?.parentLabel ?: ParentLabel.MOM, clone?.takeIf { it.status == CloneStatus.ACTIVE })
+        return CheckInCaller(clone?.parentLabel ?: ParentLabel.MOM, clone?.takeIf { it.isUsable() })
     }
 
     private fun preferredClone(memberId: Long): CloneResDto? {
@@ -281,8 +281,10 @@ class CheckInCallServiceImpl(
                 log.warn("Failed to resolve callerName from clones for memberId={}", memberId, e)
                 emptyList()
             }
-        return childClones.firstOrNull { it.status == CloneStatus.ACTIVE } ?: childClones.firstOrNull()
+        return childClones.firstOrNull { it.isUsable() } ?: childClones.firstOrNull()
     }
+
+    private fun CloneResDto.isUsable() = status == CloneStatus.ACTIVE && enabled
 
     private fun findOwnedCall(
         checkInCallId: Long,
