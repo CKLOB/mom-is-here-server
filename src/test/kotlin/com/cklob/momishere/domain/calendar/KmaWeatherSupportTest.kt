@@ -1,5 +1,6 @@
 package com.cklob.momishere.domain.calendar
 
+import java.time.LocalDate
 import java.time.ZonedDateTime
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -157,5 +158,72 @@ class KmaWeatherSupportTest {
         val parsed = parseKmaForecast(items, now)
 
         assertEquals(ParsedWeather(summary = "비", temperatureCelsius = 5.5), parsed)
+    }
+
+    @Test
+    fun `가장 가까운 슬롯의 강수확률을 함께 뽑는다`() {
+        val now = ZonedDateTime.parse("2026-12-18T08:40:00+09:00")
+        val items =
+            listOf(
+                KmaForecastItem("TMP", "20261218", "0900", "5.5"),
+                KmaForecastItem("SKY", "20261218", "0900", "4"),
+                KmaForecastItem("PTY", "20261218", "0900", "0"),
+                KmaForecastItem("POP", "20261218", "0900", "60"),
+            )
+
+        val parsed = parseKmaForecast(items, now)
+
+        assertEquals(60, parsed?.precipitationProbability)
+    }
+
+    @Test
+    fun `오늘의 TMX와 TMN이 있으면 하루 한 번만 나와도 최고·최저 기온으로 뽑는다`() {
+        val now = ZonedDateTime.parse("2026-12-18T08:40:00+09:00")
+        val items =
+            listOf(
+                KmaForecastItem("TMP", "20261218", "0900", "5.5"),
+                KmaForecastItem("SKY", "20261218", "0900", "4"),
+                KmaForecastItem("PTY", "20261218", "0900", "0"),
+                KmaForecastItem("TMX", "20261218", "1500", "8.0"),
+                KmaForecastItem("TMN", "20261218", "0600", "-2.0"),
+            )
+
+        val parsed = parseKmaForecast(items, now)
+
+        assertEquals(8.0, parsed?.todayMaxCelsius)
+        assertEquals(-2.0, parsed?.todayMinCelsius)
+    }
+
+    @Test
+    fun `오늘 TMX나 TMN이 아직 발표되지 않았으면 오류 없이 null이다`() {
+        val now = ZonedDateTime.parse("2026-12-18T02:40:00+09:00")
+        val items =
+            listOf(
+                KmaForecastItem("TMP", "20261218", "0200", "1.0"),
+                KmaForecastItem("SKY", "20261218", "0200", "1"),
+                KmaForecastItem("PTY", "20261218", "0200", "0"),
+                // 이른 새벽 발표라 오늘 최저기온(TMN)만 있고 최고기온(TMX)은 아직 없다.
+                KmaForecastItem("TMN", "20261218", "0600", "-2.0"),
+            )
+
+        val parsed = parseKmaForecast(items, now)
+
+        assertEquals(-2.0, parsed?.todayMinCelsius)
+        assertNull(parsed?.todayMaxCelsius)
+    }
+
+    @Test
+    fun `parseTodayMinMax는 내일 TMX와 TMN을 오늘 것으로 섞지 않는다`() {
+        val items =
+            listOf(
+                KmaForecastItem("TMX", "20261218", "1500", "8.0"),
+                KmaForecastItem("TMN", "20261218", "0600", "-2.0"),
+                KmaForecastItem("TMX", "20261219", "1500", "9.0"),
+                KmaForecastItem("TMN", "20261219", "0600", "-1.0"),
+            )
+
+        val (max, min) = parseTodayMinMax(items, LocalDate.parse("2026-12-18"))
+
+        assertEquals(8.0 to -2.0, max to min)
     }
 }
