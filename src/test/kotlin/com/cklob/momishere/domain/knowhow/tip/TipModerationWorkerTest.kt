@@ -67,6 +67,7 @@ class TipModerationWorkerTest {
                 transactionTemplate = TransactionTemplate(InMemoryTransactionManager()),
             )
         given(memberService.findLanguage(1L)).willReturn(MemberLanguage.EN)
+        given(rejections.save(any(TipRejection::class.java))).willAnswer { it.getArgument(0) }
     }
 
     @AfterTest
