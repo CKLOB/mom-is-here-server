@@ -156,7 +156,7 @@ class AiActionServiceTest {
     fun `반복하는 할 일의 첫 예정일은 말한 날짜다`() {
         val result = sayOne(ActionCommand("ADD_TASK", title = "이불 빨래", date = "2026-12-25", repeatDays = 7))
 
-        assertEquals("'이불 빨래' 할 일을 추가했어요. 7일마다 반복하고 다음 예정일은 12월 25일이에요.", result.text)
+        assertEquals("'이불 빨래' 할 일을 추가했어요. 매주 반복하고 다음 예정일은 12월 25일이에요.", result.text)
         assertEquals(LocalDate.of(2026, 12, 25), routines.items.single().dueOn())
     }
 
@@ -635,6 +635,102 @@ class AiActionServiceTest {
 
         assertTrue(actions.rows.all { it.detail == null })
     }
+
+    @Test
+    fun `장보기와 집에 있는 것은 어디에서 넣고 빼는지 말하는 순서로 적는다`() {
+        val milk = ActionCommand("ADD_PANTRY", title = "우유")
+        assertEquals("집에 있는 물건에 '우유'를 추가했어요.", sayOne(milk).text)
+        assertEquals("집에 있는 물건에서 '우유'를 지울까요?", sayOne(milk.copy(kind = "DELETE_PANTRY")).text)
+        assertEquals("집에 있는 물건에서 '우유'를 지웠어요.", sayOne(ActionCommand("CONFIRM")).text)
+        shopping.add("수박")
+        assertEquals("장보기에서 '수박'을 샀다고 표시했어요.", sayOne(ActionCommand("CHECK_SHOPPING", title = "수박")).text)
+    }
+
+    @Test
+    fun `하루마다 반복하면 매일이라고 적는다`() {
+        val text = sayOne(ActionCommand("ADD_TASK", title = "약 먹기", repeatDays = 1)).text
+
+        assertEquals("'약 먹기' 할 일을 추가했어요. 매일 반복하고 다음 예정일은 12월 24일이에요.", text)
+    }
+
+    // 채팅
+
+    @Test
+    fun `확인을 기다리는 글은 바로 앞에서 물어본 일이고 10분 안일 때만 준다`() {
+        shopping.add("우유")
+        val asked = sayOne(ActionCommand("DELETE_SHOPPING", title = "우유"))
+        val ids = setOf(requireNotNull(asked.actionId))
+
+        assertEquals("장보기에서 '우유'를 지울까요?", service.findTalkState(ME, ids).pending)
+        assertNull(service.findTalkState(ME, emptySet()).pending)
+        assertNull(service.findTalkState(OTHER, ids).pending)
+        now = now.plus(ACTION_CONFIRM_WINDOW)
+        assertNull(service.findTalkState(ME, ids).pending)
+    }
+
+    @Test
+    fun `통화에서 한 일도 채팅에서 되돌릴 수 있고 되돌렸거나 24시간이 지나면 아니다`() {
+        fun canUndo(memberId: Long = ME) = service.findTalkState(memberId, emptySet()).canUndo
+        assertFalse(canUndo())
+        say(ActionCommand("ADD_SHOPPING", title = "우유"), key = "call:7:a")
+        now = now.plusSeconds(1)
+
+        assertTrue(canUndo())
+        assertFalse(canUndo(OTHER))
+        sayOne(ActionCommand("UNDO"))
+        assertFalse(canUndo())
+        sayOne(ActionCommand("ADD_SHOPPING", title = "두부"))
+        now = now.plus(ACTION_RETENTION)
+        assertFalse(canUndo())
+    }
+
+    @Test
+    fun `이미 처리한 요청이면 처음 결과를 찾는다`() {
+        val results = say(ActionCommand("ADD_SHOPPING", title = "우유"), key = "chat:a")
+
+        assertEquals(results, service.findResults(ME, "chat:a"))
+        assertNull(service.findResults(OTHER, "chat:a"))
+        assertNull(service.findResults(ME, "chat:b"))
+    }
+
+    @Test
+    fun `저장한 결과는 되돌렸거나 24시간이 지나면 되돌릴 수 없다고 보여 준다`() {
+        val added = say(ActionCommand("ADD_SHOPPING", title = "우유"), ActionCommand("ADD_SHOPPING", title = "두부"))
+        assertEquals(listOf(added), service.refresh(ME, listOf(added)))
+
+        service.undo(ME, requireNotNull(added.first().actionId))
+        val (undone, kept) = service.refresh(ME, listOf(added)).single()
+        assertEquals(added.first().copy(actionId = null, undoable = false), undone)
+        assertEquals(added.last(), kept)
+        assertTrue(service.refresh(OTHER, listOf(added)).single().none { it.undoable || it.actionId != null })
+
+        now = now.plus(ACTION_RETENTION)
+        assertFalse(
+            service
+                .refresh(ME, listOf(added))
+                .single()
+                .last()
+                .undoable,
+        )
+    }
+
+    @Test
+    fun `물어본 일을 확인하면 한 일로, 취소하거나 시간이 지나면 버튼 없이 보여 준다`() {
+        shopping.add("우유")
+        shopping.add("두부")
+        val milk = say(ActionCommand("DELETE_SHOPPING", title = "우유"))
+        assertEquals(milk, service.refresh(ME, listOf(milk)).single())
+
+        service.confirm(ME, requireNotNull(milk.single().actionId))
+        val done = service.refresh(ME, listOf(milk)).single().single()
+        assertEquals(ActionStatus.DONE, done.status)
+        assertEquals("장보기에서 '우유'를 지웠어요.", done.text)
+        assertTrue(done.undoable)
+
+        val tofu = say(ActionCommand("DELETE_SHOPPING", title = "두부"))
+        now = now.plus(ACTION_CONFIRM_WINDOW)
+        assertEquals(tofu.single().copy(actionId = null), service.refresh(ME, listOf(tofu)).single().single())
+    }
 }
 
 private fun RoutineResDto.dueOn(): LocalDate? = nextDueAt?.atZone(KST)?.toLocalDate()
@@ -922,6 +1018,11 @@ private class FakeActions(
         memberId: Long,
         state: AiActionState,
     ) = rows.filter { it.memberId == memberId && it.state == state }
+
+    override fun findAllByMemberIdAndIdIn(
+        memberId: Long,
+        ids: Collection<Long>,
+    ) = rows.filter { it.memberId == memberId && it.id in ids }
 
     override fun findFirstByMemberIdAndExecutedAtLessThanOrderByExecutedAtDesc(
         memberId: Long,

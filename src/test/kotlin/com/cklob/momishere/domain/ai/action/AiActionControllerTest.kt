@@ -23,7 +23,7 @@ import kotlin.test.Test
 private const val INTERNAL = "/internal/ai-calls/10/actions"
 private const val BODY =
     """{"requestId":"t1","memberId":99,"commands":[{"kind":"ADD_SHOPPING","title":"우유","quantity":"2개","all":null}]}"""
-private val DONE = ActionResult("ADD_SHOPPING", ActionStatus.DONE, "'우유' 장보기 항목을 추가했어요.", actionId = 7, undoable = true)
+private val DONE = ActionResult("ADD_SHOPPING", ActionStatus.DONE, "장보기에 '우유'를 추가했어요.", actionId = 7, undoable = true)
 
 @WebMvcTest(AiActionController::class, CallActionController::class)
 @Import(SecurityConfig::class)
@@ -86,7 +86,7 @@ class AiActionControllerTest : AiActionWebTest() {
             status { isOk() }
             content {
                 json(
-                    """{"results":[{"kind":"ADD_SHOPPING","status":"DONE","text":"'우유' 장보기 항목을 추가했어요.",""" +
+                    """{"results":[{"kind":"ADD_SHOPPING","status":"DONE","text":"장보기에 '우유'를 추가했어요.",""" +
                         """"actionId":7,"undoable":true,"candidates":[]}]}""",
                 )
             }

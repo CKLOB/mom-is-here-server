@@ -112,7 +112,7 @@ class ActionText(
         kind: ActionKind,
         steps: List<ActionStep>,
     ): String {
-        val what = what(kind, steps)
+        val what = whatToDo(kind, steps)
         val after = steps.mapNotNull { it.after }
         return when (kind) {
             ActionKind.ADD_TASK -> {
@@ -121,14 +121,14 @@ class ActionText(
                         .single()
                         .task
                         ?.cycleDays
-                        ?.let { "${it}일마다 반복하고 다음" } ?: "한 번만 하고"
-                "${what}을 추가했어요. $repeat 예정일은 ${due(after)}이에요."
+                        ?.let { "${every(it)} 반복하고 다음" } ?: "한 번만 하고"
+                "$what 추가했어요. $repeat 예정일은 ${due(after)}이에요."
             }
-            ActionKind.UPDATE_EVENT -> "${what}을 ${names(after)}으로 바꿨어요."
-            ActionKind.COMPLETE_TASK -> "${what}을 오늘 한 것으로 표시했어요."
-            ActionKind.POSTPONE_TASK -> "${what}을 ${due(after)}로 미뤘어요."
-            ActionKind.CHECK_SHOPPING -> "${what}을 샀다고 표시했어요."
-            else -> if (kind.isDelete()) "${what}을 지웠어요." else "${what}을 추가했어요."
+            ActionKind.UPDATE_EVENT -> "$what ${names(after)}으로 바꿨어요."
+            ActionKind.COMPLETE_TASK -> "$what 오늘 한 것으로 표시했어요."
+            ActionKind.POSTPONE_TASK -> "$what ${due(after)}로 미뤘어요."
+            ActionKind.CHECK_SHOPPING -> "$what 샀다고 표시했어요."
+            else -> if (kind.isDelete()) "$what 지웠어요." else "$what 추가했어요."
         }
     }
 
@@ -137,7 +137,7 @@ class ActionText(
         steps: List<ActionStep>,
         command: ParsedCommand,
     ): String {
-        val what = what(kind, steps)
+        val what = whatToDo(kind, steps)
         return when (kind) {
             ActionKind.UPDATE_EVENT -> {
                 val changes =
@@ -147,12 +147,12 @@ class ActionText(
                         command.newTime?.let { "시작 $it" },
                         command.endTime?.let { "끝 $it" },
                     )
-                "${what}을 바꿀까요? 바꿀 값: ${changes.joinToString()}"
+                "$what 바꿀까요? 바꿀 값: ${changes.joinToString()}"
             }
-            ActionKind.COMPLETE_TASK -> "${what}을 오늘 한 것으로 표시할까요?"
-            ActionKind.POSTPONE_TASK -> "${what}을 ${date(requireNotNull(command.newDate))}로 미룰까요?"
-            ActionKind.CHECK_SHOPPING -> "${what}을 샀다고 표시할까요?"
-            else -> "${what}을 지울까요?"
+            ActionKind.COMPLETE_TASK -> "$what 오늘 한 것으로 표시할까요?"
+            ActionKind.POSTPONE_TASK -> "$what ${date(requireNotNull(command.newDate))}로 미룰까요?"
+            ActionKind.CHECK_SHOPPING -> "$what 샀다고 표시할까요?"
+            else -> "$what 지울까요?"
         }
     }
 
@@ -169,11 +169,35 @@ class ActionText(
     private fun what(
         kind: ActionKind,
         steps: List<ActionStep>,
+    ): String = "${names(targets(kind, steps))} ${kind.target?.label}"
+
+    // 추가한 물건은 이미 있었어도 추가한 뒤의 값으로 말한다.
+    private fun targets(
+        kind: ActionKind,
+        steps: List<ActionStep>,
+    ): List<ActionTarget> = steps.mapNotNull { if (kind == ActionKind.ADD_PANTRY) it.after else it.before ?: it.after }
+
+    /** 목적어. AI가 이 글을 따라 말하므로 목록에서 넣고 빼는 것은 "장보기에서 '우유'를"처럼 말하는 순서로 적는다. */
+    private fun whatToDo(
+        kind: ActionKind,
+        steps: List<ActionStep>,
     ): String {
-        // 추가한 물건은 이미 있었어도 추가한 뒤의 값으로 말한다.
-        val targets = steps.mapNotNull { if (kind == ActionKind.ADD_PANTRY) it.after else it.before ?: it.after }
-        return "${names(targets)} ${kind.target?.label}"
+        val place =
+            when (kind.target) {
+                ActionTargetType.SHOPPING -> "장보기"
+                ActionTargetType.PANTRY -> "집에 있는 물건"
+                else -> return "${what(kind, steps)}을"
+            }
+        val names = names(targets(kind, steps))
+        return "$place${if (kind.name.startsWith("ADD_")) "에" else "에서"} $names${objectParticle(names)}"
     }
+
+    private fun every(days: Int): String =
+        when (days) {
+            1 -> "매일"
+            7 -> "매주"
+            else -> "${days}일마다"
+        }
 
     private fun work(kind: ActionKind): String =
         when (kind) {
@@ -201,6 +225,13 @@ class ActionText(
     }
 
     private fun short(name: String): String = toLifeText(name).orEmpty()
+}
+
+/** 마지막 글자의 받침에 맞는 '을'이나 '를'. 숫자는 한국어로 읽은 소리를 따르고, 그 밖의 글자는 '를'이다. */
+fun objectParticle(text: String): String {
+    val last = text.lastOrNull { it.isLetterOrDigit() } ?: return "를"
+    val closed = if (last in '가'..'힣') (last - '가') % 28 != 0 else last in "013678"
+    return if (closed) "을" else "를"
 }
 
 fun Instant.toKstTime(): LocalTime = atZone(KST).toLocalTime().truncatedTo(ChronoUnit.MINUTES)
