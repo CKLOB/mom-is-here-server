@@ -1,0 +1,894 @@
+package com.cklob.momishere.domain.ai.action
+
+import com.cklob.momishere.domain.ai.context.KST
+import com.cklob.momishere.domain.calendar.CalendarEventResDto
+import com.cklob.momishere.domain.calendar.CalendarEventSource
+import com.cklob.momishere.domain.calendar.CalendarService
+import com.cklob.momishere.domain.calendar.CreateCalendarEventReqDto
+import com.cklob.momishere.domain.calendar.UpdateCalendarEventReqDto
+import com.cklob.momishere.domain.pattern.CycleSource
+import com.cklob.momishere.domain.routine.CreateRoutineReqDto
+import com.cklob.momishere.domain.routine.RoutineCategory
+import com.cklob.momishere.domain.routine.RoutineResDto
+import com.cklob.momishere.domain.routine.RoutineService
+import com.cklob.momishere.domain.shopping.CreateOwnedItemReqDto
+import com.cklob.momishere.domain.shopping.CreateShoppingItemReqDto
+import com.cklob.momishere.domain.shopping.ItemCategory
+import com.cklob.momishere.domain.shopping.ItemSource
+import com.cklob.momishere.domain.shopping.OwnedItemResDto
+import com.cklob.momishere.domain.shopping.ShoppingItemResDto
+import com.cklob.momishere.domain.shopping.ShoppingService
+import com.cklob.momishere.global.InMemoryTransactionManager
+import com.cklob.momishere.global.exception.ExpectedException
+import jakarta.validation.Validation
+import org.mockito.Mockito.mock
+import org.springframework.http.HttpStatus
+import org.springframework.test.util.ReflectionTestUtils
+import org.springframework.transaction.support.TransactionTemplate
+import java.time.Clock
+import java.time.Duration
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.temporal.ChronoUnit
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+private const val ME = 1L
+private const val OTHER = 2L
+
+/** 한국 시간 2026-12-23 09:00. */
+private val START = Instant.parse("2026-12-23T00:00:00Z")
+
+class AiActionServiceTest {
+    private var now = START
+    private val clock =
+        object : Clock() {
+            override fun instant() = now
+
+            override fun getZone(): ZoneId = KST
+
+            override fun withZone(zone: ZoneId) = this
+        }
+    private val calendar = FakeCalendar()
+    private val routines = FakeRoutines()
+    private val shopping = FakeShopping()
+    private val actions = FakeActions()
+    private val service = service(enabled = true)
+    private var requests = 0
+
+    private fun service(enabled: Boolean) =
+        AiActionService(
+            actionRepository = actions,
+            requestRepository = FakeRequests(),
+            calendarService = calendar,
+            routineService = routines,
+            shoppingService = shopping,
+            validator = Validation.buildDefaultValidatorFactory().validator,
+            transactionTemplate = TransactionTemplate(InMemoryTransactionManager()),
+            properties = AiActionProperties(enabled = enabled),
+            clock = clock,
+        )
+
+    /** 말 한마디. 요청마다 시각이 조금씩 흐른다. */
+    private fun say(
+        vararg commands: ActionCommand,
+        memberId: Long = ME,
+        key: String = "r${requests++}",
+    ): List<ActionResult> {
+        now = now.plusSeconds(1)
+        return service.execute(memberId, key, commands.toList())
+    }
+
+    private fun sayOne(command: ActionCommand): ActionResult = say(command).single()
+
+    // 추가
+
+    @Test
+    fun `일정 추가는 묻지 않고 한국 시간으로 바로 저장한다`() {
+        val result = sayOne(ActionCommand("ADD_EVENT", title = "치과", date = "2026-12-24", time = "15:00"))
+
+        assertEquals(ActionStatus.DONE, result.status)
+        assertEquals("'치과'(12월 24일 15:00~16:00) 일정을 추가했어요.", result.text)
+        assertTrue(result.undoable)
+        val event = calendar.events.single()
+        assertEquals(Instant.parse("2026-12-24T06:00:00Z"), event.startAt)
+        assertEquals(Instant.parse("2026-12-24T07:00:00Z"), event.endAt)
+    }
+
+    @Test
+    fun `날짜나 시각이 없거나 끝이 앞서면 INVALID이고 저장하지 않는다`() {
+        val results =
+            say(
+                ActionCommand("ADD_EVENT", title = "치과", time = "15:00"),
+                ActionCommand("ADD_EVENT", title = "치과", date = "2026-12-24"),
+                ActionCommand("ADD_EVENT", title = "치과", date = "2026-12-24", time = "15:00", endTime = "14:00"),
+                ActionCommand("ADD_EVENT", date = "2026-12-24", time = "15:00"),
+                ActionCommand("ADD_EVENT", title = "가".repeat(101), date = "2026-12-24", time = "15:00"),
+            )
+
+        assertEquals(List(5) { ActionStatus.INVALID }, results.map { it.status })
+        assertTrue(calendar.events.isEmpty())
+        assertTrue(results.all { it.actionId == null && !it.undoable })
+    }
+
+    @Test
+    fun `할 일 추가는 7일 주기로 만들고 날짜가 있으면 그날을 예정일로 한다`() {
+        val result = sayOne(ActionCommand("ADD_TASK", title = "이불 빨래", date = "2026-12-25"))
+
+        assertEquals("'이불 빨래' 할 일을 추가했어요. 7일마다 반복하고 다음 예정일은 12월 25일이에요.", result.text)
+        assertEquals(LocalDate.of(2026, 12, 25), routines.items.single().dueOn())
+        assertEquals(ActionStatus.INVALID, sayOne(ActionCommand("ADD_TASK", title = "빨래", date = "2026-12-22")).status)
+    }
+
+    // 대상 찾기
+
+    @Test
+    fun `이름이 맞는 일정이 둘이면 고르지 않고 후보를 준다`() {
+        calendar.add("치과", "2026-12-24", "15:00")
+        calendar.add("치과", "2026-12-30", "10:00")
+
+        val result = sayOne(ActionCommand("UPDATE_EVENT", title = "치과", newTime = "16:00"))
+
+        assertEquals(ActionStatus.AMBIGUOUS, result.status)
+        assertEquals(listOf("치과 (12월 24일 15:00)", "치과 (12월 30일 10:00)"), result.candidates)
+        assertNull(result.actionId)
+        assertEquals("15:00", calendar.events.first().startTime())
+    }
+
+    @Test
+    fun `날짜와 시각을 함께 보아 하나로 좁힌다`() {
+        calendar.add("치과", "2026-12-24", "15:00")
+        calendar.add("치과", "2026-12-30", "10:00")
+        calendar.add("치과", "2026-12-30", "17:00")
+
+        assertEquals(
+            ActionStatus.AMBIGUOUS,
+            sayOne(ActionCommand("UPDATE_EVENT", title = "치과", date = "2026-12-30", newTime = "11:00")).status,
+        )
+        val result = sayOne(ActionCommand("UPDATE_EVENT", title = "치과", date = "2026-12-30", time = "17:00", newTime = "18:00"))
+
+        assertEquals(ActionStatus.DONE, result.status)
+        assertEquals(listOf("15:00", "10:00", "18:00"), calendar.events.map { it.startTime() })
+    }
+
+    @Test
+    fun `말한 날짜에 없으면 다른 날 일정을 고르지 않는다`() {
+        calendar.add("치과", "2026-12-26", "15:00")
+
+        assertEquals(ActionStatus.NOT_FOUND, sayOne(ActionCommand("DELETE_EVENT", title = "치과", date = "2026-12-24")).status)
+    }
+
+    @Test
+    fun `날짜를 말하지 않으면 지난 일정은 보지 않는다`() {
+        calendar.add("치과", "2026-12-20", "15:00")
+        calendar.add("치과", "2026-12-26", "15:00")
+
+        assertEquals(ActionStatus.DONE, sayOne(ActionCommand("UPDATE_EVENT", title = "치과", newDate = "2026-12-27")).status)
+        assertEquals(listOf("2026-12-20", "2026-12-27"), calendar.events.map { it.startDate() })
+    }
+
+    @Test
+    fun `후보는 다섯 개까지만 준다`() {
+        repeat(7) { shopping.add("우유 $it") }
+
+        assertEquals(5, sayOne(ActionCommand("CHECK_SHOPPING", title = "우유")).candidates.size)
+    }
+
+    @Test
+    fun `이름도 날짜도 없으면 INVALID다`() {
+        shopping.add("우유")
+        calendar.add("치과", "2026-12-24", "15:00")
+
+        assertEquals(ActionStatus.INVALID, sayOne(ActionCommand("CHECK_SHOPPING")).status)
+        assertEquals(ActionStatus.INVALID, sayOne(ActionCommand("DELETE_EVENT")).status)
+        assertEquals(ActionStatus.NEEDS_CONFIRM, sayOne(ActionCommand("DELETE_EVENT", date = "2026-12-24")).status)
+    }
+
+    @Test
+    fun `이미 산 장보기 항목은 찾지 않는다`() {
+        shopping.add("우유", checked = true)
+
+        assertEquals(ActionStatus.NOT_FOUND, sayOne(ActionCommand("CHECK_SHOPPING", title = "우유")).status)
+    }
+
+    // 고치기
+
+    @Test
+    fun `일정을 옮기면 길이와 장소가 남는다`() {
+        calendar.add("치과", "2026-12-24", "15:00", minutes = 90, location = "강남")
+
+        val result = sayOne(ActionCommand("UPDATE_EVENT", title = "치과", newDate = "2026-12-25", newTitle = "치과 검진"))
+
+        assertEquals("'치과'(12월 24일 15:00~16:30) 일정을 '치과 검진'(12월 25일 15:00~16:30)으로 바꿨어요.", result.text)
+        assertEquals("강남", calendar.events.single().location)
+        assertEquals(ActionStatus.INVALID, sayOne(ActionCommand("UPDATE_EVENT", title = "치과 검진")).status)
+    }
+
+    @Test
+    fun `휴대폰에서 온 일정은 고치거나 지우지 않고 이유를 준다`() {
+        calendar.add("회의", "2026-12-24", "15:00", externalId = "device-1")
+
+        listOf(
+            ActionCommand("UPDATE_EVENT", title = "회의", newTime = "16:00"),
+            ActionCommand("DELETE_EVENT", title = "회의"),
+        ).forEach {
+            val result = sayOne(it)
+            assertEquals(ActionStatus.NOT_ALLOWED, result.status)
+            assertTrue("휴대폰" in result.text)
+        }
+        assertEquals("15:00", calendar.events.single().startTime())
+    }
+
+    @Test
+    fun `할 일 미루기는 새 날짜가 예정일이 되고 앞당기지 못한다`() {
+        routines.add("빨래", due = "2026-12-23")
+
+        assertEquals(ActionStatus.INVALID, sayOne(ActionCommand("POSTPONE_TASK", title = "빨래")).status)
+        assertEquals(ActionStatus.INVALID, sayOne(ActionCommand("POSTPONE_TASK", title = "빨래", newDate = "2026-12-23")).status)
+        val result = sayOne(ActionCommand("POSTPONE_TASK", title = "빨래", newDate = "2026-12-25"))
+
+        assertEquals("'빨래' 할 일을 12월 25일로 미뤘어요.", result.text)
+        assertEquals(LocalDate.of(2026, 12, 25), routines.items.single().dueOn())
+    }
+
+    // 확인
+
+    @Test
+    fun `지우기는 먼저 묻고 확인하면 지운다`() {
+        calendar.add("치과", "2026-12-24", "15:00")
+
+        val asked = sayOne(ActionCommand("DELETE_EVENT", title = "치과"))
+        assertEquals(ActionStatus.NEEDS_CONFIRM, asked.status)
+        assertFalse(asked.undoable)
+        assertEquals(1, calendar.events.size)
+
+        val confirmed = sayOne(ActionCommand("CONFIRM"))
+        assertEquals(ActionStatus.DONE, confirmed.status)
+        assertEquals("CONFIRM", confirmed.kind)
+        assertEquals(asked.actionId, confirmed.actionId)
+        assertTrue(calendar.events.isEmpty())
+        assertEquals(ActionStatus.NOT_FOUND, sayOne(ActionCommand("CONFIRM")).status)
+    }
+
+    @Test
+    fun `같은 요청 안의 CONFIRM으로는 확인되지 않는다`() {
+        calendar.add("치과", "2026-12-24", "15:00")
+
+        val results = say(ActionCommand("DELETE_EVENT", title = "치과"), ActionCommand("CONFIRM"))
+
+        assertEquals(listOf(ActionStatus.NEEDS_CONFIRM, ActionStatus.NOT_FOUND), results.map { it.status })
+        assertEquals(1, calendar.events.size)
+    }
+
+    @Test
+    fun `여러 개를 바꾸는 것은 먼저 묻고 하나뿐이면 바로 한다`() {
+        shopping.add("우유")
+        shopping.add("두부")
+
+        assertEquals(ActionStatus.NEEDS_CONFIRM, sayOne(ActionCommand("CHECK_SHOPPING", all = true)).status)
+        assertTrue(shopping.items.none { it.checked })
+        say(ActionCommand("CONFIRM"))
+        assertTrue(shopping.items.all { it.checked })
+
+        shopping.add("휴지")
+        assertEquals(ActionStatus.DONE, sayOne(ActionCommand("CHECK_SHOPPING", all = true)).status)
+    }
+
+    @Test
+    fun `할 일을 다 했다고 하면 오늘까지인 것만 고른다`() {
+        routines.add("빨래", due = "2026-12-22")
+        routines.add("청소", due = "2026-12-23")
+        routines.add("이불 빨래", due = "2026-12-30")
+
+        val result = sayOne(ActionCommand("COMPLETE_TASK", all = true))
+
+        assertEquals("'빨래', '청소' 할 일을 오늘 한 것으로 표시할까요?", result.text)
+    }
+
+    @Test
+    fun `한 요청에서 물어본 것은 함께 확인한다`() {
+        shopping.add("우유")
+        calendar.add("치과", "2026-12-24", "15:00")
+        val asked = say(ActionCommand("DELETE_SHOPPING", title = "우유"), ActionCommand("DELETE_EVENT", title = "치과"))
+        assertEquals(2, asked.map { it.actionId }.distinct().size)
+
+        val confirmed = say(ActionCommand("CONFIRM"))
+
+        assertEquals(listOf(ActionStatus.DONE, ActionStatus.DONE), confirmed.map { it.status })
+        assertTrue(shopping.items.isEmpty() && calendar.events.isEmpty())
+    }
+
+    @Test
+    fun `물어본 뒤 대상이 바뀌거나 없어졌으면 하지 않는다`() {
+        calendar.add("치과", "2026-12-24", "15:00")
+        sayOne(ActionCommand("DELETE_EVENT", title = "치과"))
+        calendar.events[0] = calendar.events[0].copy(startAt = Instant.parse("2026-12-24T01:00:00Z"))
+
+        assertEquals(ActionStatus.NOT_ALLOWED, sayOne(ActionCommand("CONFIRM")).status)
+        assertEquals(1, calendar.events.size)
+        assertEquals(ActionStatus.NOT_FOUND, sayOne(ActionCommand("CONFIRM")).status)
+
+        val asked = sayOne(ActionCommand("DELETE_EVENT", title = "치과"))
+        calendar.events.clear()
+        assertEquals(ActionStatus.NOT_ALLOWED, service.confirm(ME, requireNotNull(asked.actionId)).status)
+    }
+
+    @Test
+    fun `10분이 지난 확인은 버린다`() {
+        shopping.add("우유")
+        val asked = sayOne(ActionCommand("DELETE_SHOPPING", title = "우유"))
+        now += Duration.ofMinutes(10)
+
+        assertEquals(ActionStatus.NOT_FOUND, sayOne(ActionCommand("CONFIRM")).status)
+        assertNotEquals(ActionStatus.DONE, service.confirm(ME, requireNotNull(asked.actionId)).status)
+        assertEquals(1, shopping.items.size)
+    }
+
+    @Test
+    fun `새 명령이 오면 실패하더라도 앞의 확인 대기를 취소한다`() {
+        shopping.add("우유")
+        val first = sayOne(ActionCommand("DELETE_SHOPPING", title = "우유"))
+        assertEquals(ActionStatus.NOT_FOUND, sayOne(ActionCommand("CHECK_SHOPPING", title = "없는 것")).status)
+
+        assertEquals(ActionStatus.NOT_FOUND, sayOne(ActionCommand("CONFIRM")).status)
+        assertEquals(ActionStatus.NOT_ALLOWED, service.confirm(ME, requireNotNull(first.actionId)).status)
+        assertEquals(1, shopping.items.size)
+    }
+
+    @Test
+    fun `확인과 새 명령을 함께 말하면 순서와 상관없이 둘 다 한다`() {
+        shopping.add("우유")
+        sayOne(ActionCommand("DELETE_SHOPPING", title = "우유"))
+
+        val results = say(ActionCommand("ADD_SHOPPING", title = "두부"), ActionCommand("CONFIRM"))
+
+        assertEquals(listOf(ActionStatus.DONE, ActionStatus.DONE), results.map { it.status })
+        assertEquals(listOf("두부"), shopping.items.map { it.name })
+    }
+
+    @Test
+    fun `취소하면 하지 않는다`() {
+        shopping.add("우유")
+        val asked = sayOne(ActionCommand("DELETE_SHOPPING", title = "우유"))
+
+        assertEquals(ActionStatus.DONE, sayOne(ActionCommand("CANCEL")).status)
+        assertEquals(ActionStatus.NOT_FOUND, sayOne(ActionCommand("CANCEL")).status)
+        assertEquals(ActionStatus.NOT_ALLOWED, service.confirm(ME, requireNotNull(asked.actionId)).status)
+        assertEquals(1, shopping.items.size)
+    }
+
+    @Test
+    fun `앱에서 확인을 두 번 눌러도 한 번만 하고 같은 결과를 준다`() {
+        shopping.add("우유")
+        shopping.add("두부")
+        val id = requireNotNull(sayOne(ActionCommand("DELETE_SHOPPING", title = "우유")).actionId)
+
+        val first = service.confirm(ME, id)
+
+        assertEquals(ActionStatus.DONE, first.status)
+        assertEquals(first, service.confirm(ME, id))
+        assertEquals(listOf("두부"), shopping.items.map { it.name })
+    }
+
+    // 되돌리기
+
+    @Test
+    fun `되돌리기는 가장 최근 요청에 한 번만 된다`() {
+        sayOne(ActionCommand("ADD_SHOPPING", title = "우유"))
+        say(ActionCommand("ADD_SHOPPING", title = "두부"), ActionCommand("ADD_SHOPPING", title = "대파"))
+
+        assertEquals(listOf(ActionStatus.DONE, ActionStatus.DONE), say(ActionCommand("UNDO")).map { it.status })
+        assertEquals(listOf("우유"), shopping.items.map { it.name })
+        assertEquals(ActionStatus.NOT_ALLOWED, sayOne(ActionCommand("UNDO")).status)
+        assertEquals(listOf("우유"), shopping.items.map { it.name })
+    }
+
+    @Test
+    fun `확인해서 한 일만 되돌리고 그전에 함께 말한 일은 두지 않는다`() {
+        shopping.add("우유")
+        say(ActionCommand("ADD_SHOPPING", title = "두부"), ActionCommand("DELETE_SHOPPING", title = "우유"))
+        say(ActionCommand("CONFIRM"))
+
+        assertEquals("'우유' 장보기 항목 삭제를 되돌렸어요.", say(ActionCommand("UNDO")).single().text)
+        assertEquals(setOf("우유", "두부"), shopping.items.map { it.name }.toSet())
+    }
+
+    @Test
+    fun `되돌릴 일이 없으면 NOT_FOUND다`() {
+        assertEquals(ActionStatus.NOT_FOUND, sayOne(ActionCommand("UNDO")).status)
+    }
+
+    @Test
+    fun `모든 종류를 원래 값으로 되돌린다`() {
+        calendar.add("치과", "2026-12-24", "15:00", location = "강남")
+        routines.add("빨래", due = "2026-12-23")
+        shopping.add("우유", quantity = "2개")
+        shopping.addOwned("두부", quantity = "반 모")
+        val before = snapshot()
+
+        listOf(
+            ActionCommand("ADD_EVENT", title = "미용실", date = "2026-12-26", time = "11:00"),
+            ActionCommand("UPDATE_EVENT", title = "치과", newDate = "2026-12-25", newTitle = "검진"),
+            ActionCommand("DELETE_EVENT", title = "치과"),
+            ActionCommand("ADD_TASK", title = "청소"),
+            ActionCommand("COMPLETE_TASK", title = "빨래"),
+            ActionCommand("POSTPONE_TASK", title = "빨래", newDate = "2026-12-28"),
+            ActionCommand("DELETE_TASK", title = "빨래"),
+            ActionCommand("ADD_SHOPPING", title = "대파", quantity = "1단"),
+            ActionCommand("CHECK_SHOPPING", title = "우유"),
+            ActionCommand("DELETE_SHOPPING", title = "우유"),
+            ActionCommand("ADD_PANTRY", title = "계란"),
+            ActionCommand("ADD_PANTRY", title = "두부", quantity = "한 모"),
+            ActionCommand("DELETE_PANTRY", title = "두부"),
+        ).forEach { command ->
+            val asked = sayOne(command)
+            val done = if (asked.status == ActionStatus.NEEDS_CONFIRM) sayOne(ActionCommand("CONFIRM")) else asked
+            assertEquals(ActionStatus.DONE, done.status, command.kind)
+            assertNotEquals(before, snapshot(), command.kind)
+
+            val undone = service.undo(ME, requireNotNull(done.actionId))
+
+            assertEquals(ActionStatus.DONE, undone.status, command.kind)
+            assertEquals("UNDO", undone.kind)
+            assertFalse(undone.undoable)
+            assertEquals(before, snapshot(), command.kind)
+            assertEquals(ActionStatus.NOT_ALLOWED, service.undo(ME, done.actionId).status, command.kind)
+        }
+    }
+
+    /** ID와 확인 시각을 뺀 모든 값. */
+    private fun snapshot() =
+        listOf(
+            calendar.events.map { it.copy(id = 0) },
+            routines.items.map { it.copy(id = 0) },
+            shopping.items.map { it.copy(id = 0) },
+            shopping.owned.map { it.copy(id = 0) },
+        )
+
+    @Test
+    fun `한 뒤에 대상이 바뀌었으면 덮어쓰지 않는다`() {
+        val id = requireNotNull(sayOne(ActionCommand("ADD_SHOPPING", title = "우유")).actionId)
+        shopping.items[0] = shopping.items[0].copy(quantity = "3개")
+
+        assertEquals(ActionStatus.NOT_ALLOWED, service.undo(ME, id).status)
+        assertEquals("3개", shopping.items.single().quantity)
+
+        shopping.items.clear()
+        assertEquals(ActionStatus.NOT_ALLOWED, service.undo(ME, id).status)
+    }
+
+    @Test
+    fun `함께 한 일 중 바뀐 것만 남기고 나머지는 되돌린다`() {
+        say(ActionCommand("ADD_SHOPPING", title = "우유"), ActionCommand("ADD_SHOPPING", title = "두부"))
+        shopping.items[0] = shopping.items[0].copy(checked = true)
+
+        assertEquals(setOf(ActionStatus.DONE, ActionStatus.NOT_ALLOWED), say(ActionCommand("UNDO")).map { it.status }.toSet())
+        assertEquals(listOf("우유"), shopping.items.map { it.name })
+    }
+
+    @Test
+    fun `아직 확인하지 않은 일은 되돌릴 수 없다`() {
+        shopping.add("우유")
+        val id = requireNotNull(sayOne(ActionCommand("DELETE_SHOPPING", title = "우유")).actionId)
+
+        assertEquals(ActionStatus.NOT_ALLOWED, service.undo(ME, id).status)
+        assertEquals(ActionStatus.DONE, service.confirm(ME, id).status)
+        assertEquals(ActionStatus.NOT_ALLOWED, service.cancel(ME, id).status)
+    }
+
+    // 본인 것, 동의
+
+    @Test
+    fun `다른 회원의 데이터와 실행 기록은 없는 것과 같다`() {
+        shopping.add("우유")
+        val mine = requireNotNull(sayOne(ActionCommand("ADD_SHOPPING", title = "두부")).actionId)
+        val asked = requireNotNull(sayOne(ActionCommand("DELETE_SHOPPING", title = "우유")).actionId)
+
+        assertEquals(ActionStatus.NOT_FOUND, say(ActionCommand("CHECK_SHOPPING", title = "우유"), memberId = OTHER).single().status)
+        assertEquals(ActionStatus.NOT_FOUND, say(ActionCommand("CONFIRM"), memberId = OTHER).single().status)
+        assertEquals(ActionStatus.NOT_FOUND, say(ActionCommand("UNDO"), memberId = OTHER).single().status)
+        listOf(service::undo, service::confirm, service::cancel).forEach { call ->
+            assertEquals(HttpStatus.NOT_FOUND, assertFailsWith<ExpectedException> { call(OTHER, mine) }.status)
+            assertEquals(HttpStatus.NOT_FOUND, assertFailsWith<ExpectedException> { call(OTHER, asked) }.status)
+        }
+        assertEquals(ActionStatus.DONE, service.confirm(ME, asked).status)
+    }
+
+    @Test
+    fun `캘린더 동의나 연동이 없으면 일정을 찾지 않고 추가와 그 되돌리기만 한다`() {
+        calendar.add("치과", "2026-12-24", "15:00")
+        calendar.integrated = false
+
+        assertEquals(ActionStatus.NOT_ALLOWED, sayOne(ActionCommand("DELETE_EVENT", title = "치과")).status)
+        assertEquals(ActionStatus.DONE, sayOne(ActionCommand("ADD_EVENT", title = "미용실", date = "2026-12-24", time = "11:00")).status)
+        assertEquals(ActionStatus.DONE, sayOne(ActionCommand("UNDO")).status)
+        assertEquals(listOf("치과"), calendar.events.map { it.title })
+    }
+
+    @Test
+    fun `물어보거나 고친 뒤 동의를 철회하면 확인과 되돌리기도 하지 않는다`() {
+        calendar.add("치과", "2026-12-24", "15:00")
+        val updated = requireNotNull(sayOne(ActionCommand("UPDATE_EVENT", title = "치과", newTime = "16:00")).actionId)
+        val asked = requireNotNull(sayOne(ActionCommand("DELETE_EVENT", title = "치과")).actionId)
+        calendar.integrated = false
+
+        listOf(service.confirm(ME, asked), service.undo(ME, updated)).forEach {
+            assertEquals(ActionStatus.NOT_ALLOWED, it.status)
+            assertFalse("치과" in it.text)
+        }
+        assertEquals("16:00", calendar.events.single().startTime())
+    }
+
+    // 중복, 켜고 끄기, 그 밖
+
+    @Test
+    fun `같은 요청이 다시 오면 실행하지 않고 처음 결과를 준다`() {
+        val command = ActionCommand("ADD_SHOPPING", title = "우유")
+        val first = say(command, key = "same")
+
+        assertEquals(first, say(command, key = "same"))
+        assertEquals(first, say(ActionCommand("ADD_SHOPPING", title = "두부"), command, key = "same"))
+        assertEquals(1, shopping.items.size)
+        say(command, key = "same", memberId = OTHER)
+        assertEquals(2, shopping.items.size)
+    }
+
+    @Test
+    fun `되돌리기를 다시 보내도 그전 일까지 되돌리지 않는다`() {
+        sayOne(ActionCommand("ADD_SHOPPING", title = "우유"))
+        sayOne(ActionCommand("ADD_SHOPPING", title = "두부"))
+        val first = say(ActionCommand("UNDO"), key = "undo")
+
+        assertEquals(first, say(ActionCommand("UNDO"), key = "undo"))
+        assertEquals(listOf("우유"), shopping.items.map { it.name })
+    }
+
+    @Test
+    fun `한 명령이 실패해도 나머지는 한다`() {
+        shopping.failOn = "우유"
+
+        val results = say(ActionCommand("ADD_SHOPPING", title = "우유"), ActionCommand("ADD_SHOPPING", title = "두부"))
+
+        assertEquals(listOf(ActionStatus.FAILED, ActionStatus.DONE), results.map { it.status })
+        assertNull(results.first().actionId)
+    }
+
+    @Test
+    fun `모르는 명령은 하지 않은 것으로 답한다`() {
+        val result = sayOne(ActionCommand("SEND_TO_FAMILY", title = "우유"))
+
+        assertEquals("SEND_TO_FAMILY", result.kind)
+        assertEquals(ActionStatus.INVALID, result.status)
+    }
+
+    @Test
+    fun `명령이 다섯 개를 넘으면 하나도 하지 않는다`() {
+        val commands = Array(6) { ActionCommand("ADD_SHOPPING", title = "우유 $it") }
+
+        assertEquals(HttpStatus.BAD_REQUEST, assertFailsWith<ExpectedException> { say(*commands) }.status)
+        assertTrue(shopping.items.isEmpty())
+    }
+
+    @Test
+    fun `설정이 꺼져 있으면 아무것도 하지 않는다`() {
+        val off = service(enabled = false)
+
+        assertEquals(emptyList(), off.execute(ME, "off", listOf(ActionCommand("ADD_SHOPPING", title = "우유"))))
+        assertTrue(shopping.items.isEmpty())
+        assertTrue(actions.rows.isEmpty())
+    }
+
+    @Test
+    fun `취소하거나 되돌린 뒤에는 대상의 값을 남기지 않는다`() {
+        shopping.add("우유")
+        sayOne(ActionCommand("DELETE_SHOPPING", title = "우유"))
+        sayOne(ActionCommand("CANCEL"))
+        sayOne(ActionCommand("CHECK_SHOPPING", title = "우유"))
+        assertNotNull(actions.rows.last().detail)
+        sayOne(ActionCommand("UNDO"))
+
+        assertTrue(actions.rows.all { it.detail == null })
+    }
+}
+
+private fun RoutineResDto.dueOn(): LocalDate? = nextDueAt?.atZone(KST)?.toLocalDate()
+
+private fun CalendarEventResDto.startDate() = startAt.atZone(KST).toLocalDate().toString()
+
+private fun CalendarEventResDto.startTime() = startAt.atZone(KST).toLocalTime().toString()
+
+private fun at(
+    date: String,
+    time: String,
+): Instant =
+    LocalDate
+        .parse(date)
+        .atTime(LocalTime.parse(time))
+        .atZone(KST)
+        .toInstant()
+
+private var nextId = 100L
+
+// 가짜는 회원 1의 데이터만 가진다. 다른 회원이 만든 것은 목록에 섞이지만 읽지 못한다.
+private class FakeCalendar(
+    base: CalendarService = mock(CalendarService::class.java),
+) : CalendarService by base {
+    val events = mutableListOf<CalendarEventResDto>()
+    var integrated = true
+
+    fun add(
+        title: String,
+        date: String,
+        time: String,
+        minutes: Long = 60,
+        location: String? = null,
+        externalId: String? = null,
+    ) {
+        val start = at(date, time)
+        val source = if (externalId == null) CalendarEventSource.MANUAL else CalendarEventSource.DEVICE
+        events +=
+            CalendarEventResDto(nextId++, title, start, start.plus(minutes, ChronoUnit.MINUTES), externalId, false, location, source)
+    }
+
+    override fun isIntegrated(memberId: Long) = integrated
+
+    override fun findEvent(
+        memberId: Long,
+        eventId: Long,
+    ) = events.find { it.id == eventId && memberId == ME }
+
+    override fun findEvents(
+        memberId: Long,
+        from: Instant,
+        toExclusive: Instant,
+    ) = events.filter { memberId == ME && it.startAt >= from && it.startAt < toExclusive }.takeIf { integrated }
+
+    override fun addEvent(
+        memberId: Long,
+        reqDto: CreateCalendarEventReqDto,
+    ): CalendarEventResDto {
+        if (reqDto.endAt < reqDto.startAt) throw ExpectedException("종료 시각은 시작 시각보다 앞설 수 없습니다.", HttpStatus.BAD_REQUEST)
+        val source = CalendarEventSource.MANUAL
+        return CalendarEventResDto(nextId++, reqDto.title, reqDto.startAt, reqDto.endAt, null, reqDto.allDay, reqDto.location, source)
+            .also { events += it }
+    }
+
+    override fun updateEvent(
+        memberId: Long,
+        eventId: Long,
+        reqDto: UpdateCalendarEventReqDto,
+    ): CalendarEventResDto {
+        val index = events.indexOfFirst { it.id == eventId }
+        events[index] =
+            events[index].copy(
+                title = reqDto.title,
+                startAt = reqDto.startAt,
+                endAt = reqDto.endAt,
+                allDay = reqDto.allDay,
+                location = reqDto.location,
+            )
+        return events[index]
+    }
+
+    override fun deleteEvent(
+        memberId: Long,
+        eventId: Long,
+    ) {
+        events.removeIf { it.id == eventId }
+    }
+}
+
+private class FakeRoutines(
+    base: RoutineService = mock(RoutineService::class.java),
+) : RoutineService by base {
+    val items = mutableListOf<RoutineResDto>()
+
+    fun add(
+        name: String,
+        due: String,
+    ) = save(name, START.minus(7, ChronoUnit.DAYS), at(due, "09:00"))
+
+    private fun save(
+        name: String,
+        last: Instant,
+        due: Instant,
+    ) = RoutineResDto(nextId++, name, RoutineCategory.OTHER, 7, CycleSource.OBSERVED, last, due, START)
+        .also { items += it }
+
+    private fun change(
+        id: Long,
+        change: (RoutineResDto) -> RoutineResDto,
+    ): RoutineResDto {
+        val index = items.indexOfFirst { it.id == id }
+        items[index] = change(items[index])
+        return items[index]
+    }
+
+    override fun listRoutines(memberId: Long) = items.filter { memberId == ME }
+
+    override fun createRoutine(
+        memberId: Long,
+        reqDto: CreateRoutineReqDto,
+    ) = save(reqDto.name, START, START.plus(requireNotNull(reqDto.initialCycleDays).toLong(), ChronoUnit.DAYS))
+
+    override fun completeRoutine(
+        memberId: Long,
+        routineId: Long,
+        completedAt: Instant,
+    ) = change(routineId) { it.copy(lastCompletedAt = completedAt, nextDueAt = completedAt.plus(7, ChronoUnit.DAYS)) }
+
+    override fun postponeRoutine(
+        memberId: Long,
+        routineId: Long,
+        days: Int,
+    ) = change(routineId) { it.copy(nextDueAt = it.nextDueAt?.plus(days.toLong(), ChronoUnit.DAYS)) }
+
+    override fun advanceRoutine(
+        memberId: Long,
+        routineId: Long,
+        days: Int,
+    ) = change(routineId) { it.copy(nextDueAt = it.nextDueAt?.minus(days.toLong(), ChronoUnit.DAYS)) }
+
+    override fun deleteRoutine(
+        memberId: Long,
+        routineId: Long,
+    ) {
+        items.removeIf { it.id == routineId }
+    }
+
+    override fun restoreRoutine(
+        memberId: Long,
+        deleted: RoutineResDto,
+    ) = deleted.copy(id = nextId++).also { items += it }
+
+    override fun restoreSchedule(
+        memberId: Long,
+        routineId: Long,
+        before: RoutineResDto,
+        changedAt: Instant,
+    ) = change(routineId) { it.copy(lastCompletedAt = before.lastCompletedAt, nextDueAt = before.nextDueAt) }
+}
+
+private class FakeShopping(
+    base: ShoppingService = mock(ShoppingService::class.java),
+) : ShoppingService by base {
+    val items = mutableListOf<ShoppingItemResDto>()
+    val owned = mutableListOf<OwnedItemResDto>()
+    var failOn: String? = null
+
+    fun add(
+        name: String,
+        quantity: String? = null,
+        checked: Boolean = false,
+    ) = ShoppingItemResDto(nextId++, name, quantity, checked, ItemSource.MANUAL, null, "", START, ItemCategory.FOOD)
+        .also { items += it }
+
+    fun addOwned(
+        name: String,
+        quantity: String? = null,
+    ) = OwnedItemResDto(nextId++, name, START, null, quantity, ItemCategory.FOOD).also { owned += it }
+
+    override fun listItems(memberId: Long) = items.filter { memberId == ME }
+
+    override fun listOwnedItems(memberId: Long) = owned.filter { memberId == ME }
+
+    override fun addItem(
+        memberId: Long,
+        reqDto: CreateShoppingItemReqDto,
+    ): ShoppingItemResDto {
+        check(reqDto.name != failOn) { "boom" }
+        return add(reqDto.name, reqDto.quantity)
+    }
+
+    override fun setChecked(
+        memberId: Long,
+        itemId: Long,
+        checked: Boolean,
+    ): ShoppingItemResDto {
+        val index = items.indexOfFirst { it.id == itemId }
+        items[index] = items[index].copy(checked = checked)
+        return items[index]
+    }
+
+    override fun deleteItem(
+        memberId: Long,
+        itemId: Long,
+    ) {
+        items.removeIf { it.id == itemId }
+    }
+
+    override fun restoreItem(
+        memberId: Long,
+        deleted: ShoppingItemResDto,
+    ) = deleted.copy(id = nextId++).also { items += it }
+
+    override fun addOwnedItem(
+        memberId: Long,
+        reqDto: CreateOwnedItemReqDto,
+    ): OwnedItemResDto {
+        val index = owned.indexOfFirst { it.name == reqDto.name }
+        if (index < 0) return addOwned(reqDto.name, reqDto.quantity)
+        owned[index] = owned[index].copy(quantity = reqDto.quantity ?: owned[index].quantity)
+        return owned[index]
+    }
+
+    override fun deleteOwnedItem(
+        memberId: Long,
+        ownedItemId: Long,
+    ) {
+        owned.removeIf { it.id == ownedItemId }
+    }
+
+    override fun restoreOwnedItem(
+        memberId: Long,
+        before: OwnedItemResDto,
+    ): OwnedItemResDto {
+        val index = owned.indexOfFirst { it.id == before.id }
+        if (index < 0) return before.copy(id = nextId++).also { owned += it }
+        owned[index] = before
+        return before
+    }
+}
+
+private class FakeActions(
+    base: AiActionRepository = mock(AiActionRepository::class.java),
+) : AiActionRepository by base {
+    val rows = mutableListOf<AiAction>()
+
+    override fun lockByMemberId(memberId: Long): String? = null
+
+    override fun <S : AiAction> save(entity: S): S {
+        if (entity.id == null) {
+            ReflectionTestUtils.setField(entity, "id", nextId++)
+            rows += entity
+        }
+        return entity
+    }
+
+    override fun findByIdAndMemberId(
+        id: Long,
+        memberId: Long,
+    ) = rows.find { it.id == id && it.memberId == memberId }
+
+    override fun findAllByMemberIdAndStateOrderById(
+        memberId: Long,
+        state: AiActionState,
+    ) = rows.filter { it.memberId == memberId && it.state == state }
+
+    override fun findFirstByMemberIdAndExecutedAtLessThanOrderByExecutedAtDesc(
+        memberId: Long,
+        before: Instant,
+    ) = rows.filter { it.memberId == memberId && it.executedAt?.isBefore(before) == true }.maxByOrNull { requireNotNull(it.executedAt) }
+
+    override fun findAllByMemberIdAndExecutedAtOrderByIdDesc(
+        memberId: Long,
+        executedAt: Instant,
+    ) = rows.filter { it.memberId == memberId && it.executedAt == executedAt }.sortedByDescending { it.id }
+}
+
+private class FakeRequests(
+    base: AiActionRequestRepository = mock(AiActionRequestRepository::class.java),
+) : AiActionRequestRepository by base {
+    private val rows = mutableListOf<AiActionRequest>()
+
+    override fun <S : AiActionRequest> save(entity: S): S {
+        if (entity.id == null) {
+            ReflectionTestUtils.setField(entity, "id", nextId++)
+            rows += entity
+        }
+        return entity
+    }
+
+    override fun findByMemberIdAndRequestKey(
+        memberId: Long,
+        requestKey: String,
+    ) = rows.find { it.memberId == memberId && it.requestKey == requestKey }
+}

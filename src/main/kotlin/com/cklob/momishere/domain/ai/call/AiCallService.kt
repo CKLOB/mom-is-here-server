@@ -13,6 +13,9 @@ interface AiCallService {
     /** 통화 중 AI가 제안하고 사용자가 앱에서 확인한 작업을 루틴으로 저장한다. */
     fun registerTask(reqDto: RegisterCallTaskReqDto): RoutineResDto
 
+    /** 진행 중인 통화를 건 회원. 없거나 끝났거나 최대 통화 시간이 지난 통화면 404를 던진다. */
+    fun findOngoingMemberId(callId: Long): Long
+
     /** 최대 통화 시간이 지났는데 열려 있는 통화를 자동 종료로 닫고, 닫은 수를 돌려준다. */
     fun endStaleCalls(): Int
 }

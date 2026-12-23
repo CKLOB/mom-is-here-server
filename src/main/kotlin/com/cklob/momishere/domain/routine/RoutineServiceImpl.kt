@@ -150,6 +150,47 @@ class RoutineServiceImpl(
         routineTaskRepository.delete(routine)
     }
 
+    @Transactional
+    override fun restoreRoutine(
+        memberId: Long,
+        deleted: RoutineResDto,
+    ): RoutineResDto {
+        // 만든 시각이 바뀌면 그전 완료를 '마지막으로 한 날'로 보고 분석에서 뺀다.
+        val routine =
+            routineTaskRepository.save(
+                RoutineTask(memberId = memberId, name = deleted.name, category = deleted.category, createdAt = deleted.createdAt),
+            )
+        val pattern =
+            patternService.restorePattern(
+                memberId = memberId,
+                activityKey = activityKeyFor(requireNotNull(routine.id)),
+                deleted =
+                    PatternResDto(
+                        activityKey = activityKeyFor(deleted.id),
+                        cycleDays = deleted.cycleDays,
+                        source = deleted.source,
+                        lastCompletedAt = deleted.lastCompletedAt,
+                        nextDueAt = deleted.nextDueAt,
+                        weekdays = deleted.weekdays,
+                        notificationEnabled = deleted.notificationEnabled,
+                    ),
+            )
+        return routine.toResDto(pattern)
+    }
+
+    @Transactional
+    override fun restoreSchedule(
+        memberId: Long,
+        routineId: Long,
+        before: RoutineResDto,
+        changedAt: Instant,
+    ): RoutineResDto {
+        val routine = findOwnedRoutine(memberId, routineId)
+        return routine.toResDto(
+            patternService.restoreSchedule(memberId, activityKeyFor(routineId), before.lastCompletedAt, before.nextDueAt, changedAt),
+        )
+    }
+
     override fun countCompletions(
         memberId: Long,
         from: Instant,

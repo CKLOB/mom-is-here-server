@@ -217,6 +217,16 @@ class AiCallServiceImpl(
         return routineService.createRoutine(reqDto.memberId, reqDto.routine)
     }
 
+    override fun findOngoingMemberId(callId: Long): Long =
+        aiCallRepository
+            .findById(callId)
+            .orElse(null)
+            ?.takeIf {
+                it.endedAt == null &&
+                    !it.startedAt.isBefore(staleCallCutoff(Instant.now(), properties.callTicketTtl, properties.callMaxDuration))
+            }?.memberId
+            ?: throw ExpectedException("진행 중인 통화가 아닙니다.", HttpStatus.NOT_FOUND)
+
     @Transactional
     override fun endStaleCalls(): Int {
         val ticketTtl = properties.callTicketTtl

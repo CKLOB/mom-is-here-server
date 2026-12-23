@@ -33,6 +33,15 @@ interface CalendarService {
         eventId: Long,
     )
 
+    /** 본인 일정 하나. 없거나 다른 회원의 일정이면 null이다. 연동과 동의는 보지 않는다. */
+    fun findEvent(
+        memberId: Long,
+        eventId: Long,
+    ): CalendarEventResDto?
+
+    /** 연동을 켰고 동의도 했는지. 둘 다여야 AI가 일정을 쓸 수 있다. */
+    fun isIntegrated(memberId: Long): Boolean
+
     /** 오늘 걸친 일정을 돌려준다. 휴대폰 일정은 연동·동의가 모두 있을 때만 넣는다. 날씨는 지역 설정만 있으면 항상 돌려준다. */
     fun getToday(memberId: Long): TodayResDto
 

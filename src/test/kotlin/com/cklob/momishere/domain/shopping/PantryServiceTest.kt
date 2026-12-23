@@ -169,6 +169,30 @@ class PantryServiceTest {
     }
 
     @Test
+    fun `지운 장보기 항목은 모든 값이 같게 다시 만든다`() {
+        val recipe = ShoppingItem(MEMBER_ID, "두부", "한 모", true, ItemSource.RECIPE, "김치찌개", now.minusSeconds(100), id = 1L)
+
+        val restored = service.restoreItem(MEMBER_ID, recipe.toResDto())
+
+        assertEquals(recipe.toResDto().copy(id = restored.id), restored)
+    }
+
+    @Test
+    fun `보유 물품은 남아 있으면 값만 되돌리고 지웠거나 다른 회원의 것이면 새로 만든다`() {
+        val before = saveOwned(OwnedItem(MEMBER_ID, "두부", now.minusSeconds(100), LocalDate.of(2026, 12, 20), "반 모")).toResDto()
+        service.addOwnedItem(MEMBER_ID, CreateOwnedItemReqDto(name = "두부", expiresOn = LocalDate.of(2026, 12, 30), quantity = "한 모"))
+
+        assertEquals(before, service.restoreOwnedItem(MEMBER_ID, before))
+        assertEquals(1, owned.size)
+
+        assertEquals(before.copy(id = 2), service.restoreOwnedItem(2L, before))
+        assertEquals(listOf(MEMBER_ID, 2L), owned.values.map { it.memberId })
+
+        service.deleteOwnedItem(MEMBER_ID, before.id)
+        assertEquals("반 모", service.restoreOwnedItem(MEMBER_ID, before).quantity)
+    }
+
+    @Test
     fun `하루 안에 체크를 풀면 구매 기록과 그때 생긴 재료를 되돌린다`() {
         item(1, "우유")
         service.setChecked(MEMBER_ID, 1, true)

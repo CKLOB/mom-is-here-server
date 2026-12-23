@@ -31,6 +31,12 @@ interface ShoppingService {
         itemId: Long,
     )
 
+    /** 지운 장보기 항목을 새 ID로 다시 만든다. */
+    fun restoreItem(
+        memberId: Long,
+        deleted: ShoppingItemResDto,
+    ): ShoppingItemResDto
+
     /** 보유 물품과 이미 담긴(체크 안 한) 항목을 뺀 나머지 재료만 새로 담는다. */
     fun addFromRecipe(
         memberId: Long,
@@ -62,6 +68,12 @@ interface ShoppingService {
         memberId: Long,
         ownedItemId: Long,
     )
+
+    /** 보유 물품을 [before]의 값으로 되돌린다. 지웠으면 새 ID로 다시 만든다. */
+    fun restoreOwnedItem(
+        memberId: Long,
+        before: OwnedItemResDto,
+    ): OwnedItemResDto
 
     /** 샀다고 표시한 기록을 최근 것부터 최대 500개 돌려준다. */
     fun findPurchases(memberId: Long): List<PurchaseResDto>
