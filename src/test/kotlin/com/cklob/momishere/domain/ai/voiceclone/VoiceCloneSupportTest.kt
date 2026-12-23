@@ -171,6 +171,9 @@ class VoiceCloneSupportTest {
 
             override fun queryMessages(reqDto: QueryChatMessagesReqDto): List<ChatMessageResDto> = throw UnsupportedOperationException()
 
-            override fun findCallHistory(reqDto: FindCallHistoryReqDto): List<ChatTurn> = throw UnsupportedOperationException()
+            override fun findCallHistory(
+                reqDto: FindCallHistoryReqDto,
+                familyItemIds: MutableSet<Long>,
+            ): List<ChatTurn> = throw UnsupportedOperationException()
         }
 }
