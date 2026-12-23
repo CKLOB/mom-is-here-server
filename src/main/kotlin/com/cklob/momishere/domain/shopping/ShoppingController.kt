@@ -45,7 +45,7 @@ class ShoppingController(
         @Valid @RequestBody reqDto: UpdateShoppingItemReqDto,
     ): ShoppingItemResDto = shoppingService.updateItem(memberId, itemId, reqDto)
 
-    @Operation(summary = "항목 체크", description = "장을 봤는지 체크합니다.")
+    @Operation(summary = "항목 체크", description = "장을 봤는지 체크합니다. 체크하면 구매를 기록하고 식재료(FOOD)는 보유 물품으로 옮깁니다. 하루 안에 풀면 둘 다 되돌립니다.")
     @PatchMapping("/items/{itemId}/check")
     fun setChecked(
         @AuthenticationPrincipal memberId: Long,
@@ -80,7 +80,7 @@ class ShoppingController(
         @AuthenticationPrincipal memberId: Long,
     ): List<OwnedItemResDto> = shoppingService.listOwnedItems(memberId)
 
-    @Operation(summary = "보유 물품 확인", description = "집에 있다고 확인한 물품을 추가합니다.")
+    @Operation(summary = "보유 물품 확인", description = "집에 있다고 확인한 물품을 추가합니다. 같은 이름이 있으면 새로 만들지 않고 보낸 값만 바꿉니다.")
     @ResponseStatus(HttpStatus.CREATED)
     @PostMapping("/owned-items")
     fun addOwnedItem(
