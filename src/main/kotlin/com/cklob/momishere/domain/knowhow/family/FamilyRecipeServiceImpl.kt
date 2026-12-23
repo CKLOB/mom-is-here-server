@@ -1,10 +1,20 @@
 package com.cklob.momishere.domain.knowhow.family
 
+import com.cklob.momishere.domain.auth.MemberLanguage
+import com.cklob.momishere.domain.auth.MemberService
 import com.cklob.momishere.domain.connect.ConnectService
+import com.cklob.momishere.domain.connect.ConnectionResDto
+import com.cklob.momishere.domain.connect.RelationType
+import com.cklob.momishere.domain.notification.NotificationService
+import com.cklob.momishere.domain.notification.PushMessage
+import com.cklob.momishere.domain.notification.saveFamilyNotice
+import com.cklob.momishere.domain.notification.saveThenPush
 import com.cklob.momishere.global.exception.ExpectedException
 import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
+import org.springframework.transaction.support.TransactionTemplate
 import java.time.Instant
 
 @Service
@@ -15,9 +25,38 @@ class FamilyRecipeServiceImpl(
     private val familyRecipeStepRepository: FamilyRecipeStepRepository,
     private val connectService: ConnectService,
     private val indexService: FamilyKnowledgeIndexService,
+    private val notificationService: NotificationService,
+    private val memberService: MemberService,
+    private val transactionTemplate: TransactionTemplate,
 ) : FamilyRecipeService {
-    @Transactional
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     override fun register(
+        memberId: Long,
+        reqDto: CreateFamilyRecipeReqDto,
+    ): FamilyRecipeResDto =
+        transactionTemplate.saveThenPush(notificationService) {
+            val saved = save(memberId, reqDto)
+            // 앱에는 레시피 승인 화면만 있다. 팁은 승인할 곳이 없어 알리지 않는다
+            val receivers = if (reqDto.kind == FamilyRecipeKind.RECIPE) familyConnections(memberId) else emptyList()
+            val authorName = memberService.findDisplayName(memberId)
+            saved to
+                receivers.mapNotNull { receiver ->
+                    notify(receiver.counterpartMemberId) { recipeRequestedMessage(it, authorName, saved.title) }
+                }
+        }
+
+    @Transactional
+    override fun registerAnswerTip(
+        parentMemberId: Long,
+        childMemberId: Long,
+        reqDto: CreateFamilyRecipeReqDto,
+    ): FamilyRecipeResDto {
+        val recipe = findById(save(parentMemberId, reqDto).id)
+        applyReview(recipe, childMemberId, ApprovalStatus.APPROVED, parentMemberId)
+        return toResDtos(listOf(recipe)).single()
+    }
+
+    private fun save(
         memberId: Long,
         reqDto: CreateFamilyRecipeReqDto,
     ): FamilyRecipeResDto {
@@ -74,17 +113,17 @@ class FamilyRecipeServiceImpl(
         return toResDtos(listOf(recipe)).single()
     }
 
-    @Transactional
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     override fun approve(
         memberId: Long,
         recipeId: Long,
-    ): FamilyRecipeResDto = review(memberId, recipeId, ApprovalStatus.APPROVED)
+    ): FamilyRecipeResDto = transactionTemplate.saveThenPush(notificationService) { review(memberId, recipeId, ApprovalStatus.APPROVED) }
 
-    @Transactional
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     override fun reject(
         memberId: Long,
         recipeId: Long,
-    ): FamilyRecipeResDto = review(memberId, recipeId, ApprovalStatus.REJECTED)
+    ): FamilyRecipeResDto = transactionTemplate.saveThenPush(notificationService) { review(memberId, recipeId, ApprovalStatus.REJECTED) }
 
     override fun findApprovedFor(reqDto: FindApprovedFamilyRecipesReqDto): List<FamilyRecipeResDto> {
         val approved =
@@ -96,24 +135,49 @@ class FamilyRecipeServiceImpl(
         memberId: Long,
         recipeId: Long,
         decision: ApprovalStatus,
-    ): FamilyRecipeResDto {
+    ): Pair<FamilyRecipeResDto, List<PushMessage>> {
         val recipe = findById(recipeId)
-        val connections = connectService.listConnections(memberId)
+        val connections = familyConnections(memberId)
         requireReviewable(memberId, recipe.authorMemberId, connections.map { it.counterpartMemberId }, recipe.status)
+        val parentMemberId = connections.first { it.counterpartMemberId == recipe.authorMemberId }.parentMemberId
+        applyReview(recipe, memberId, decision, parentMemberId)
+        val push =
+            if (recipe.kind == FamilyRecipeKind.RECIPE) {
+                notify(recipe.authorMemberId) { recipeReviewedMessage(it, recipe.title, decision == ApprovalStatus.APPROVED) }
+            } else {
+                null
+            }
+        return toResDtos(listOf(recipe)).single() to listOfNotNull(push)
+    }
+
+    private fun applyReview(
+        recipe: FamilyRecipe,
+        reviewerId: Long,
+        decision: ApprovalStatus,
+        parentMemberId: Long?,
+    ) {
         recipe.status = decision
-        recipe.reviewedByMemberId = memberId
+        recipe.reviewedByMemberId = reviewerId
         recipe.reviewedAt = Instant.now()
         // AI 가족 지식 색인: 승인하면 올리고 반려하면 뺀다 (ADR 0017). 실제 전송은 FamilyKnowledgeIndexWorker가 한다.
-        val parentMemberId = connections.first { it.counterpartMemberId == recipe.authorMemberId }.parentMemberId
         val familyId = indexFamilyIdOf(parentMemberId)
         recipe.indexFamilyId = if (decision == ApprovalStatus.APPROVED) familyId else null
         if (familyId != null) indexService.enqueueItem(familyId, requireNotNull(recipe.id))
-        return toResDtos(listOf(recipe)).single()
     }
 
-    private fun connectedIds(memberId: Long): List<Long> = connectService.listConnections(memberId).map { it.counterpartMemberId }
+    private fun notify(
+        receiverId: Long,
+        body: (MemberLanguage) -> String,
+    ): PushMessage? {
+        val language = memberService.findLanguage(receiverId)
+        return notificationService.saveFamilyNotice(receiverId, language, body(language), deepLink = "/knowhow/recipes")
+    }
 
-    private fun familyOf(memberId: Long): List<Long> = connectedIds(memberId) + memberId
+    /** 친구에게는 가족 레시피를 보여주지 않는다. 친구 초대 화면이 그렇게 약속한다. */
+    private fun familyConnections(memberId: Long): List<ConnectionResDto> =
+        connectService.listConnections(memberId).filter { it.relationType != RelationType.FRIEND }
+
+    private fun familyOf(memberId: Long): List<Long> = familyConnections(memberId).map { it.counterpartMemberId } + memberId
 
     private fun findById(recipeId: Long): FamilyRecipe =
         familyRecipeRepository.findById(recipeId).orElseThrow {

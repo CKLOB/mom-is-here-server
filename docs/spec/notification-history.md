@@ -38,6 +38,8 @@
 - 현재 서버가 채우는 경로:
   - 생활 케어 잔소리(`CARE`): `"/routines"`
   - 가족 질문 등록·답변(`FAMILY`): `"/family/questions/{questionId}"`
+  - 초대 수락·거절, 연결 끊김, 새 소식(`FAMILY`): `"/family"`
+  - 가족 레시피 승인 요청·승인·거절(`FAMILY`): `"/knowhow/recipes"`
 
 ## 4. 푸시 data
 

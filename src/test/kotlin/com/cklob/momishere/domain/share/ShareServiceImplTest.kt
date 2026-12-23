@@ -1,17 +1,24 @@
 package com.cklob.momishere.domain.share
 
+import com.cklob.momishere.domain.auth.MemberLanguage
 import com.cklob.momishere.domain.auth.MemberService
 import com.cklob.momishere.domain.connect.ConnectService
 import com.cklob.momishere.domain.connect.ConnectionDeletedEvent
 import com.cklob.momishere.domain.connect.ConnectionResDto
 import com.cklob.momishere.domain.connect.RelationType
+import com.cklob.momishere.domain.notification.NotificationKind
+import com.cklob.momishere.domain.notification.NotificationService
+import com.cklob.momishere.global.InMemoryTransactionManager
 import com.cklob.momishere.global.exception.ExpectedException
+import org.mockito.ArgumentMatchers.any
 import org.mockito.ArgumentMatchers.anyList
 import org.mockito.BDDMockito.given
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.never
 import org.mockito.Mockito.verify
+import org.mockito.Mockito.verifyNoMoreInteractions
 import org.springframework.http.HttpStatus
+import org.springframework.transaction.support.TransactionTemplate
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -22,7 +29,33 @@ class ShareServiceImplTest {
     private val sharedPostTargetRepository = mock(SharedPostTargetRepository::class.java)
     private val connectService = mock(ConnectService::class.java)
     private val memberService = mock(MemberService::class.java)
-    private val service = ShareServiceImpl(sharedPostRepository, sharedPostTargetRepository, connectService, memberService)
+    private val notificationService = mock(NotificationService::class.java)
+    private val service =
+        ShareServiceImpl(
+            sharedPostRepository,
+            sharedPostTargetRepository,
+            connectService,
+            memberService,
+            notificationService,
+            TransactionTemplate(InMemoryTransactionManager()),
+        )
+
+    @Test
+    fun `소식을 올리면 고른 사람에게만 받는 사람의 언어로 알린다`() {
+        given(connectService.listConnections(1L)).willReturn(listOf(connection(2L, "김영희"), connection(3L, "철수"), connection(4L, "영수")))
+        given(sharedPostRepository.save(any(SharedPost::class.java)))
+            .willReturn(SharedPost(authorMemberId = 1L, caption = "오늘 저녁", id = 10L))
+        given(sharedPostTargetRepository.saveAll(anyList())).willReturn(listOf(target(10L, 2L), target(10L, 3L)))
+        given(memberService.findDisplayName(1L)).willReturn("민지")
+        given(memberService.findLanguage(2L)).willReturn(MemberLanguage.KO)
+        given(memberService.findLanguage(3L)).willReturn(MemberLanguage.EN)
+
+        service.createPost(1L, CreatePostReqDto(caption = "오늘 저녁", targetMemberIds = listOf(2L, 3L)))
+
+        verify(notificationService).saveNotice(2L, "엄빠", "민지님이 새 소식을 올렸어요.", NotificationKind.FAMILY, "/family")
+        verify(notificationService).saveNotice(3L, "Mom Is Here", "민지 shared an update.", NotificationKind.FAMILY, "/family")
+        verifyNoMoreInteractions(notificationService)
+    }
 
     @Test
     fun `내가 올린 글 목록은 조회 순서대로 글마다 자기 공개 대상과 사진 여부를 내려준다`() {
