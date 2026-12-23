@@ -13,6 +13,8 @@ class ChatActionSupportTest {
             "빨래 금요일로 미뤄",
             "우유 추가!",
             "치과 취소해",
+            "우유 샀다고 표시해",
+            "Check off the milk",
             "Add milk to my list",
             "牛乳を追加して",
             "歯医者の予定を消してください",
@@ -24,6 +26,8 @@ class ChatActionSupportTest {
         listOf(
             "오늘 친구 만났어",
             "우유 샀어",
+            "주말에 등산 갔다 왔어",
+            "i bought a new bed and it squeaks",
             "발표 준비 다 완료했어",
             "예약 취소해도 돼?",
             "찌개에 두부 넣어 먹었어",

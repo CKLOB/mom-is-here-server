@@ -338,11 +338,12 @@ class AiActionService(
 
     private fun start(
         request: AiActionRequest,
-        kind: ActionKind,
+        asked: ActionKind,
         command: ActionCommand,
     ): ActionResult {
         val memberId = request.memberId
         val parsed = ParsedCommand(command)
+        val kind = pickKind(memberId, asked, parsed)
         val action =
             AiAction(
                 memberId = memberId,
@@ -518,6 +519,36 @@ class AiActionService(
         return routineService.advanceRoutine(memberId, routine.id, ChronoUnit.DAYS.between(date, due).toInt())
     }
 
+    /**
+     * AI는 회원의 목록을 몰라 "모임 미뤄 줘"의 모임이 일정인지 할 일인지 자주 틀린다. 실제로 있는 쪽의 종류를 고른다.
+     * 할 일은 날짜만 바꿀 수 있어, 시각이나 새 이름을 말했으면 일정이다. 캘린더 동의가 없으면 일정은 없는 것으로 본다.
+     */
+    private fun pickKind(
+        memberId: Long,
+        kind: ActionKind,
+        command: ParsedCommand,
+    ): ActionKind {
+        val title = command.title
+        if (title == null || (kind != ActionKind.UPDATE_EVENT && kind != ActionKind.POSTPONE_TASK)) return kind
+        val onlyDate = listOf(command.time, command.newTime, command.endTime, command.newTitle).all { it == null }
+        if (kind == ActionKind.UPDATE_EVENT && (!onlyDate || command.newDate == null)) return kind
+        val events = matchByTitle(title, findEvents(memberId, command).orEmpty()) { it.name() }
+        val tasks = matchByTitle(title, findTasks(memberId)) { it.name() }
+        if (!onlyDate) return if (events.isEmpty() && tasks.isNotEmpty()) kind else ActionKind.UPDATE_EVENT
+        val own = if (kind == ActionKind.UPDATE_EVENT) events else tasks
+        // 이름이 똑같은 것이 시킨 종류에만 있으면 다른 종류에 비슷한 이름이 있어도 묻지 않는다.
+        if (own.isNotEmpty() && own.containsAll(matchByTitle(title, tasks + events) { it.name() })) return kind
+        val dueTasks = tasks.filter { command.date == null || it.due() == command.date }
+        return when {
+            events.isEmpty() -> if (dueTasks.isEmpty()) kind else ActionKind.POSTPONE_TASK
+            dueTasks.isEmpty() -> ActionKind.UPDATE_EVENT
+            else -> {
+                val text = "'$title' 할 일과 일정이 모두 있어요. 어느 것인지 알려 주세요."
+                throw ActionStop(ActionStatus.AMBIGUOUS, text, text().candidates(dueTasks + events))
+            }
+        }
+    }
+
     private fun find(
         memberId: Long,
         kind: ActionKind,
@@ -531,8 +562,9 @@ class AiActionService(
         }
         val pool =
             when (type) {
-                ActionTargetType.EVENT -> findEvents(memberId, command)
-                ActionTargetType.TASK -> routineService.listRoutines(memberId).map { it.toTarget() }
+                ActionTargetType.EVENT ->
+                    findEvents(memberId, command) ?: throw ActionStop(ActionStatus.NOT_ALLOWED, CALENDAR_BLOCKED)
+                ActionTargetType.TASK -> findTasks(memberId)
                 ActionTargetType.SHOPPING -> shoppingService.listItems(memberId).filterNot { it.checked }.map { it.toTarget() }
                 ActionTargetType.PANTRY -> shoppingService.listOwnedItems(memberId).map { it.toTarget() }
             }
@@ -549,19 +581,21 @@ class AiActionService(
         return found
     }
 
-    /** 말한 날, 말하지 않았으면 오늘부터 1년 안에 시작하는 일정. */
+    private fun findTasks(memberId: Long): List<ActionTarget> = routineService.listRoutines(memberId).map { it.toTarget() }
+
+    private fun ActionTarget.due(): LocalDate? = task?.nextDueAt?.toKstDate()
+
+    /** 말한 날, 말하지 않았으면 오늘부터 1년 안에 시작하는 일정. 캘린더 연동이나 동의가 없으면 null이다. */
     private fun findEvents(
         memberId: Long,
         command: ParsedCommand,
-    ): List<ActionTarget> {
+    ): List<ActionTarget>? {
         val from = command.date ?: now().toKstDate()
         val to = command.date?.plusDays(1) ?: from.plusYears(1)
-        val events =
-            calendarService.findEvents(memberId, instantAt(from, LocalTime.MIDNIGHT), instantAt(to, LocalTime.MIDNIGHT))
-                ?: throw ActionStop(ActionStatus.NOT_ALLOWED, CALENDAR_BLOCKED)
-        return events
-            .filter { command.time == null || (!it.allDay && it.startAt.toKstTime() == command.time) }
-            .map { it.toTarget() }
+        return calendarService
+            .findEvents(memberId, instantAt(from, LocalTime.MIDNIGHT), instantAt(to, LocalTime.MIDNIGHT))
+            ?.filter { command.time == null || (!it.allDay && it.startAt.toKstTime() == command.time) }
+            ?.map { it.toTarget() }
     }
 
     /**
@@ -573,7 +607,6 @@ class AiActionService(
         command: ParsedCommand,
         named: List<ActionTarget>,
     ): List<ActionTarget> {
-        fun ActionTarget.due() = task?.nextDueAt?.toKstDate()
         if (command.title == null) {
             val until = command.date ?: now().toKstDate().takeIf { !kind.isDelete() } ?: return named
             return named.filter { target -> target.due()?.let { it <= until } == true }
