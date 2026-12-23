@@ -61,4 +61,10 @@ class ActionSupportTest {
         assertEquals(null, command.date)
         assertEquals("새 이름", command.newTitle)
     }
+
+    @Test
+    fun `이름의 마지막 소리에 맞는 조사를 붙인다`() {
+        mapOf("'두부'" to "를", "'수박'" to "을", "'건전지 3'" to "을", "'우유 2'" to "를", "'milk'" to "를", "'두부', '수박' 외 2개" to "를", "'🥛'" to "를")
+            .forEach { (text, particle) -> assertEquals(particle, objectParticle(text), text) }
+    }
 }

@@ -1,5 +1,7 @@
 package com.cklob.momishere.domain.ai.chat
 
+import com.cklob.momishere.domain.ai.action.ActionResult
+import com.cklob.momishere.domain.ai.action.ActionStatus
 import com.cklob.momishere.global.exception.ExpectedException
 import com.cklob.momishere.global.exception.GlobalExceptionHandler
 import com.fasterxml.jackson.databind.ObjectMapper
@@ -10,10 +12,12 @@ import org.mockito.Mockito.mock
 import org.mockito.Mockito.verify
 import org.springframework.core.MethodParameter
 import org.springframework.http.HttpStatus
+import org.springframework.http.MediaType
 import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter
 import org.springframework.security.core.annotation.AuthenticationPrincipal
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import org.springframework.test.web.servlet.setup.MockMvcBuilders
@@ -125,4 +129,38 @@ class ChatControllerTest {
             .andExpect(status().isNotFound)
             .andExpect(jsonPath("$.status").value(404))
     }
+
+    @Test
+    fun `requestId는 없어도 되고 64자를 넘으면 400이다`() {
+        val sent = SendChatQuestionReqDto(memberId = 1L, conversationId = null, question = "우유 추가해줘", requestId = "a".repeat(64))
+        given(chatService.send(sent)).willReturn(answer())
+        given(chatService.send(sent.copy(requestId = null))).willReturn(answer())
+
+        fun ask(requestId: String) =
+            mockMvc.perform(
+                post("/v1/ai-conversations")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{"question":"우유 추가해줘"$requestId}"""),
+            )
+
+        ask(""","requestId":"${"a".repeat(64)}"""").andExpect(status().isOk)
+        ask("").andExpect(status().isOk).andExpect(jsonPath("$.actions[0].undoable").value(true))
+        ask(""","requestId":" """").andExpect(status().isOk)
+        ask(""","requestId":"${"a".repeat(65)}"""").andExpect(status().isBadRequest)
+    }
+
+    private fun answer() =
+        ChatMessageResDto(
+            id = 2L,
+            conversationId = 1L,
+            role = ChatRole.ASSISTANT,
+            content = "우유 넣어 뒀어.",
+            sources = emptyList(),
+            familySources = emptyList(),
+            suggestedTasks = emptyList(),
+            askParent = null,
+            personaId = null,
+            createdAt = Instant.parse("2026-12-24T00:00:00Z"),
+            actions = listOf(ActionResult("ADD_SHOPPING", ActionStatus.DONE, "장보기에 '우유'를 추가했어요.", actionId = 101L, undoable = true)),
+        )
 }

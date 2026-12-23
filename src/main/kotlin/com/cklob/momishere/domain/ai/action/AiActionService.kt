@@ -33,6 +33,16 @@ import java.time.temporal.ChronoUnit
 data class AiActionProperties(
     val enabled: Boolean = false,
     val token: String = "",
+) {
+    /** 통화에서도 쓸 수 있는지. 비밀값이 없으면 통화에서 온 요청을 모두 거절하므로 켜지 않은 것과 같다. */
+    val usableInCalls: Boolean get() = enabled && token.isNotBlank()
+}
+
+/** AI가 "응"과 "취소해 줘"를 명령으로 볼지 정하는 데 쓰는 지금 상태. */
+data class TalkState(
+    /** 확인을 기다리는 일을 물어본 글. 없으면 null이다. */
+    val pending: String?,
+    val canUndo: Boolean,
 )
 
 const val MAX_ACTION_COMMANDS = 5
@@ -92,6 +102,75 @@ class AiActionService(
                     once(slot, !answersPending) { listOf(failed) }
                 }
             }
+        }
+    }
+
+    fun isEnabled(): Boolean = properties.enabled
+
+    /** [requestKey]로 이미 실행한 결과. 처음 보는 요청이면 null이다. */
+    fun findResults(
+        memberId: Long,
+        requestKey: String,
+    ): List<ActionResult>? =
+        requestRepository
+            .findByMemberIdAndRequestKey(memberId, requestKey)
+            ?.results
+            ?.flatten()
+            ?.ifEmpty { null }
+
+    /**
+     * [askedIds]는 바로 앞 답변이 물어본 일이다. 10분 안이라도 그 뒤에 다른 이야기를 했으면 "응"이 그 일의 답이 아닐 수 있어 넣지 않는다.
+     * 되돌리기는 채팅과 통화를 가리지 않고 회원이 가장 최근에 한 일을 본다. [undoLatest]와 같다.
+     */
+    fun findTalkState(
+        memberId: Long,
+        askedIds: Set<Long>,
+    ): TalkState {
+        val pending =
+            actionRepository.findAllByMemberIdAndStateOrderById(memberId, AiActionState.PENDING).filter {
+                it.id in askedIds &&
+                    isAnswerable(it)
+            }
+        return TalkState(
+            pending = pending.joinToString(" ", transform = ::ask).ifEmpty { null },
+            canUndo = findLatest(memberId, now()).orEmpty().any { it.state == AiActionState.DONE },
+        )
+    }
+
+    /**
+     * 저장해 둔 결과를 지금 상태에 맞춘다. [ActionResult.actionId]는 지금 되돌리거나 확인할 수 있을 때만 남기고,
+     * 물어본 일을 그 뒤에 했으면 한 일로 바꾼다. 본인 기록만 본다.
+     */
+    fun refresh(
+        memberId: Long,
+        results: List<List<ActionResult>>,
+    ): List<List<ActionResult>> {
+        val ids = results.flatten().mapNotNull { it.actionId }.toSet()
+        if (ids.isEmpty()) return results
+        val actions =
+            if (properties.enabled) {
+                actionRepository
+                    .findAllByMemberIdAndIdIn(
+                        memberId,
+                        ids,
+                    ).filter(::isKept)
+                    .associateBy { it.id }
+            } else {
+                emptyMap()
+            }
+        return results.map { list -> list.map { refresh(it, actions[it.actionId]) } }
+    }
+
+    private fun refresh(
+        result: ActionResult,
+        action: AiAction?,
+    ): ActionResult {
+        val asked = result.status == ActionStatus.NEEDS_CONFIRM
+        return when {
+            asked && action?.state == AiActionState.DONE -> done(result.kind, action)
+            asked && action != null && isAnswerable(action) -> result
+            result.undoable && action?.state == AiActionState.DONE -> result
+            else -> result.copy(actionId = null, undoable = false)
         }
     }
 
@@ -217,6 +296,24 @@ class AiActionService(
 
     private fun isKept(action: AiAction): Boolean = action.createdAt > now() - ACTION_RETENTION
 
+    private fun isAnswerable(action: AiAction): Boolean =
+        action.state == AiActionState.PENDING && action.createdAt > now() - ACTION_CONFIRM_WINDOW
+
+    private fun ask(action: AiAction): String {
+        val detail = requireNotNull(action.detail)
+        return text().ask(action.kind, detail.steps, ParsedCommand(detail.command))
+    }
+
+    /** [before]보다 먼저 온 요청 중 가장 최근 것이 한 일. 이미 되돌린 것도 들어 있다. 24시간이 지났거나 없으면 null이다. */
+    private fun findLatest(
+        memberId: Long,
+        before: Instant,
+    ): List<AiAction>? =
+        actionRepository
+            .findFirstByMemberIdAndExecutedAtLessThanOrderByExecutedAtDesc(memberId, before)
+            ?.takeIf(::isKept)
+            ?.let { actionRepository.findAllByMemberIdAndExecutedAtOrderByIdDesc(memberId, requireNotNull(it.executedAt)) }
+
     private fun run(
         request: AiActionRequest,
         command: ActionCommand,
@@ -323,18 +420,11 @@ class AiActionService(
         }
     }
 
-    private fun undoLatest(request: AiActionRequest): List<ActionResult> {
-        val latest =
-            actionRepository
-                .findFirstByMemberIdAndExecutedAtLessThanOrderByExecutedAtDesc(request.memberId, request.createdAt)
-                ?.takeIf(::isKept)
-                ?: throw ActionStop(ActionStatus.NOT_FOUND, "되돌릴 일이 없어요.")
-        return actionRepository
-            .findAllByMemberIdAndExecutedAtOrderByIdDesc(request.memberId, requireNotNull(latest.executedAt))
+    private fun undoLatest(request: AiActionRequest): List<ActionResult> =
+        (findLatest(request.memberId, request.createdAt) ?: throw ActionStop(ActionStatus.NOT_FOUND, "되돌릴 일이 없어요."))
             .filter { it.state == AiActionState.DONE }
             .ifEmpty { throw ActionStop(ActionStatus.NOT_ALLOWED, "이미 되돌린 일이에요.") }
             .map(::undo)
-    }
 
     private fun undo(action: AiAction): ActionResult {
         val kind = ActionKind.UNDO

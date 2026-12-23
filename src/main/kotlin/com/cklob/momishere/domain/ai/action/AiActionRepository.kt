@@ -21,6 +21,11 @@ interface AiActionRepository : JpaRepository<AiAction, Long> {
         state: AiActionState,
     ): List<AiAction>
 
+    fun findAllByMemberIdAndIdIn(
+        memberId: Long,
+        ids: Collection<Long>,
+    ): List<AiAction>
+
     fun findFirstByMemberIdAndExecutedAtLessThanOrderByExecutedAtDesc(
         memberId: Long,
         before: Instant,

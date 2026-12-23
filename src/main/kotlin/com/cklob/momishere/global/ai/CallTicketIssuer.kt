@@ -64,6 +64,7 @@ class CallTicketIssuer(
         checkIn: Boolean = false,
         keepMemo: Boolean = false,
         remember: Boolean = false,
+        canAct: Boolean = false,
     ): IssuedCallTicket {
         val signingKey =
             key ?: run {
@@ -94,6 +95,8 @@ class CallTicketIssuer(
         if (keepMemo) claimsNode.put("keepMemo", true)
         // 기억에 동의한 회원의 통화일 때만 넣는다. AI 서비스가 생활 사실도 요약과 함께 들고 있는다.
         if (remember) claimsNode.put("remember", true)
+        // 통화에서 말로 시킨 일을 할 수 있을 때만 넣는다. AI 서비스가 통화 중에 server의 /internal/ai-calls를 부른다 (ADR 0027).
+        if (canAct) claimsNode.put("canAct", true)
         val ticket =
             Jwts
                 .builder()

@@ -65,7 +65,9 @@
 
 - [ ] `AI_ACTION_TOKEN`을 새로 만든다(예: `openssl rand -hex 32`). `AI_SERVICE_TOKEN`, `CALL_TICKET_SECRET`과 다른 값을 쓴다.
 - [ ] 서버와 AI 서비스에 같은 값을 넣는다. 운영은 `.env` 한 곳에 넣으면 compose가 둘 다에 넘긴다.
-- [ ] 앱에 결과 표시, 되돌리기, 확인, 취소를 넣는다. 되돌린 뒤에는 목록을 다시 불러온다.
+- [ ] AI 서비스에 `SERVER_BASE_URL`(내부망의 서버 주소)을 넣는다. 운영은 `docker-compose.prod.yml`이 `http://app:8080`으로 넣는다.
+- [ ] AI 서비스에 `POST /v1/actions/plan`이 있는 버전을 먼저 배포한다. 없으면 채팅은 지금처럼 답만 한다.
+- [ ] 앱에 결과 표시, 되돌리기, 확인, 취소를 넣는다. 되돌린 뒤에는 목록을 다시 불러온다. 응답 모양은 [명세](../spec/ai-action.md#채팅)에 있다.
 - [ ] 밖에서 `POST /internal/ai-calls/1/actions`를 부르면 404인지 확인한다.
 - [ ] `AI_ACTIONS_ENABLED=true`로 바꾸고 서버를 다시 띄운다.
 
