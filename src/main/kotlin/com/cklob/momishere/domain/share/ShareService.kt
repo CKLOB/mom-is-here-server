@@ -28,6 +28,9 @@ interface ShareService {
         reqDto: ReportPostReqDto,
     ): SharedPostReportResDto
 
+    /** 보관 기간이 지난 신고를 삭제하고 삭제 건수를 반환한다. */
+    fun deleteExpiredReports(): Int
+
     /** 공개 대상을 통째로 바꾼다. */
     fun updateTargets(
         memberId: Long,
