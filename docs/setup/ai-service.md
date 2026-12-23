@@ -15,6 +15,8 @@
 | `AI_CALL_MAX_SECONDS` | AI 서비스의 `CALL_MAX_SECONDS`와 같은 값(초)             | 1800   |           |
 | `AI_CALL_MEMO_ENABLED` | `true`면 통화 요약과 정한 일을 90일 저장한다 (ADR 0023) | false |          |
 | `AI_MEMORY_ENABLED` | `true`면 동의한 회원이 말한 생활 사실을 기억한다 (ADR 0025) | false |          |
+| `AI_ACTIONS_ENABLED` | `true`면 말로 시킨 일정·할 일·장보기 변경을 실행한다 (ADR 0027) | false |          |
+| `AI_ACTION_TOKEN` | AI 서비스가 통화 중에 서버의 `/internal/**`을 부를 때 쓰는 값. AI 서비스의 `AI_ACTION_TOKEN`과 같다. 비어 있으면 서버가 항상 401로 거절한다 | 없음 | **비밀** |
 
 - [ ] `AI_SERVICE_TOKEN`과 `CALL_TICKET_SECRET`은 서로 다른 값으로 만든다 (예: `openssl rand -base64 48`).
 - [ ] 두 값을 서버와 AI 서비스 시크릿 저장소에 같이 넣는다.
@@ -58,6 +60,14 @@
 - [ ] 개인정보처리방침과 스토어의 데이터 수집 항목을 고친다. 알레르기 음식 이름을 민감정보로 볼지 법률 검토를 받는다.
 - [ ] 통화에서도 기억하려면 통화 요약 저장을 먼저 켠다.
 - [ ] `AI_MEMORY_ENABLED=true`로 바꾸고 서버를 다시 띄운다.
+
+### 말로 시킨 일을 켜기 전에
+
+- [ ] `AI_ACTION_TOKEN`을 새로 만든다(예: `openssl rand -hex 32`). `AI_SERVICE_TOKEN`, `CALL_TICKET_SECRET`과 다른 값을 쓴다.
+- [ ] 서버와 AI 서비스에 같은 값을 넣는다. 운영은 `.env` 한 곳에 넣으면 compose가 둘 다에 넘긴다.
+- [ ] 앱에 결과 표시, 되돌리기, 확인, 취소를 넣는다. 되돌린 뒤에는 목록을 다시 불러온다.
+- [ ] 밖에서 `POST /internal/ai-calls/1/actions`를 부르면 404인지 확인한다.
+- [ ] `AI_ACTIONS_ENABLED=true`로 바꾸고 서버를 다시 띄운다.
 
 ## 2. 서비스 토큰 교체 (무중단)
 
