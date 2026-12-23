@@ -178,6 +178,50 @@ class PatternServiceImpl(
         activityPostponementRepository.deleteAllByMemberIdAndActivityKey(memberId, activityKey)
     }
 
+    @Transactional
+    override fun restorePattern(
+        memberId: Long,
+        activityKey: String,
+        deleted: PatternResDto,
+    ): PatternResDto {
+        activityCompletionRepository.moveTo(memberId, deleted.activityKey, activityKey)
+        return save(
+            ActivityPattern(
+                memberId = memberId,
+                activityKey = activityKey,
+                cycleDays = deleted.cycleDays,
+                source = deleted.source,
+                lastCompletedAt = deleted.lastCompletedAt,
+                nextDueAt = deleted.nextDueAt,
+                weekdays = deleted.weekdays.toSet().ifEmpty { null },
+                notificationEnabled = deleted.notificationEnabled,
+                // 전에 답한 주기 제안을 바로 다시 꺼내지 않는다.
+                cycleDecidedAt = clock.instant(),
+            ),
+        )
+    }
+
+    @Transactional
+    override fun restoreSchedule(
+        memberId: Long,
+        activityKey: String,
+        lastCompletedAt: Instant?,
+        nextDueAt: Instant?,
+        changedAt: Instant,
+    ): PatternResDto {
+        val pattern = findOrCreatePattern(memberId, activityKey)
+        val completedAt = pattern.lastCompletedAt
+        // 마지막 완료가 달라졌으면 되돌릴 일은 완료고, 그대로면 미루기다.
+        if (completedAt != null && completedAt != lastCompletedAt) {
+            activityCompletionRepository.deleteAllByMemberIdAndActivityKeyAndCompletedAt(memberId, activityKey, completedAt)
+        } else {
+            activityPostponementRepository.deleteAllByMemberIdAndActivityKeyAndPostponedAtGreaterThanEqual(memberId, activityKey, changedAt)
+        }
+        pattern.lastCompletedAt = lastCompletedAt
+        pattern.nextDueAt = nextDueAt
+        return save(pattern)
+    }
+
     private fun findOrCreatePattern(
         memberId: Long,
         activityKey: String,

@@ -117,6 +117,11 @@ class CalendarServiceImpl(
         eventId: Long,
     ) = calendarEventRepository.delete(findOwnEvent(memberId, eventId))
 
+    override fun findEvent(
+        memberId: Long,
+        eventId: Long,
+    ): CalendarEventResDto? = calendarEventRepository.findByIdAndMemberId(eventId, memberId)?.toResDto()
+
     // 날씨 제공자를 기다리는 동안 DB 커넥션을 잡지 않는다. 조회는 각자 짧은 트랜잭션으로 끝난다.
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     override fun getToday(memberId: Long): TodayResDto {
@@ -217,7 +222,7 @@ class CalendarServiceImpl(
             )
         }
 
-    private fun isIntegrated(memberId: Long): Boolean =
+    override fun isIntegrated(memberId: Long): Boolean =
         isCalendarIntegrated(
             findSettingOrDefault(memberId).enabled,
             consentService.isAgreed(memberId, ConsentType.CALENDAR_INTEGRATION),

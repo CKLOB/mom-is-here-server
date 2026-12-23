@@ -65,6 +65,20 @@ interface RoutineService {
         routineId: Long,
     )
 
+    /** 지운 루틴을 새 ID로 다시 만든다. 주기, 예정일, 알림 여부와 완료 기록이 돌아오고 미룬 기록은 돌아오지 않는다. */
+    fun restoreRoutine(
+        memberId: Long,
+        deleted: RoutineResDto,
+    ): RoutineResDto
+
+    /** [changedAt]부터 한 완료나 미루기 한 번을 없던 일로 하고 [before]의 마지막 완료와 예정일로 되돌린다. */
+    fun restoreSchedule(
+        memberId: Long,
+        routineId: Long,
+        before: RoutineResDto,
+        changedAt: Instant,
+    ): RoutineResDto
+
     /** 두 시각 사이에 완료한 루틴을 이름별 횟수로, 많이 한 순서로 돌려준다. 지운 루틴과 '마지막으로 한 날'은 뺀다. */
     fun countCompletions(
         memberId: Long,

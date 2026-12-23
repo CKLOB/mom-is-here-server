@@ -10,12 +10,14 @@ import com.cklob.momishere.domain.pattern.PatternAnalysisSettingRepository
 import com.cklob.momishere.domain.pattern.PatternServiceImpl
 import com.cklob.momishere.global.exception.ExpectedException
 import org.mockito.BDDMockito.given
+import org.mockito.BDDMockito.then
 import org.mockito.Mockito.any
 import org.mockito.Mockito.anyCollection
 import org.mockito.Mockito.anyInt
 import org.mockito.Mockito.anyLong
 import org.mockito.Mockito.anyString
 import org.mockito.Mockito.mock
+import org.mockito.Mockito.never
 import org.springframework.http.HttpStatus
 import java.time.Clock
 import java.time.DayOfWeek
@@ -36,6 +38,7 @@ class RoutineChangeTest {
     private val routineRepository = mock(RoutineTaskRepository::class.java)
     private val patternRepository = mock(ActivityPatternRepository::class.java)
     private val completionRepository = mock(ActivityCompletionRepository::class.java)
+    private val postponementRepository = mock(ActivityPostponementRepository::class.java)
     private val service = serviceAt("2026-12-23T10:00")
 
     private val patterns = mutableListOf<ActivityPattern>()
@@ -223,13 +226,79 @@ class RoutineChangeTest {
         assertStatus(HttpStatus.FORBIDDEN) { service.rejectCycleSuggestion(OTHER_MEMBER_ID, ROUTINE_ID) }
     }
 
+    @Test
+    fun `완료를 되돌리면 그 완료 기록만 지우고 예정일이 돌아온다`() {
+        givenRoutine()
+        givenPattern(cycleDays = 7, lastCompletedAt = at("2026-12-16T09:00"), nextDueAt = at("2026-12-23T09:00"))
+        val before = service.getRoutine(MEMBER_ID, ROUTINE_ID)
+        service.completeRoutine(MEMBER_ID, ROUTINE_ID, at("2026-12-23T10:00"))
+
+        val restored = service.restoreSchedule(MEMBER_ID, ROUTINE_ID, before, at("2026-12-23T10:00"))
+
+        assertEquals(before, restored)
+        then(completionRepository)
+            .should()
+            .deleteAllByMemberIdAndActivityKeyAndCompletedAt(MEMBER_ID, activityKeyFor(ROUTINE_ID), at("2026-12-23T10:00"))
+        then(postponementRepository).should(never()).deleteAllByMemberIdAndActivityKeyAndPostponedAtGreaterThanEqual(
+            MEMBER_ID,
+            activityKeyFor(ROUTINE_ID),
+            at("2026-12-23T10:00"),
+        )
+    }
+
+    @Test
+    fun `미루기를 되돌리면 완료 기록은 두고 미룬 기록만 지운다`() {
+        givenRoutine()
+        givenPattern(cycleDays = 7, lastCompletedAt = at("2026-12-16T09:00"), nextDueAt = at("2026-12-23T09:00"))
+        val before = service.getRoutine(MEMBER_ID, ROUTINE_ID)
+        service.postponeRoutine(MEMBER_ID, ROUTINE_ID, 2)
+
+        assertEquals(before, service.restoreSchedule(MEMBER_ID, ROUTINE_ID, before, at("2026-12-23T10:00")))
+        then(postponementRepository)
+            .should()
+            .deleteAllByMemberIdAndActivityKeyAndPostponedAtGreaterThanEqual(MEMBER_ID, activityKeyFor(ROUTINE_ID), at("2026-12-23T10:00"))
+        then(completionRepository)
+            .should(never())
+            .deleteAllByMemberIdAndActivityKeyAndCompletedAt(MEMBER_ID, activityKeyFor(ROUTINE_ID), at("2026-12-16T09:00"))
+    }
+
+    @Test
+    fun `지운 루틴을 다시 만들면 반복과 예정일이 같고 완료 기록을 새 루틴으로 옮긴다`() {
+        val deleted =
+            RoutineResDto(
+                id = 9L,
+                name = "분리수거",
+                category = RoutineCategory.RECYCLING,
+                cycleDays = null,
+                source = CycleSource.OBSERVED,
+                lastCompletedAt = at("2026-12-22T19:00"),
+                nextDueAt = at("2026-12-25T18:00"),
+                createdAt = CREATED_AT,
+                weekdays = listOf(DayOfWeek.TUESDAY, DayOfWeek.FRIDAY),
+                notificationEnabled = false,
+            )
+
+        assertEquals(deleted.copy(id = ROUTINE_ID), service.restoreRoutine(MEMBER_ID, deleted))
+        then(completionRepository).should().moveTo(MEMBER_ID, activityKeyFor(9L), activityKeyFor(ROUTINE_ID))
+    }
+
+    @Test
+    fun `다른 회원의 루틴은 되돌릴 수 없다`() {
+        givenRoutine()
+        givenPattern(cycleDays = 7)
+
+        assertStatus(HttpStatus.FORBIDDEN) {
+            service.restoreSchedule(OTHER_MEMBER_ID, ROUTINE_ID, service.getRoutine(MEMBER_ID, ROUTINE_ID), at("2026-12-23T10:00"))
+        }
+    }
+
     private fun serviceAt(now: String) =
         RoutineServiceImpl(
             routineRepository,
             PatternServiceImpl(
                 patternRepository,
                 completionRepository,
-                mock(ActivityPostponementRepository::class.java),
+                postponementRepository,
                 mock(PatternAnalysisSettingRepository::class.java),
                 Clock.fixed(at(now), zone),
             ),

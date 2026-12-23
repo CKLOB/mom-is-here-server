@@ -12,6 +12,12 @@ interface ActivityPostponementRepository : JpaRepository<ActivityPostponement, L
 
     fun deleteAllByMemberId(memberId: Long)
 
+    fun deleteAllByMemberIdAndActivityKeyAndPostponedAtGreaterThanEqual(
+        memberId: Long,
+        activityKey: String,
+        from: Instant,
+    )
+
     fun deleteAllByMemberIdAndActivityKey(
         memberId: Long,
         activityKey: String,
