@@ -11,12 +11,17 @@ import com.cklob.momishere.domain.notification.PushMessage
 import com.cklob.momishere.global.InMemoryTransactionManager
 import com.cklob.momishere.global.TxState
 import com.cklob.momishere.global.currentTxState
+import com.cklob.momishere.global.exception.ExpectedException
 import com.cklob.momishere.global.transactionalProxy
+import org.mockito.ArgumentMatchers.any
 import org.mockito.BDDMockito.given
 import org.mockito.Mockito.anyLong
 import org.mockito.Mockito.mock
+import org.mockito.Mockito.never
 import org.mockito.Mockito.verify
+import org.mockito.Mockito.verifyNoInteractions
 import org.mockito.Mockito.verifyNoMoreInteractions
+import org.springframework.http.HttpStatus
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.TransactionSystemException
 import org.springframework.transaction.support.SimpleTransactionStatus
@@ -120,6 +125,44 @@ class ParentQuestionServiceImplTest {
     }
 
     @Test
+    fun `질문한 사람은 답변이 달리기 전에 질문을 지울 수 있다`() {
+        val question = ParentQuestion(askerMemberId = 1L, parentMemberId = 2L, question = "질문", id = 10L)
+        given(parentQuestionRepository.findLockedById(10L)).willReturn(question)
+
+        service.delete(1L, 10L)
+
+        verify(parentQuestionRepository).delete(question)
+    }
+
+    @Test
+    fun `답변이 달린 질문과 남의 질문은 지울 수 없다`() {
+        val answered = ParentQuestion(askerMemberId = 1L, parentMemberId = 2L, question = "질문", parentAnswer = "답", id = 10L)
+        val waiting = ParentQuestion(askerMemberId = 1L, parentMemberId = 2L, question = "질문", id = 11L)
+        given(parentQuestionRepository.findLockedById(10L)).willReturn(answered)
+        given(parentQuestionRepository.findLockedById(11L)).willReturn(waiting)
+
+        fun status(
+            memberId: Long,
+            questionId: Long,
+        ) = assertFailsWith<ExpectedException> { service.delete(memberId, questionId) }.status
+
+        assertEquals(HttpStatus.CONFLICT, status(1L, 10L))
+        // 질문받은 부모와 다른 회원에게는 답변 여부도 알려 주지 않는다
+        assertEquals(List(4) { HttpStatus.NOT_FOUND }, listOf(status(2L, 10L), status(2L, 11L), status(3L, 11L), status(1L, 99L)))
+        verify(parentQuestionRepository, never()).delete(any(ParentQuestion::class.java))
+    }
+
+    @Test
+    fun `먼저 지워진 질문에는 답할 수 없고 알리지 않는다`() {
+        given(parentQuestionRepository.findLockedById(10L)).willReturn(null)
+
+        val e = assertFailsWith<ExpectedException> { service.answer(2L, 10L, AnswerParentQuestionReqDto(answer = "국간장")) }
+
+        assertEquals(HttpStatus.NOT_FOUND, e.status)
+        verifyNoInteractions(notificationService, familyRecipeService)
+    }
+
+    @Test
     fun `질문과 답변은 알림 이력을 같은 쓰기 트랜잭션에서 저장하고 푸시는 커밋 뒤 트랜잭션 밖에서 보낸다`() {
         val calls = mutableListOf<Pair<String, TxState>>()
         val transactionManager = InMemoryTransactionManager()
@@ -173,7 +216,7 @@ class ParentQuestionServiceImplTest {
             mock(ParentQuestionRepository::class.java) {
                 when (it.method.name) {
                     "save" -> question
-                    "findById" -> Optional.of(question)
+                    "findLockedById" -> question
                     else -> null
                 }
             }
