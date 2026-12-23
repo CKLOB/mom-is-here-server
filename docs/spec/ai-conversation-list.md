@@ -9,7 +9,29 @@
 - **제목(`title`)**: 첫 사용자 질문의 공백·줄바꿈을 한 칸으로 정리해 최대 50자까지 저장한다. 이어 질문해도 첫 제목을 유지한다.
 - **미리보기(`lastMessagePreview`)**: 마지막 메시지의 공백·줄바꿈을 한 칸으로 정리해 최대 100자까지 저장한다. 한 줄 말줄임은 클라이언트가 처리한다.
 - **부모 클론 출처(`cloneId`)**: 마지막 AI 답변에 쓴 부모 클론 ID를 내려준다. 기본 엄빠 대화이거나, 클론이 해제됐거나, 부모·자녀의 클론 동의가 철회됐거나, 부모 연결이 끊긴 경우(#64) `null`로 내려준다. 부모-자녀 연결을 끊으면(`DELETE /v1/connections/{id}`) 해당 쌍의 부모 클론(`parent_clone`)과 인터뷰 답변·프로필도 함께 삭제된다(#157).
+- **내 AI 가족(`personaId`)**: 마지막 AI 답변에 쓴 사용자 지정 페르소나 ID를 내려준다 (이슈 #255). 자세한 규칙은 1-1절에 있다.
 - **접근 제어**: 로그인한 회원 본인의 대화만 조회·삭제할 수 있다. 타인 소유이거나 존재하지 않는 대화는 존재 여부를 드러내지 않도록 `404 Not Found`로 응답한다.
+
+### 1-1. 대화의 상대(`personaId`)
+
+채팅 요청의 `personaId`를 대화(`ai_conversation.persona_id`)에 저장한다. 앱은 이 값으로 지난 대화의 상대를 되살린다.
+
+- 본인의 페르소나만 저장한다. 타인 소유이거나 없는 `personaId`를 보내면 AI를 부르기 전에 `404 Not Found`를 반환하고 아무것도 저장하지 않는다.
+- **대화 중간에 상대가 바뀌면 마지막으로 답한 상대를 따른다.** `cloneId`와 같은 규칙이다. 다른 페르소나로 이어 물으면 그 ID로 바뀌고, `personaId` 없이 이어 물으면 `null`이 된다. 답변을 받지 못한 요청은 값을 바꾸지 않는다.
+- 상대가 바뀌어도 대화를 나누지 않는다. 앱은 이어 물을 때마다 지금 상대의 `personaId`를 보낸다. 서버는 저장한 값으로 상대를 대신 고르지 않는다.
+- 페르소나를 지우면 `null`이 된다. AI가 답하는 동안 지웠으면 답변은 저장하고 `personaId`는 `null`로 둔다. 대화와 메시지는 남는다.
+- 이 값을 저장하기 전의 대화는 `null`이다. 이어서 답변을 받으면 그때부터 채운다.
+- 페르소나와 부모 클론을 함께 썼으면 `personaId`와 `cloneId`가 모두 있다. 클론 동의를 철회하거나 연결을 끊으면 `cloneId`만 `null`이 된다.
+
+`ai_message.counterpart`와는 쓰임이 다르다. 서로 대신 쓰지 않는다.
+
+| | `ai_conversation.persona_id` | `ai_message.counterpart` |
+| --- | --- | --- |
+| 단위 | 대화 하나에 값 하나. 답변마다 덮어쓴다 | AI 답변마다 하나. 저장한 뒤 바꾸지 않는다 |
+| 값 | 페르소나 ID | `DEFAULT`, `CLONE:5`, `PERSONA:3`, `PERSONA:3/CLONE:5` |
+| 다른 상대의 말이 섞였을 때 | 표시하지 않는다. 마지막 상대만 남긴다 | 앞에 `MIXED/`를 붙인다 |
+| 페르소나를 지웠을 때 | `NULL` | 지운 ID가 그대로 남는다 |
+| 쓰는 곳 | 앱에 주는 `personaId` | 채팅과 통화가 AI에 보낼 이력을 고를 때 (3절). 앱에는 주지 않는다 |
 
 ## 2. API
 
@@ -34,14 +56,16 @@
       "title": "흰옷에 묻은 김치 국물은 어떻게 빼요?",
       "lastMessagePreview": "찬물로 먼저 헹군 뒤 주방세제를 살짝 문질러 보세요.",
       "lastMessageAt": "2026-12-18T00:00:00Z",
-      "cloneId": 7
+      "cloneId": 7,
+      "personaId": null
     },
     {
       "conversationId": 20,
       "title": "수건 냄새 없애는 법",
       "lastMessagePreview": "과탄산소다를 따뜻한 물에 풀어 30분 정도 담가 두세요.",
       "lastMessageAt": "2026-12-17T12:30:00Z",
-      "cloneId": null
+      "cloneId": null,
+      "personaId": 3
     }
   ],
   "nextCursor": "MTc2NTk3NDYwMDowOjIw",
@@ -61,6 +85,13 @@
 - 본인 소유가 아니거나 존재하지 않는 `conversationId`면 `404 Not Found`를 반환한다.
 
 응답 `204 No Content`
+
+### 2-3. 대화 메시지의 `personaId`
+
+`GET /v1/ai-conversations/{conversationId}/messages`의 각 메시지와, 질문을 보냈을 때(`POST /v1/ai-conversations`, `POST /v1/ai-conversations/{conversationId}/messages`) 받는 답변에 `personaId`가 있다.
+
+- 메시지마다 다른 값이 아니라 **대화의 값**이다. 대화 목록의 `personaId`와 같고, 한 대화의 모든 메시지에 같은 값을 준다. 응답이 메시지 배열이라 예전 앱이 깨지지 않도록 배열을 유지하고 메시지에 넣었다.
+- 메시지 응답에는 `cloneId`가 없다. 클론 대화인지는 대화 목록에서 본다.
 
 ## 3. AI 통화가 이어받는 대화
 
