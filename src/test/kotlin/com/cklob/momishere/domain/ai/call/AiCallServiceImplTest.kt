@@ -15,11 +15,16 @@ import com.cklob.momishere.domain.ai.memory.MemoryService
 import com.cklob.momishere.domain.ai.persona.AiPersonaIdReqDto
 import com.cklob.momishere.domain.ai.persona.AiPersonaPromptData
 import com.cklob.momishere.domain.ai.persona.AiPersonaService
+import com.cklob.momishere.domain.ai.voice.DefaultVoiceOption
+import com.cklob.momishere.domain.ai.voice.DefaultVoiceProperties
 import com.cklob.momishere.domain.ai.voiceclone.VoiceCloneService
+import com.cklob.momishere.domain.ai.voiceclone.VoiceSource
 import com.cklob.momishere.domain.auth.MemberLanguage
 import com.cklob.momishere.domain.auth.MemberService
 import com.cklob.momishere.domain.checkincall.CheckInCallService
 import com.cklob.momishere.domain.connect.ConnectService
+import com.cklob.momishere.domain.connect.ConnectionResDto
+import com.cklob.momishere.domain.connect.RelationType
 import com.cklob.momishere.domain.routine.RoutineService
 import com.cklob.momishere.global.ai.AiServiceProperties
 import com.cklob.momishere.global.ai.CallTicketIssuer
@@ -90,6 +95,10 @@ class AiCallServiceImplTest {
             callTicketIssuer = callTicketIssuer,
             properties = properties,
             transactionTemplate = transactionTemplate,
+            defaultVoices =
+                DefaultVoiceProperties(
+                    listOf(DefaultVoiceOption(key = "mom-warm", persona = CallPersona.MOM, name = "포근한 목소리", voiceId = "MomWarm1")),
+                ),
         )
 
     @Test
@@ -215,6 +224,74 @@ class AiCallServiceImplTest {
         assertEquals("$AI_CALL_MEMO_NOTICE $AI_CALL_MEMORY_NOTICE", res.notice)
     }
 
+    @Test
+    fun `AI 가족에 고른 기본 목소리는 기본 음성으로 구분해 티켓에 담는다`() {
+        givenBasicCall()
+        givenPersonaVoice("mom-warm")
+
+        val res = service.start(StartAiCallReqDto(memberId = 1L, persona = CallPersona.MOM, personaId = 3L))
+
+        assertEquals("MomWarm1", claims(res).path("voiceId").asText())
+        assertEquals("default", claims(res).path("voiceSource").asText())
+        assertEquals(VoiceSource.DEFAULT, res.voiceSource)
+    }
+
+    @Test
+    fun `목소리를 고르지 않았거나 설정에서 빠졌으면 지금처럼 음성 없는 티켓이다`() {
+        givenBasicCall()
+        listOf(null, "removed-voice").forEach { key ->
+            givenPersonaVoice(key)
+
+            val res = service.start(StartAiCallReqDto(memberId = 1L, persona = CallPersona.MOM, personaId = 3L))
+
+            assertFalse(claims(res).has("voiceId"))
+            assertFalse(claims(res).has("voiceSource"))
+            assertEquals(VoiceSource.DEFAULT, res.voiceSource)
+        }
+    }
+
+    @Test
+    fun `등록한 음색은 고른 기본 목소리보다 먼저 쓰고 등록한 음색으로 구분한다`() {
+        givenBasicCall()
+        givenPersonaVoice("mom-warm")
+        given(voiceCloneService.findCallVoiceId(1L, 20L)).willReturn("ParentVoice1")
+
+        val res = service.start(StartAiCallReqDto(memberId = 1L, persona = CallPersona.MOM, personaId = 3L, voiceOwnerId = 20L))
+
+        assertEquals("ParentVoice1", claims(res).path("voiceId").asText())
+        assertEquals("cloned", claims(res).path("voiceSource").asText())
+        assertEquals(VoiceSource.CLONED, res.voiceSource)
+    }
+
+    @Test
+    fun `부모가 동의를 철회하면 등록한 음색 대신 고른 기본 목소리로 말한다`() {
+        givenBasicCall()
+        givenPersonaVoice("mom-warm")
+        given(voiceCloneService.findCallVoiceId(1L, 20L)).willReturn(null)
+
+        val res = service.start(StartAiCallReqDto(memberId = 1L, persona = CallPersona.MOM, personaId = 3L, voiceOwnerId = 20L))
+
+        assertEquals("MomWarm1", claims(res).path("voiceId").asText())
+        assertEquals("default", claims(res).path("voiceSource").asText())
+    }
+
+    @Test
+    fun `설정에 회원이 등록한 음색이 잘못 들어가 있으면 그 음성을 쓰지 않는다`() {
+        givenBasicCall()
+        givenPersonaVoice("mom-warm")
+        given(voiceCloneService.isRegisteredVoice("MomWarm1")).willReturn(true)
+
+        val res = service.start(StartAiCallReqDto(memberId = 1L, persona = CallPersona.MOM, personaId = 3L))
+
+        assertFalse(claims(res).has("voiceId"))
+    }
+
+    private fun givenPersonaVoice(voiceKey: String?) {
+        given(aiPersonaService.findOwnedForPrompt(AiPersonaIdReqDto(1L, 3L))).willReturn(
+            AiPersonaPromptData(name = "우리 엄마", relationLabel = "엄마", traits = null, tonePreset = AiStyle.GENTLE, voiceKey = voiceKey),
+        )
+    }
+
     private fun claims(res: AiCallStartResDto) =
         Serializer.jacksonObjectMapper.readTree(Base64.getUrlDecoder().decode(res.ticket.split(".")[1]))
 
@@ -229,5 +306,27 @@ class AiCallServiceImplTest {
     private fun anyCall(): AiCall {
         any(AiCall::class.java)
         return AiCall(memberId = 0L, persona = CallPersona.MOM, model = "ai-service", setupLatencyMs = 0)
+    }
+
+    @Test
+    fun `부모가 클론을 끄면 통화도 그 부모의 가족 지식을 찾지 않는다`() {
+        givenBasicCall()
+        given(connectService.listConnections(1L)).willReturn(
+            listOf(2L, 3L).map { ConnectionResDto(it, it, RelationType.PARENT, canShareDaily = true, parentMemberId = it) },
+        )
+
+        fun familyId(): String? {
+            val res = service.start(StartAiCallReqDto(memberId = 1L, persona = CallPersona.MOM, cloneId = 7L))
+            return Serializer.jacksonObjectMapper
+                .readTree(res.context)
+                .path("familyId")
+                .asText(null)
+        }
+
+        assertEquals("2", familyId())
+        given(cloneService.findPausedParentIds(1L)).willReturn(setOf(2L))
+        assertEquals("3", familyId())
+        given(cloneService.findPausedParentIds(1L)).willReturn(setOf(2L, 3L))
+        assertEquals(null, familyId())
     }
 }

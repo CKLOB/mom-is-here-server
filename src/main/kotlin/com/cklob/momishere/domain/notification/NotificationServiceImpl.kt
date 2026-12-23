@@ -385,9 +385,12 @@ class NotificationServiceImpl(
         }
     }
 
-    private fun findOrCreateSetting(memberId: Long): NotificationSetting =
-        notificationSettingRepository.findByMemberId(memberId)
-            ?: notificationSettingRepository.save(NotificationSetting(memberId = memberId))
+    // 설정 행이 없는 회원이 연달아 저장해도 유일 제약에 걸려 실패하지 않도록, 없을 때만 upsert로 기본값 행을 만들고 다시 읽는다.
+    private fun findOrCreateSetting(memberId: Long): NotificationSetting {
+        notificationSettingRepository.findByMemberId(memberId)?.let { return it }
+        notificationSettingRepository.insertDefaultIfAbsent(memberId)
+        return requireNotNull(notificationSettingRepository.findByMemberId(memberId))
+    }
 
     private companion object {
         const val NAGGING_DEEP_LINK = "/routines"

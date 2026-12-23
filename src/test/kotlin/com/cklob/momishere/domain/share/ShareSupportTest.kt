@@ -11,33 +11,35 @@ import kotlin.test.assertTrue
 class ShareSupportTest {
     @Test
     fun `글쓴이 본인은 항상 볼 수 있다`() {
-        assertTrue(canView(viewerMemberId = 1L, authorMemberId = 1L, targetMemberIds = emptyList(), sharingMemberIds = emptyList()))
+        assertTrue(canView(viewerMemberId = 1L, authorMemberId = 1L, targetMemberIds = emptyList(), sharingAuthorIds = emptyList()))
     }
 
     @Test
     fun `공개 대상이고 글쓴이와 일상 공유 중이면 볼 수 있다`() {
-        assertTrue(canView(viewerMemberId = 2L, authorMemberId = 1L, targetMemberIds = listOf(2L, 3L), sharingMemberIds = listOf(1L)))
+        assertTrue(canView(viewerMemberId = 2L, authorMemberId = 1L, targetMemberIds = listOf(2L, 3L), sharingAuthorIds = listOf(1L)))
     }
 
     @Test
     fun `공개 대상이 아니면 볼 수 없다`() {
-        assertFalse(canView(viewerMemberId = 4L, authorMemberId = 1L, targetMemberIds = listOf(2L, 3L), sharingMemberIds = listOf(1L)))
+        assertFalse(canView(viewerMemberId = 4L, authorMemberId = 1L, targetMemberIds = listOf(2L, 3L), sharingAuthorIds = listOf(1L)))
     }
 
     @Test
     fun `공개 대상이어도 글쓴이와 연결을 끊었거나 일상 공유를 껐으면 볼 수 없다`() {
-        assertFalse(canView(viewerMemberId = 2L, authorMemberId = 1L, targetMemberIds = listOf(2L), sharingMemberIds = emptyList()))
+        assertFalse(canView(viewerMemberId = 2L, authorMemberId = 1L, targetMemberIds = listOf(2L), sharingAuthorIds = emptyList()))
     }
 
     @Test
-    fun `일상 공유를 켠 연결의 상대만 공유 상대로 남긴다`() {
-        val connections =
-            listOf(
-                ConnectionResDto(id = 1L, counterpartMemberId = 2L, relationType = RelationType.PARENT, canShareDaily = true),
-                ConnectionResDto(id = 2L, counterpartMemberId = 3L, relationType = RelationType.PARENT, canShareDaily = false),
-            )
+    fun `올릴 때는 내 값을 받을 때는 상대 값을 본다`() {
+        fun connection(
+            counterpartId: Long,
+            mine: Boolean,
+            theirs: Boolean,
+        ) = ConnectionResDto(counterpartId, counterpartId, RelationType.SIBLING, mine, counterpartSharesDaily = theirs)
+        val connections = listOf(connection(2L, mine = true, theirs = false), connection(3L, mine = false, theirs = true))
 
-        assertEquals(listOf(2L), sharingMemberIdsOf(connections))
+        assertEquals(listOf(2L), shareableMemberIdsOf(connections))
+        assertEquals(listOf(3L), sharingAuthorIdsOf(connections))
     }
 
     @Test

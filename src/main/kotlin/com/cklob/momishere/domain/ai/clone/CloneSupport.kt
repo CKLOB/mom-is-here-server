@@ -16,12 +16,16 @@ enum class CloneAction(
     CONSENT(setOf(CloneStatus.INVITED), CloneStatus.CONSENTED),
 
     // 검토 중에 답변을 고치면 초안을 다시 만들어야 하므로 인터뷰로 돌아간다.
-    ANSWER(setOf(CloneStatus.CONSENTED, CloneStatus.INTERVIEWING, CloneStatus.REVIEWING), CloneStatus.INTERVIEWING),
-    GENERATE_PROFILE(setOf(CloneStatus.INTERVIEWING, CloneStatus.REVIEWING), CloneStatus.REVIEWING),
-    APPROVE(setOf(CloneStatus.REVIEWING), CloneStatus.ACTIVE),
+    ANSWER(
+        setOf(CloneStatus.CONSENTED, CloneStatus.INTERVIEWING, CloneStatus.REVIEWING, CloneStatus.ACTIVE),
+        CloneStatus.INTERVIEWING,
+    ),
+    GENERATE_PROFILE(setOf(CloneStatus.INTERVIEWING, CloneStatus.REVIEWING, CloneStatus.ACTIVE), CloneStatus.REVIEWING),
+    APPROVE(setOf(CloneStatus.REVIEWING, CloneStatus.ACTIVE), CloneStatus.ACTIVE),
     RELEASE(CloneStatus.entries.toSet() - CloneStatus.RELEASED, CloneStatus.RELEASED),
 }
 
+/** 활성 클론은 답변을 더하고 검토하는 동안에도 활성 상태로 남는다. 해제할 때만 벗어난다. */
 fun nextStatus(
     current: CloneStatus,
     action: CloneAction,
@@ -29,7 +33,7 @@ fun nextStatus(
     if (current !in action.allowedFrom) {
         throw ExpectedException("클론이 ${current.name} 단계라 이 작업을 할 수 없습니다.", HttpStatus.CONFLICT)
     }
-    return action.to
+    return if (current == CloneStatus.ACTIVE && action != CloneAction.RELEASE) current else action.to
 }
 
 data class InterviewQuestion(
@@ -141,6 +145,30 @@ fun selectApprovedItems(
         throw ExpectedException("프로필 초안에 없는 항목입니다.", HttpStatus.BAD_REQUEST)
     }
     return draft.filter { it.id in itemIds }
+}
+
+// AI 서비스 ParentProfile이 분류마다 받는 항목 수다. 넘으면 그 클론과의 대화가 모두 422로 실패한다.
+private const val MAX_ITEMS_PER_CATEGORY = 20
+
+/**
+ * 승인해 둔 항목에 새로 승인한 항목을 합친다. 부모가 답을 고쳐 지금 [answers](질문 번호별 답변)에 없는 옛 구절은 빼고,
+ * 같은 구절을 다시 승인했으면 새 항목으로 바꾼다.
+ */
+fun mergeApprovedItems(
+    approved: List<CloneProfileItem>,
+    selected: List<CloneProfileItem>,
+    answers: Map<Int, String>,
+): List<CloneProfileItem> {
+    val kept =
+        approved.filter { old ->
+            answers[old.questionNo]?.contains(old.quote) == true &&
+                selected.none { it.questionNo == old.questionNo && it.quote == old.quote }
+        }
+    val merged = kept + selected
+    if (merged.groupingBy { it.category }.eachCount().any { it.value > MAX_ITEMS_PER_CATEGORY }) {
+        throw ExpectedException("분류마다 ${MAX_ITEMS_PER_CATEGORY}개까지 승인할 수 있습니다. 고른 항목을 줄여 주세요.", HttpStatus.BAD_REQUEST)
+    }
+    return merged
 }
 
 fun cloneRequestedMessage(language: MemberLanguage): String =

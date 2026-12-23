@@ -6,9 +6,11 @@ import jakarta.validation.Valid
 import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
 import org.springframework.security.core.annotation.AuthenticationPrincipal
+import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestMapping
+import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RequestPart
 import org.springframework.web.bind.annotation.RestController
 import org.springframework.web.multipart.MultipartFile
@@ -47,6 +49,18 @@ class VoiceController(
             .contentType(AUDIO_MPEG)
             .header(SYNTHETIC_VOICE_HEADER, "true")
             .body(voiceService.synthesize(memberId, reqDto))
+
+    @Operation(
+        summary = "통화에서 고를 수 있는 기본 목소리 목록",
+        description =
+            "AI 페르소나의 voiceKey로 고를 수 있는 기본 목소리와 미리 듣기 주소를 돌려줍니다. " +
+                "relationLabel(예: 엄마, 할아버지)을 주면 그 관계에 어울리는 목소리만 돌려줍니다. " +
+                "준비된 목소리가 없으면 빈 배열이고, 고르지 않으면 지금처럼 엄마·아빠 기본 음성으로 말합니다.",
+    )
+    @GetMapping("/defaults")
+    fun listDefaultVoices(
+        @RequestParam(required = false) relationLabel: String?,
+    ): List<DefaultVoiceResDto> = voiceService.listDefaultVoices(relationLabel)
 }
 
 private val AUDIO_MPEG = MediaType.parseMediaType("audio/mpeg")

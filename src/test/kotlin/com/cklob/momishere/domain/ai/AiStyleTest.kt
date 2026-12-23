@@ -1,6 +1,9 @@
 package com.cklob.momishere.domain.ai
 
+import org.mockito.Mockito.any
 import org.mockito.Mockito.mock
+import org.mockito.Mockito.never
+import org.mockito.Mockito.verify
 import org.mockito.Mockito.`when`
 import java.util.Optional
 import kotlin.test.Test
@@ -47,5 +50,22 @@ class AiStyleTest {
         val instruction = AiStyleServiceImpl(repository).getPromptInstruction(GetAiStyleReqDto(memberId = 1L))
 
         assertEquals(promptInstruction(AiStyle.CHEERFUL), instruction)
+    }
+
+    // 설정 행이 없는 회원이 연달아 저장해도 유일 제약에 걸리지 않도록 upsert 한 문장으로 저장한다 (#229).
+    @Test
+    fun `스타일을 바꾸면 find-or-create 없이 upsert 한 문장으로 저장한다`() {
+        val repository = mock(AiStyleSettingRepository::class.java)
+
+        val resDto = AiStyleServiceImpl(repository).update(UpdateAiStyleReqDto(memberId = 1L, style = AiStyle.PRACTICAL))
+
+        verify(repository).saveStyle(1L, "PRACTICAL")
+        verify(repository, never()).save(anyAiStyleSetting())
+        assertEquals(AiStyle.PRACTICAL, resDto.style)
+    }
+
+    private fun anyAiStyleSetting(): AiStyleSetting {
+        any(AiStyleSetting::class.java)
+        return AiStyleSetting(memberId = 0L, style = AiStyle.GENTLE)
     }
 }

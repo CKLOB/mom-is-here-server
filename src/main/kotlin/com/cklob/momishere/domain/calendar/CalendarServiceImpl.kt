@@ -35,7 +35,7 @@ class CalendarServiceImpl(
         if (reqDto.enabled) {
             consentService.requireAgreed(memberId, ConsentType.CALENDAR_INTEGRATION)
         }
-        val setting = calendarSyncSettingRepository.findByMemberId(memberId) ?: CalendarSyncSetting(memberId = memberId)
+        val setting = findOrCreateSetting(memberId)
         setting.enabled = reqDto.enabled
         setting.regionCode = reqDto.regionCode
         setting.updatedAt = Instant.now()
@@ -264,6 +264,13 @@ class CalendarServiceImpl(
 
     private fun findSettingOrDefault(memberId: Long): CalendarSyncSetting =
         calendarSyncSettingRepository.findByMemberId(memberId) ?: CalendarSyncSetting(memberId = memberId)
+
+    // 설정 행이 없는 회원이 연달아 저장해도 유일 제약에 걸려 실패하지 않도록, 없을 때만 upsert로 기본값 행을 만들고 다시 읽는다.
+    private fun findOrCreateSetting(memberId: Long): CalendarSyncSetting {
+        calendarSyncSettingRepository.findByMemberId(memberId)?.let { return it }
+        calendarSyncSettingRepository.insertDefaultIfAbsent(memberId)
+        return requireNotNull(calendarSyncSettingRepository.findByMemberId(memberId))
+    }
 }
 
 private fun CalendarSyncSetting.toResDto() = CalendarSettingResDto(enabled = enabled, regionCode = regionCode)

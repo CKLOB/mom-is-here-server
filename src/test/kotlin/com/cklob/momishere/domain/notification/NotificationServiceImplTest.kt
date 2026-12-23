@@ -535,6 +535,33 @@ class NotificationServiceImplTest {
     }
 
     @Test
+    fun `설정 행이 없는 회원이 처음 저장하면 upsert로 행을 만든 뒤 값을 채운다`() {
+        val createdRow = NotificationSetting(memberId = 5L, id = 20L)
+        given(settingRepository.findByMemberId(5L)).willReturn(null, createdRow)
+        given(settingRepository.save(createdRow)).willReturn(createdRow)
+
+        val res =
+            service.updateSetting(
+                5L,
+                UpdateNotificationSettingReqDto(enabled = true, intensity = NotificationIntensity.LOW),
+            )
+
+        verify(settingRepository).insertDefaultIfAbsent(5L)
+        assertEquals(NotificationIntensity.LOW, res.intensity)
+    }
+
+    @Test
+    fun `설정 행이 이미 있으면 upsert 없이 그대로 갱신한다`() {
+        val existing = NotificationSetting(memberId = 1L, id = 10L)
+        given(settingRepository.findByMemberId(1L)).willReturn(existing)
+        given(settingRepository.save(existing)).willReturn(existing)
+
+        service.updateSetting(1L, UpdateNotificationSettingReqDto(enabled = true, intensity = NotificationIntensity.LOW))
+
+        verify(settingRepository, never()).insertDefaultIfAbsent(anyLong())
+    }
+
+    @Test
     fun `설정 변경 시 careEnabled와 familyEnabled를 생략하면 기존 값을 유지한다`() {
         val existing =
             NotificationSetting(

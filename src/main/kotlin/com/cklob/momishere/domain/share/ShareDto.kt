@@ -14,6 +14,25 @@ data class CreatePostReqDto(
     val targetMemberIds: List<Long>,
 )
 
+data class UpdatePostReqDto(
+    @field:NotBlank(message = "caption은 필수입니다.")
+    @field:Size(max = 500, message = "caption은 500자 이하여야 합니다.")
+    val caption: String,
+)
+
+data class ReportPostReqDto(
+    @field:NotBlank(message = "신고 사유를 입력해야 합니다.")
+    @field:Size(max = 500, message = "신고 사유는 500자 이하여야 합니다.")
+    val reason: String,
+)
+
+data class SharedPostReportResDto(
+    val id: Long,
+    val postId: Long,
+    val reason: String,
+    val createdAt: Instant,
+)
+
 data class UpdateTargetsReqDto(
     @field:NotEmpty(message = "targetMemberIds는 1명 이상이어야 합니다.")
     val targetMemberIds: List<Long>,
@@ -29,6 +48,8 @@ data class SharedPostResDto(
     @Schema(description = "글 작성자의 표시 이름입니다.")
     val displayName: String? = null,
 )
+
+fun SharedPostReport.toResDto() = SharedPostReportResDto(id = requireNotNull(id), postId = postId, reason = reason, createdAt = createdAt)
 
 fun SharedPost.toResDto(
     targetMemberIds: List<Long>,

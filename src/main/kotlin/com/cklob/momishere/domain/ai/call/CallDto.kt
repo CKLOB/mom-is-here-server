@@ -1,5 +1,6 @@
 package com.cklob.momishere.domain.ai.call
 
+import com.cklob.momishere.domain.ai.voiceclone.VoiceSource
 import com.cklob.momishere.domain.routine.CreateRoutineReqDto
 import io.swagger.v3.oas.annotations.media.Schema
 import jakarta.validation.constraints.Min
@@ -13,7 +14,7 @@ data class StartAiCallBodyReqDto(
     val persona: CallPersona?,
     @Schema(description = "통화에 쓸 부모 클론 ID입니다. 없거나 활성 상태가 아니면 기본 AI로 말합니다.")
     val cloneId: Long? = null,
-    @Schema(description = "등록한 음색을 쓸 회원 ID입니다. 본인이나 연결된 사람만 됩니다. 없거나 음색이 없으면 페르소나 기본 음성입니다.")
+    @Schema(description = "등록한 음색을 쓸 회원 ID입니다. 본인이나 연결된 사람만 됩니다. 없거나 음색이 없으면 personaId의 페르소나에 고른 목소리나 기본 음성입니다.")
     val voiceOwnerId: Long? = null,
     @Schema(description = "통화에 쓸 사용자 지정 AI 페르소나 ID입니다. 본인 페르소나가 아니면 404입니다.")
     val personaId: Long? = null,
@@ -46,6 +47,8 @@ data class AiCallStartResDto(
     val ticketExpiresAt: Instant,
     @Schema(description = "통화 맥락 JSON 문자열입니다. 앱은 파싱하지 말고 그대로 연결 후 첫 텍스트 메시지로 보냅니다. 티켓 ctxHash가 이 문자열의 SHA-256입니다.")
     val context: String,
+    @Schema(description = "통화에 쓰는 음성입니다. CLONED면 부모가 등록한 음색이므로 화면에 합성 음성임을 표시합니다. DEFAULT는 기본 음성입니다.")
+    val voiceSource: VoiceSource,
 )
 
 data class EndAiCallBodyReqDto(

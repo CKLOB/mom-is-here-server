@@ -94,7 +94,7 @@ class ParentQuestionServiceImpl(
         questionId: Long,
         reqDto: AnswerParentQuestionReqDto,
     ): Pair<ParentQuestionResDto, PushMessage?> {
-        val question = findById(questionId)
+        val question = parentQuestionRepository.findLockedById(questionId) ?: throw questionNotFound()
         val connections = connectService.listConnections(memberId)
         val stillConnected =
             connections.any {
@@ -131,13 +131,26 @@ class ParentQuestionServiceImpl(
         return question.toResDto(displayName) to push
     }
 
+    @Transactional
+    override fun delete(
+        memberId: Long,
+        questionId: Long,
+    ) {
+        val question =
+            parentQuestionRepository.findLockedById(questionId)?.takeIf { it.askerMemberId == memberId } ?: throw questionNotFound()
+        if (question.parentAnswer != null) {
+            throw ExpectedException("답변이 달린 질문은 지울 수 없습니다.", HttpStatus.CONFLICT)
+        }
+        parentQuestionRepository.delete(question)
+    }
+
     override fun get(
         memberId: Long,
         questionId: Long,
     ): ParentQuestionResDto {
         val question = findById(questionId)
         if (memberId != question.askerMemberId && memberId != question.parentMemberId) {
-            throw ExpectedException("존재하지 않는 질문입니다.", HttpStatus.NOT_FOUND)
+            throw questionNotFound()
         }
         val counterpartId = if (memberId == question.askerMemberId) question.parentMemberId else question.askerMemberId
         val displayName =
@@ -166,7 +179,7 @@ class ParentQuestionServiceImpl(
         connectService.listConnections(memberId).associate { it.counterpartMemberId to it.displayName }
 
     private fun findById(questionId: Long): ParentQuestion =
-        parentQuestionRepository.findById(questionId).orElseThrow {
-            ExpectedException("존재하지 않는 질문입니다.", HttpStatus.NOT_FOUND)
-        }
+        parentQuestionRepository.findById(questionId).orElseThrow { questionNotFound() }
+
+    private fun questionNotFound() = ExpectedException("존재하지 않는 질문입니다.", HttpStatus.NOT_FOUND)
 }

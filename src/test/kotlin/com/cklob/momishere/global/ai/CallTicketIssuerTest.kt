@@ -1,5 +1,6 @@
 package com.cklob.momishere.global.ai
 
+import com.cklob.momishere.domain.ai.voiceclone.VoiceSource
 import com.cklob.momishere.domain.auth.MemberLanguage
 import com.cklob.momishere.global.ai.client.models.CallContext
 import com.cklob.momishere.global.ai.client.models.CallTicket
@@ -50,7 +51,7 @@ class CallTicketIssuerTest {
                 callSessionId = "call-1",
                 context = context,
                 persona = CallTicket.Persona.MOM,
-                voiceId = "voice123",
+                voice = CallVoice("voice123", VoiceSource.CLONED),
             )
 
         val (header, claims) = decode(issued.ticket)
@@ -58,6 +59,7 @@ class CallTicketIssuerTest {
         assertEquals("7", claims["sub"])
         assertEquals("call-1", claims["sid"])
         assertEquals("voice123", claims["voiceId"])
+        assertEquals("cloned", claims["voiceSource"])
         assertEquals("mom", claims["persona"])
         assertEquals("ko", claims["language"])
         assertEquals(now.plusSeconds(60).epochSecond, (claims["exp"] as Number).toLong())
@@ -89,7 +91,16 @@ class CallTicketIssuerTest {
 
         assertNotEquals(first["jti"], second["jti"])
         assertEquals(false, first.containsKey("voiceId"))
+        assertEquals(false, first.containsKey("voiceSource"))
         assertEquals(false, first.containsKey("persona"))
+    }
+
+    @Test
+    fun `고른 기본 음성은 등록한 음색과 구분해 담는다`() {
+        val claims = decode(issuer.issue(7L, "call-1", context, null, CallVoice("voice123", VoiceSource.DEFAULT)).ticket).second
+
+        assertEquals("voice123", claims["voiceId"])
+        assertEquals("default", claims["voiceSource"])
     }
 
     @Test
@@ -122,7 +133,7 @@ class CallTicketIssuerTest {
                 callSessionId = "call-ja",
                 context = context,
                 persona = CallTicket.Persona.DAD,
-                voiceId = null,
+                voice = null,
                 language = MemberLanguage.JA,
             )
 

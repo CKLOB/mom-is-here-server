@@ -11,6 +11,7 @@
   - `relationLabel` (필수): 앞뒤 공백 제거 후 1~10자 (예: `엄마`, `아빠`, `할머니`).
   - `traits` (선택): 말버릇·성격·자주 하는 말 등 자유 텍스트. 앞뒤 공백 제거 후 최대 500자. 빈 문자열이면 `null`로 저장한다.
   - `tonePreset` (선택): 기존 `AiStyle` enum (`GENTLE`, `METICULOUS`, `CHEERFUL`, `PRACTICAL`).
+  - `voiceKey` (선택): 통화에 쓸 기본 목소리의 키. 2-9의 목록에 있는 값만 받는다. 없으면 `null`이고 기본 음성으로 통화한다 (이슈 #230).
 - **사진 제약**:
   - 저장소: PostgreSQL `ai_persona_photo` 테이블 `bytea` (자세한 배경과 S3 전환 조건은 [ADR 0022](../adr/0022-ai-persona-photo-storage.md)).
   - 허용 형식: **JPEG, PNG, WEBP**만 허용. 클라이언트의 `Content-Type` 헤더를 신뢰하지 않고 파일 바이트의 **매직 바이트**로 판별한다. 허용되지 않는 형식이나 빈 파일이면 `400 Bad Request`.
@@ -32,6 +33,7 @@
   "relationLabel": "엄마",
   "traits": "다정하지만 밥 챙겨 먹으라고 자주 잔소리한다.",
   "tonePreset": "GENTLE",
+  "voiceKey": "mom-warm",
   "hasPhoto": true,
   "createdAt": "2026-12-21T07:00:00Z",
   "updatedAt": "2026-12-21T07:05:00Z"
@@ -49,12 +51,13 @@
   "name": "우리 엄마",
   "relationLabel": "엄마",
   "traits": "다정하지만 밥 챙겨 먹으라고 자주 잔소리한다.",
-  "tonePreset": "GENTLE"
+  "tonePreset": "GENTLE",
+  "voiceKey": "mom-warm"
 }
 ```
 
 - 응답: `201 Created`, `AiPersonaResDto` (`hasPhoto: false`).
-- 오류: `400 Bad Request` (필드 검증 실패), `409 Conflict` (5개 초과).
+- 오류: `400 Bad Request` (필드 검증 실패, 목록에 없는 `voiceKey`), `409 Conflict` (5개 초과).
 
 ### 2-2. 내 페르소나 목록 조회
 
@@ -80,12 +83,16 @@
   "name": "다정한 엄마",
   "relationLabel": "엄마",
   "traits": "항상 응원해 준다.",
-  "tonePreset": "CHEERFUL"
+  "tonePreset": "CHEERFUL",
+  "voiceKey": "mom-warm"
 }
 ```
 
-- 생략(`null`)한 필드는 기존 값을 유지한다.
+- 생략한 필드는 기존 값을 유지한다. `name`·`relationLabel`·`traits`는 `null`도 생략으로 본다.
+- `tonePreset`에 `null`을 보내면 말투를 지운다. 지우면 회원의 기본 AI 말투를 쓴다.
 - `traits`에 빈 문자열(`""`)을 보내면 특징을 비운다(`null`).
+- `voiceKey`에 빈 문자열(`""`)을 보내면 기본 음성으로 되돌린다(`null`). 목록에 없는 값이면 `400 Bad Request`다.
+- `relationLabel`을 엄마 쪽에서 아빠 쪽으로, 또는 반대로 바꾸면서 `voiceKey`를 생략하면 어울리지 않는 목소리는 기본 음성으로 돌아간다. 같은 쪽 관계(엄마 → 할머니)로 바꾸면 유지한다.
 - `name`이나 `relationLabel`에 공백만 보내면 `400 Bad Request`.
 - 응답: `200 OK`, `AiPersonaResDto`.
 - 오류: `400 Bad Request`, `404 Not Found`.
@@ -126,6 +133,25 @@
 - 응답: `204 No Content`.
 - 오류: `404 Not Found` (페르소나가 없거나 타인 소유).
 
+### 2-9. 고를 수 있는 기본 목소리 목록
+
+`GET /v1/ai-voice/defaults?relationLabel=할머니`
+
+- 인증 필수. `relationLabel`(선택)을 주면 그 관계에 어울리는 목소리만 돌려준다. 아빠·할아버지·오빠처럼 남성 호칭이면 `DAD`, 나머지는 `MOM`이다. 생략하면 모두 돌려준다.
+- 응답: `200 OK`
+
+```json
+[
+  { "key": "mom-warm", "persona": "MOM", "name": "포근한 목소리", "previewUrl": "https://cdn.example.com/mom-warm.mp3" }
+]
+```
+
+- 목소리는 서버 설정으로 더한다 ([ai-service.md](../setup/ai-service.md)). 설정이 없으면 빈 배열이고, 앱은 고르는 화면을 숨긴다.
+- `previewUrl`은 인증 없이 바로 재생하는 파일 주소다. 준비되지 않았으면 `null`이다.
+- 공급자 음성 ID는 응답에 넣지 않는다.
+- 저장할 때는 목록에 있는지만 본다. "선배"처럼 성별을 알 수 없는 호칭도 있어 `DAD` 목소리를 고르는 것을 막지 않는다.
+- 설정에서 뺀 목소리를 고른 페르소나는 `voiceKey`가 `null`로 보이고 기본 음성으로 통화한다.
+
 ## 3. 채팅 · 통화 연동
 
 ### 3-1. 채팅 요청 (`POST /v1/ai-conversations`, `POST /v1/ai-conversations/{conversationId}/messages`)
@@ -152,4 +178,16 @@
 - `personaId`가 주어졌는데 본인 소유가 아니거나 존재하지 않으면 `404 Not Found`를 반환한다.
 - 페르소나에 `tonePreset`이 설정되어 있으면 `CallContext.style`로 사용한다.
 - 기본 음성은 `relationLabel`로 고른다. 아빠·할아버지·오빠처럼 남성 호칭이면 요청의 `persona`와 상관없이 아빠 음성을 쓰고, 나머지는 요청의 `persona`를 따른다.
+- 통화 음성은 다음 순서로 고른다 (이슈 #230).
+
+| 순서 | 음성 | 티켓 `voiceId` | 티켓 `voiceSource` | 응답 `voiceSource` | "합성 음성" 안내 |
+| --- | --- | --- | --- | --- | --- |
+| 1 | `voiceOwnerId`가 등록하고 동의한 음색 | 있음 | `cloned` | `CLONED` | 한다 |
+| 2 | 페르소나에 고른 `voiceKey` | 있음 | `default` | `DEFAULT` | 하지 않는다 |
+| 3 | 위의 기본 음성 | 없음 | 없음 | `DEFAULT` | 하지 않는다 |
+
+- 부모가 동의를 철회했거나 음색을 지웠으면 1을 건너뛴다. AI 통화임을 밝히는 안내는 언제나 한다.
+- AI 서비스는 `voiceId`가 있는데 `voiceSource`가 없으면 등록한 음색으로 보고 안내한다. 옛 서버가 만든 티켓이 그렇다.
+- 2의 음성 ID가 회원이 등록했거나 삭제를 기다리는 음색이면 설정 실수다. 서버는 그 음성을 쓰지 않고 3으로 말하며 오류 로그를 남긴다.
+- 통화 시작 응답의 `voiceSource`가 `CLONED`면 앱은 통화 화면에 합성 음성임을 표시한다.
 - 통화 맥락 JSON(`CallContext`, `parentProfile`과 같은 레벨)에 동일한 `customPersona` 객체를 포함한다. `CallTicketIssuer`가 직렬화한 `context` 문자열의 SHA-256이 티켓 `ctxHash`에 자동으로 반영된다.

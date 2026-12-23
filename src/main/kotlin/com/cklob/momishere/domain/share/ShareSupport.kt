@@ -6,19 +6,23 @@ import com.cklob.momishere.domain.connect.ConnectionResDto
 const val MAX_IMAGE_BYTES = 5 * 1024 * 1024
 
 /**
- * 글쓴이 본인이거나, 공개 대상이면서 지금도 글쓴이와 일상 공유 중이어야 볼 수 있다.
- * 연결을 끊거나 일상 공유를 끄면 공개 대상 행이 남아 있어도 볼 수 없다.
+ * 글쓴이 본인이거나, 공개 대상이면서 글쓴이가 지금도 나에게 일상을 공유해야 볼 수 있다.
+ * 연결을 끊거나 글쓴이가 일상 공유를 끄면 공개 대상 행이 남아 있어도 볼 수 없다. 보는 사람의 설정은 상관없다.
  */
 fun canView(
     viewerMemberId: Long,
     authorMemberId: Long,
     targetMemberIds: Collection<Long>,
-    sharingMemberIds: Collection<Long>,
-): Boolean = viewerMemberId == authorMemberId || (viewerMemberId in targetMemberIds && authorMemberId in sharingMemberIds)
+    sharingAuthorIds: Collection<Long>,
+): Boolean = viewerMemberId == authorMemberId || (viewerMemberId in targetMemberIds && authorMemberId in sharingAuthorIds)
 
-/** 일상 공유를 켠 연결의 상대만 남긴다. */
-fun sharingMemberIdsOf(connections: Collection<ConnectionResDto>): List<Long> =
+/** 내가 일상 공유를 켜서 내 소식을 보낼 수 있는 상대. */
+fun shareableMemberIdsOf(connections: Collection<ConnectionResDto>): List<Long> =
     connections.filter { it.canShareDaily }.map { it.counterpartMemberId }
+
+/** 나에게 일상 공유를 켜서 내가 소식을 볼 수 있는 상대. */
+fun sharingAuthorIdsOf(connections: Collection<ConnectionResDto>): List<Long> =
+    connections.filter { it.counterpartSharesDaily }.map { it.counterpartMemberId }
 
 /** 아직 연결되지 않은 대상만 남긴다. 비어 있으면 전부 연결된 사람이다. */
 fun findUnconnectedTargets(
