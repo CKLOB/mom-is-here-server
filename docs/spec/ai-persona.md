@@ -95,6 +95,7 @@
 `DELETE /v1/ai-personas/{personaId}`
 
 - 페르소나와 등록된 사진을 함께 삭제한다.
+- 이 페르소나와 나눈 대화는 남고, 대화의 `personaId`만 `null`이 된다.
 - 응답: `204 No Content`.
 - 오류: `404 Not Found`.
 
@@ -131,6 +132,7 @@
 
 - 요청 본문(`SendChatMessageReqDto`)에 선택 필드 `personaId: Long?`을 추가한다.
 - `personaId`가 주어졌는데 본인 소유가 아니거나 존재하지 않으면 `404 Not Found`를 반환한다.
+- `personaId`를 대화에 저장하고 대화 목록과 메시지 응답에 준다. 대화 중간에 상대가 바뀌는 경우는 [AI 대화 목록 명세 1-1절](ai-conversation-list.md)을 따른다 (#255).
 - 페르소나에 `tonePreset`이 설정되어 있으면 회원의 기본 AI 말투 대신 `tonePreset`을 `style` 값으로 사용한다.
 - AI 서비스 `/v1/chat` 요청 JSON에 아래 선택 필드를 추가한다 (`src/main/openapi/ai-openapi.json` 반영):
 

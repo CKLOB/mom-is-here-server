@@ -26,6 +26,8 @@ class AiConversation(
     @Column(nullable = false)
     var lastMessageAt: Instant = Instant.now(),
     var cloneId: Long? = null,
+    /** 마지막 AI 답변에 쓴 사용자 지정 페르소나. 답변마다 남기는 [AiMessage.counterpart]와 달리 페르소나를 지우면 null이 된다. */
+    var personaId: Long? = null,
     @Column(nullable = false)
     val createdAt: Instant = lastMessageAt,
     @Id
@@ -37,6 +39,7 @@ class AiConversation(
         lastMessagePreview: String,
         lastMessageAt: Instant,
         cloneId: Long?,
+        personaId: Long?,
     ) {
         if (this.title.isBlank()) {
             this.title = questionTitle
@@ -44,6 +47,7 @@ class AiConversation(
         this.lastMessagePreview = lastMessagePreview
         this.lastMessageAt = lastMessageAt
         this.cloneId = cloneId
+        this.personaId = personaId
     }
 }
 
