@@ -9,6 +9,8 @@ import com.cklob.momishere.domain.auth.MemberService
 import com.cklob.momishere.domain.briefing.BriefingItem
 import com.cklob.momishere.domain.briefing.BriefingItemRepository
 import com.cklob.momishere.domain.briefing.BriefingServiceImpl
+import com.cklob.momishere.domain.briefing.BriefingSummary
+import com.cklob.momishere.domain.briefing.BriefingSummaryRepository
 import com.cklob.momishere.domain.calendar.CalendarService
 import com.cklob.momishere.domain.calendar.TodayResDto
 import com.cklob.momishere.domain.calendar.WeatherForecast
@@ -198,6 +200,7 @@ class AiLanguagePropagationTest {
         val service =
             BriefingServiceImpl(
                 briefingItemRepository = briefingRepo,
+                briefingSummaryRepository = mock(BriefingSummaryRepository::class.java) { it.arguments.firstOrNull() as? BriefingSummary },
                 routineService = routineService,
                 calendarService = calendarService,
                 aiStyleService = aiStyleService,

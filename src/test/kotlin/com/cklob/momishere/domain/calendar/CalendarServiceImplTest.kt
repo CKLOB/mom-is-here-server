@@ -374,6 +374,22 @@ class CalendarServiceImplTest {
     }
 
     @Test
+    fun `오늘 일정만 조회하면 날씨 제공자를 부르지 않고 연동이 꺼져 있으면 비어 있다`() {
+        val start = LocalDate.of(2026, 12, 18).atStartOfDay(zone).toInstant()
+        val end = LocalDate.of(2026, 12, 19).atStartOfDay(zone).toInstant()
+        given(consentService.isAgreed(1L, ConsentType.CALENDAR_INTEGRATION)).willReturn(true)
+        given(eventRepository.findAllByMemberIdAndStartAtBetween(1L, start, end))
+            .willReturn(listOf(CalendarEvent(id = 10L, memberId = 1L, title = "치과", startAt = start, endAt = end)))
+
+        given(settingRepository.findByMemberId(1L)).willReturn(CalendarSyncSetting(memberId = 1L, enabled = true, regionCode = "11"))
+        assertEquals(listOf("치과"), service.getTodayEvents(1L).map { it.title })
+
+        given(settingRepository.findByMemberId(1L)).willReturn(CalendarSyncSetting(memberId = 1L, enabled = false, regionCode = "11"))
+        assertEquals(emptyList(), service.getTodayEvents(1L))
+        verify(weatherProvider, never()).getForecast(anyString())
+    }
+
+    @Test
     fun `오늘 조회는 트랜잭션 없이 날씨 제공자를 부른다`() {
         val txStates = mutableListOf<TxState>()
         given(settingRepository.findByMemberId(1L)).willReturn(CalendarSyncSetting(memberId = 1L, regionCode = "11"))

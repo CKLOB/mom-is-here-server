@@ -91,4 +91,27 @@ class BriefingSupportTest {
         assertEquals(Weather.Condition.CLEAR, enForecast.toAiWeather()?.condition)
         assertEquals(Weather.Condition.RAIN, jaForecast.toAiWeather()?.condition)
     }
+
+    @Test
+    fun `기본 요약은 앞의 두 개만 이름을 말하고 나머지는 개수로 줄인다`() {
+        val titles = listOf("빨래", "병원", "청소")
+
+        assertEquals("오늘 할 일: 빨래, 병원 외 1개", defaultSummary(titles, AiStyle.PRACTICAL))
+        assertEquals("To do today: 빨래, 병원 and 1 more", defaultSummary(titles, AiStyle.PRACTICAL, MemberLanguage.EN))
+        assertEquals("今日やること: 빨래、병원 ほか1件", defaultSummary(titles, AiStyle.PRACTICAL, MemberLanguage.JA))
+        assertNull(defaultSummary(emptyList(), AiStyle.PRACTICAL))
+    }
+
+    @Test
+    fun `기본 요약은 언어마다 말투 네 가지가 서로 다르다`() {
+        MemberLanguage.entries.forEach { language ->
+            assertEquals(
+                4,
+                AiStyle.entries
+                    .map { defaultSummary(listOf("빨래"), it, language) }
+                    .toSet()
+                    .size,
+            )
+        }
+    }
 }
