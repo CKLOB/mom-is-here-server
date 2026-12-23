@@ -1,5 +1,6 @@
 package com.cklob.momishere.domain.ai.chat
 
+import com.cklob.momishere.domain.ai.action.ActionResult
 import io.swagger.v3.oas.annotations.media.Schema
 import jakarta.validation.constraints.Max
 import jakarta.validation.constraints.Min
@@ -16,6 +17,9 @@ data class SendChatMessageReqDto(
     val cloneId: Long? = null,
     @Schema(description = "답변에 쓸 사용자 지정 AI 페르소나 ID입니다. 본인 페르소나가 아니면 404입니다.")
     val personaId: Long? = null,
+    @Schema(description = "질문마다 새로 만드는 값입니다. 같은 질문을 다시 보낼 때 같은 값을 보내면 말로 시킨 일을 두 번 하지 않습니다.")
+    @field:Size(max = 64, message = "requestId는 64자 이하여야 합니다.")
+    val requestId: String? = null,
 ) {
     fun toServiceReqDto(
         memberId: Long,
@@ -26,6 +30,7 @@ data class SendChatMessageReqDto(
         question = question.trim(),
         cloneId = cloneId,
         personaId = personaId,
+        requestId = requestId?.takeIf { it.isNotBlank() },
     )
 }
 
@@ -36,6 +41,7 @@ data class SendChatQuestionReqDto(
     val question: String,
     val cloneId: Long? = null,
     val personaId: Long? = null,
+    val requestId: String? = null,
 )
 
 data class QueryConversationsReqDto(
@@ -116,6 +122,12 @@ data class ChatMessageResDto(
     @Schema(description = "메시지가 아니라 대화의 상대입니다. 대화 목록의 personaId와 같고, 한 대화의 모든 메시지에 같은 값을 줍니다.")
     val personaId: Long?,
     val createdAt: Instant,
+    @Schema(
+        description =
+            "이 질문으로 시킨 일의 결과입니다. 없으면 비어 있습니다. undoable이 true면 되돌리기를, status가 NEEDS_CONFIRM이고 actionId가 있으면 확인과 취소를 보여 줍니다. " +
+                "다시 조회하면 지금 상태에 맞춰 줍니다.",
+    )
+    val actions: List<ActionResult> = emptyList(),
 )
 
 /** usableCloneIds는 지금 쓸 수 있는 클론 ID다. 해제·철회된 클론의 ID는 null로 내린다. */
@@ -129,10 +141,11 @@ fun AiConversation.toSummaryResDto(usableCloneIds: Set<Long>) =
         personaId = personaId,
     )
 
-/** usableCloneIds는 지금 쓸 수 있는 클론 ID다. 그 밖의 클론을 근거로 한 가족 출처는 가린다. personaId는 대화의 값이다. */
+/** usableCloneIds는 지금 쓸 수 있는 클론 ID다. 그 밖의 클론을 근거로 한 가족 출처는 가린다. personaId는 대화의 값이고, actions는 지금 상태에 맞춘 결과다. */
 fun AiMessage.toResDto(
     usableCloneIds: Set<Long>,
     personaId: Long?,
+    actions: List<ActionResult>,
 ) = ChatMessageResDto(
     id = requireNotNull(id),
     conversationId = conversationId,
@@ -144,4 +157,5 @@ fun AiMessage.toResDto(
     askParent = askParent,
     personaId = personaId,
     createdAt = createdAt,
+    actions = actions,
 )
