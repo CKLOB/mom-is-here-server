@@ -69,6 +69,21 @@ class RoutineServiceImpl(
         routineTaskRepository.delete(routine)
     }
 
+    override fun countCompletions(
+        memberId: Long,
+        from: Instant,
+        to: Instant,
+    ): List<RoutineCount> {
+        val names = routineTaskRepository.findAllByMemberId(memberId).associate { activityKeyFor(requireNotNull(it.id)) to it.name }
+        return patternService
+            .listCompletedKeys(memberId, from, to)
+            .mapNotNull { names[it] }
+            .groupingBy { it }
+            .eachCount()
+            .map { (name, count) -> RoutineCount(name, count) }
+            .sortedByDescending { it.count }
+    }
+
     private fun findOwnedRoutine(
         memberId: Long,
         routineId: Long,

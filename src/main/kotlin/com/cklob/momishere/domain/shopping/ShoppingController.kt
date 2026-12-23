@@ -88,6 +88,14 @@ class ShoppingController(
         @Valid @RequestBody reqDto: CreateOwnedItemReqDto,
     ): OwnedItemResDto = shoppingService.addOwnedItem(memberId, reqDto)
 
+    @Operation(summary = "보유 물품 유통기한 저장", description = "적으면 전날과 당일 저녁에 알립니다. null이면 지웁니다.")
+    @PutMapping("/owned-items/{ownedItemId}/expiry")
+    fun updateOwnedItemExpiry(
+        @AuthenticationPrincipal memberId: Long,
+        @PathVariable ownedItemId: Long,
+        @RequestBody reqDto: UpdateOwnedItemExpiryReqDto,
+    ): OwnedItemResDto = shoppingService.updateOwnedItemExpiry(memberId, ownedItemId, reqDto.expiresOn)
+
     @Operation(summary = "보유 물품 삭제", description = "다 써서 더는 보유하지 않는 물품을 지웁니다.")
     @DeleteMapping("/owned-items/{ownedItemId}")
     fun deleteOwnedItem(

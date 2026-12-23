@@ -1,6 +1,7 @@
 package com.cklob.momishere.domain.notification
 
 import org.springframework.data.jpa.repository.JpaRepository
+import org.springframework.data.jpa.repository.Query
 import org.springframework.transaction.annotation.Transactional
 
 interface DeviceTokenRepository : JpaRepository<DeviceToken, Long> {
@@ -12,6 +13,9 @@ interface DeviceTokenRepository : JpaRepository<DeviceToken, Long> {
         memberId: Long,
         platforms: Collection<Platform>,
     ): List<DeviceToken>
+
+    @Query("SELECT DISTINCT d.memberId FROM DeviceToken d WHERE d.platform IN :platforms")
+    fun findMemberIdsByPlatformIn(platforms: Collection<Platform>): List<Long>
 
     fun findByToken(token: String): DeviceToken?
 

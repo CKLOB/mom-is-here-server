@@ -11,6 +11,15 @@ class PatternServiceImpl(
     private val activityPatternRepository: ActivityPatternRepository,
     private val activityCompletionRepository: ActivityCompletionRepository,
 ) : PatternService {
+    override fun listCompletedKeys(
+        memberId: Long,
+        from: Instant,
+        to: Instant,
+    ): List<String> =
+        activityCompletionRepository
+            .findAllByMemberIdAndCompletedAtGreaterThanEqualAndCompletedAtLessThanEqual(memberId, from, to)
+            .map { it.activityKey }
+
     @Transactional
     override fun recordCompletion(
         memberId: Long,

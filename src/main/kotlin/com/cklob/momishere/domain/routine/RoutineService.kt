@@ -33,4 +33,16 @@ interface RoutineService {
         memberId: Long,
         routineId: Long,
     )
+
+    /** 두 시각 사이에 완료한 루틴을 이름별 횟수로, 많이 한 순서로 돌려준다. 지운 루틴은 뺀다. */
+    fun countCompletions(
+        memberId: Long,
+        from: Instant,
+        to: Instant,
+    ): List<RoutineCount>
 }
+
+data class RoutineCount(
+    val name: String,
+    val count: Int,
+)
