@@ -24,6 +24,7 @@ class LoggingPushSender : PushSender {
         token: String,
         platform: Platform,
         data: Map<String, String>,
+        ttlSeconds: Long?,
     ) {
         log.info("[push-data:{}] token={} data={}", platform, token, data)
     }

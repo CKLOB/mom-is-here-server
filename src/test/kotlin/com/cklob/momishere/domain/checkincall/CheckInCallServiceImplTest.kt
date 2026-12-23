@@ -9,6 +9,8 @@ import com.cklob.momishere.domain.auth.MemberLanguage
 import com.cklob.momishere.domain.auth.MemberService
 import com.cklob.momishere.domain.notification.DeviceToken
 import com.cklob.momishere.domain.notification.DeviceTokenRepository
+import com.cklob.momishere.domain.notification.NotificationKind
+import com.cklob.momishere.domain.notification.NotificationService
 import com.cklob.momishere.domain.notification.Platform
 import com.cklob.momishere.domain.notification.PushSender
 import com.cklob.momishere.domain.notification.VoipPushSender
@@ -57,6 +59,7 @@ class CheckInCallServiceImplTest {
         mock(MemberService::class.java).apply {
             given(findLanguage(anyLong())).willReturn(MemberLanguage.KO)
         }
+    private val notificationService = mock(NotificationService::class.java)
     private val properties = CheckInCallProperties(ringTimeoutSeconds = 60L, lateAcceptSeconds = 300L, testMemberIds = setOf(1L))
     private val transactionManager = InMemoryTransactionManager()
 
@@ -70,6 +73,7 @@ class CheckInCallServiceImplTest {
                 voipPushSender = voipPushSender,
                 cloneService = cloneService,
                 memberService = memberService,
+                notificationService = notificationService,
                 properties = properties,
                 transactionTemplate = TransactionTemplate(transactionManager),
             ),
@@ -144,7 +148,7 @@ class CheckInCallServiceImplTest {
         assertEquals(1, count)
         val expectedPayload = mapOf("type" to "CHECK_IN_CALL", "checkInCallId" to "55", "callerName" to "아빠")
         verify(voipPushSender).sendVoip("voip-tok", expectedPayload, now.epochSecond + 60L)
-        verify(pushSender).sendData("fcm-tok", Platform.ANDROID, expectedPayload)
+        verify(pushSender).sendData("fcm-tok", Platform.ANDROID, expectedPayload, 60L)
     }
 
     @Test
@@ -178,6 +182,7 @@ class CheckInCallServiceImplTest {
             "fcm-2",
             Platform.ANDROID,
             mapOf("type" to "CHECK_IN_CALL", "checkInCallId" to "77", "callerName" to "엄마"),
+            60L,
         )
     }
 
@@ -213,6 +218,7 @@ class CheckInCallServiceImplTest {
             "fcm-3",
             Platform.ANDROID,
             mapOf("type" to "CHECK_IN_CALL", "checkInCallId" to "88", "callerName" to "Mom"),
+            60L,
         )
     }
 
@@ -252,6 +258,21 @@ class CheckInCallServiceImplTest {
         assertEquals(1, missed)
         assertEquals(CheckInCallStatus.MISSED, pending.status)
         assertEquals(now, pending.respondedAt)
+        verify(notificationService).saveNotice(1L, "엄빠", missedCallMessage(MemberLanguage.KO), NotificationKind.AI, null)
+    }
+
+    @Test
+    fun `알림의 조용한 시간이나 오늘 그만 중이면 걸지 않고, 끝나면 건다`() {
+        val now = LocalDateTime.of(2026, 12, 21, 19, 59).atZone(zoneId).toInstant()
+        givenDueMembers(1L)
+        given(checkInCallRepository.save(anyCheckInCall()))
+            .willReturn(CheckInCall(memberId = 1L, scheduledDate = LocalDate.of(2026, 12, 21), scheduledAt = now, id = 5L))
+        given(notificationService.isPaused(1L, now)).willReturn(true, false)
+
+        assertEquals(0, service.dispatchDueCheckInCalls(Clock.fixed(now, zoneId)))
+        verifyNoInteractions(pushSender, voipPushSender)
+
+        assertEquals(1, service.dispatchDueCheckInCalls(Clock.fixed(now, zoneId)))
     }
 
     @Test

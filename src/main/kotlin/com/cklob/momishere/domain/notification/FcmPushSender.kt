@@ -44,12 +44,13 @@ class FcmPushSender(
         token: String,
         platform: Platform,
         data: Map<String, String>,
+        ttlSeconds: Long?,
     ) {
         if (platform != Platform.ANDROID) {
             log.warn("Ignoring {} token in FcmPushSender.sendData", platform)
             return
         }
-        val message = buildDataMessage(token, platform, data)
+        val message = buildDataMessage(token, platform, data, ttlSeconds)
         sendWithRetry(token, platform, message)
     }
 
@@ -138,6 +139,7 @@ class FcmPushSender(
         token: String,
         platform: Platform,
         data: Map<String, String>,
+        ttlSeconds: Long? = null,
     ): Message {
         val builder =
             Message
@@ -149,6 +151,7 @@ class FcmPushSender(
                 AndroidConfig
                     .builder()
                     .setPriority(AndroidConfig.Priority.HIGH)
+                    .apply { ttlSeconds?.let { setTtl(it * 1000) } }
                     .build(),
             )
         }

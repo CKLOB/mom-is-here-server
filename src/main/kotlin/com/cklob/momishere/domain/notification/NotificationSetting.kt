@@ -38,3 +38,10 @@ class NotificationSetting(
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     val id: Long? = null,
 )
+
+/** 조용한 시간을 정한 적이 없으면(null) 앱이 보여주는 기본값과 같은 밤 시간을 쓴다. 앱에는 조용한 시간만 끄는 메뉴가 없다. */
+val DEFAULT_QUIET_HOURS_START: LocalTime = LocalTime.of(23, 0)
+val DEFAULT_QUIET_HOURS_END: LocalTime = LocalTime.of(8, 0)
+
+val NotificationSetting.effectiveQuietHoursStart: LocalTime get() = quietHoursStart ?: DEFAULT_QUIET_HOURS_START
+val NotificationSetting.effectiveQuietHoursEnd: LocalTime get() = quietHoursEnd ?: DEFAULT_QUIET_HOURS_END

@@ -47,8 +47,8 @@ fun NotificationSetting.toResDto() =
     NotificationSettingResDto(
         enabled = enabled,
         intensity = intensity,
-        quietHoursStart = quietHoursStart,
-        quietHoursEnd = quietHoursEnd,
+        quietHoursStart = effectiveQuietHoursStart,
+        quietHoursEnd = effectiveQuietHoursEnd,
         snoozeUntil = snoozeUntil,
         careEnabled = careEnabled,
         familyEnabled = familyEnabled,

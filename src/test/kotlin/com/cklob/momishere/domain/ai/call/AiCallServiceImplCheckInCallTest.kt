@@ -5,7 +5,11 @@ import com.cklob.momishere.domain.ai.AiStyleResDto
 import com.cklob.momishere.domain.ai.AiStyleService
 import com.cklob.momishere.domain.ai.GetAiStyleReqDto
 import com.cklob.momishere.domain.ai.chat.ChatService
+import com.cklob.momishere.domain.ai.clone.CloneResDto
 import com.cklob.momishere.domain.ai.clone.CloneService
+import com.cklob.momishere.domain.ai.clone.CloneStatus
+import com.cklob.momishere.domain.ai.clone.FindUsableProfileReqDto
+import com.cklob.momishere.domain.ai.clone.ParentLabel
 import com.cklob.momishere.domain.ai.persona.AiPersonaService
 import com.cklob.momishere.domain.ai.voiceclone.VoiceCloneService
 import com.cklob.momishere.domain.auth.MemberLanguage
@@ -13,6 +17,7 @@ import com.cklob.momishere.domain.auth.MemberService
 import com.cklob.momishere.domain.checkincall.CheckInCallResDto
 import com.cklob.momishere.domain.checkincall.CheckInCallService
 import com.cklob.momishere.domain.checkincall.CheckInCallStatus
+import com.cklob.momishere.domain.checkincall.CheckInCaller
 import com.cklob.momishere.domain.connect.ConnectService
 import com.cklob.momishere.domain.routine.RoutineService
 import com.cklob.momishere.global.ai.AiServiceProperties
@@ -46,7 +51,8 @@ class AiCallServiceImplCheckInCallTest {
     private val aiPersonaService = mock(AiPersonaService::class.java)
     private val connectService = mock(ConnectService::class.java)
     private val voiceCloneService = mock(VoiceCloneService::class.java)
-    private val checkInCallService = mock(CheckInCallService::class.java)
+    private val checkInCallService =
+        mock(CheckInCallService::class.java).apply { given(findCaller(1L)).willReturn(CheckInCaller(ParentLabel.MOM, null)) }
     private val memberService =
         mock(MemberService::class.java).apply {
             given(findLanguage(anyLong())).willReturn(MemberLanguage.KO)
@@ -107,6 +113,35 @@ class AiCallServiceImplCheckInCallTest {
 
         assertEquals(900L, res.callId)
         verify(checkInCallService).accept(1L, 42L, 900L)
+    }
+
+    @Test
+    fun `아빠 클론이 건 안부 전화를 받으면 그 클론의 아빠 음색으로 말한다`() {
+        val now = Instant.parse("2026-12-21T05:00:00Z")
+        given(checkInCallService.findCaller(1L)).willReturn(
+            CheckInCaller(ParentLabel.DAD, CloneResDto(7L, 1L, 20L, ParentLabel.DAD, CloneStatus.ACTIVE, now, now)),
+        )
+        given(aiStyleService.get(GetAiStyleReqDto(1L))).willReturn(AiStyleResDto(AiStyle.GENTLE, "부드러운 안내"))
+        given(connectService.listConnections(1L)).willReturn(emptyList())
+        given(voiceCloneService.findCallVoiceId(1L, 20L)).willReturn("dad-voice")
+        given(aiCallRepository.save(anyAiCall())).willReturn(
+            AiCall(memberId = 1L, persona = CallPersona.DAD, model = "ai-service", setupLatencyMs = 10, id = 903L),
+        )
+        given(
+            callTicketIssuer.issue(
+                userId = 1L,
+                callSessionId = "903",
+                context = CallContext(style = CallContext.Style.GENTLE, parentProfile = null, familyId = null),
+                persona = CallTicket.Persona.DAD,
+                voiceId = "dad-voice",
+                checkIn = true,
+            ),
+        ).willReturn(IssuedCallTicket(ticket = "ticket-3", expiresAt = now.plusSeconds(60), context = "{}"))
+
+        val res = service.start(StartAiCallReqDto(memberId = 1L, persona = CallPersona.MOM, checkInCallId = 42L))
+
+        assertEquals("ticket-3", res.ticket)
+        verify(cloneService).findUsableProfile(FindUsableProfileReqDto(1L, 7L))
     }
 
     @Test

@@ -189,8 +189,8 @@
 | --- | --- | --- |
 | `enabled` | O | 알림 전체 켜기/끄기 |
 | `intensity` | O | 잔소리 강도 (`LOW`, `MEDIUM`, `HIGH`) |
-| `quietHoursStart` | | 방해 금지 시작 시각 (`HH:mm:ss` 또는 `null`) |
-| `quietHoursEnd` | | 방해 금지 종료 시각 (`HH:mm:ss` 또는 `null`) |
+| `quietHoursStart` | | 방해 금지 시작 시각 (`HH:mm:ss`). 정하지 않았거나 `null`로 저장하면 기본값 `23:00:00`을 쓴다. |
+| `quietHoursEnd` | | 방해 금지 종료 시각 (`HH:mm:ss`). 정하지 않았거나 `null`로 저장하면 기본값 `08:00:00`을 쓴다. |
 | `careEnabled` | | 할 일 잔소리(`CARE`) 푸시 받기. 생략(`null`) 시 기존 값 유지 (하위 호환) |
 | `familyEnabled` | | 가족 질문·답장(`FAMILY`) 푸시 받기. 생략(`null`) 시 기존 값 유지 (하위 호환) |
 
