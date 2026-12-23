@@ -117,7 +117,9 @@ class VoiceCloneServiceImplTest {
     fun `부모가 클론을 끄면 자녀의 통화와 답변 읽기에 그 부모의 음색을 쓰지 않는다`() {
         given(voiceCloneRepository.findByMemberId(20L)).willReturn(VoiceClone(memberId = 20L, providerVoiceId = "voice_abc", id = 1L))
         given(consentService.isAgreed(20L, ConsentType.VOICE_CLONE)).willReturn(true)
-        given(connectionRepository.findByMemberLowIdAndMemberHighId(10L, 20L)).willReturn(Connection(10L, 20L, RelationType.PARENT, parentMemberId = 20L))
+        given(
+            connectionRepository.findByMemberLowIdAndMemberHighId(10L, 20L),
+        ).willReturn(Connection(10L, 20L, RelationType.PARENT, parentMemberId = 20L))
         given(chatService.findAiAnswer(FindAiAnswerReqDto(10L, 5L))).willReturn("밥 먹어라")
         given(aiSpeechClient.synthesize(10L, "밥 먹어라", null)).willReturn(byteArrayOf(1))
         assertEquals("voice_abc", service.findCallVoiceId(10L, 20L))
