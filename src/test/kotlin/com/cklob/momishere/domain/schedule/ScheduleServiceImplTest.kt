@@ -7,6 +7,7 @@ import com.cklob.momishere.domain.calendar.CreateCalendarEventReqDto
 import com.cklob.momishere.domain.calendar.UpdateCalendarEventReqDto
 import com.cklob.momishere.domain.pattern.CycleSource
 import com.cklob.momishere.domain.routine.CreateRoutineReqDto
+import com.cklob.momishere.domain.routine.RepeatDetail
 import com.cklob.momishere.domain.routine.RoutineCategory
 import com.cklob.momishere.domain.routine.RoutineResDto
 import com.cklob.momishere.domain.routine.RoutineService
@@ -24,6 +25,7 @@ import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.LocalTime
 import java.time.ZoneId
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -204,10 +206,20 @@ class ScheduleServiceImplTest {
     @Test
     fun `며칠마다나 요일이면 루틴으로 저장하고 첫 예정일을 준다`() {
         val weekdays = setOf(DayOfWeek.FRIDAY)
-        given(routineService.createRoutine(1L, CreateRoutineReqDto("빨래", RoutineCategory.LAUNDRY, initialCycleDays = 3)))
-            .willReturn(routine(5L, "빨래", cycleDays = 3, due = "2026-12-27T10:00"))
-        given(routineService.createRoutine(1L, CreateRoutineReqDto("분리수거", RoutineCategory.OTHER, weekdays = weekdays)))
-            .willReturn(routine(6L, "분리수거", weekdays = weekdays.toList(), due = "2026-12-25T18:00"))
+        given(
+            routineService.createRoutine(
+                1L,
+                CreateRoutineReqDto("빨래", RoutineCategory.LAUNDRY, initialCycleDays = 3),
+                RepeatDetail(null, null),
+            ),
+        ).willReturn(routine(5L, "빨래", cycleDays = 3, due = "2026-12-27T10:00"))
+        given(
+            routineService.createRoutine(
+                1L,
+                CreateRoutineReqDto("분리수거", RoutineCategory.OTHER, weekdays = weekdays),
+                RepeatDetail(null, null),
+            ),
+        ).willReturn(routine(6L, "분리수거", weekdays = weekdays.toList(), due = "2026-12-25T18:00"))
 
         val cycle =
             service.createSchedule(1L, req("빨래", ScheduleRepeat.CYCLE, cycleDays = 3).copy(category = RoutineCategory.LAUNDRY))
@@ -216,6 +228,52 @@ class ScheduleServiceImplTest {
         assertEquals("2026-12-27 REPEAT 5 3", "${cycle.date} ${cycle.kind} ${cycle.id} ${cycle.cycleDays}")
         assertEquals("2026-12-25 REPEAT 6 [FRIDAY]", "${weekly.date} ${weekly.kind} ${weekly.id} ${weekly.weekdays}")
         verifyNoInteractions(calendarService)
+    }
+
+    @Test
+    fun `반복의 시각과 장소를 저장하고 startAt과 endAt은 비운 채 새 필드로 준다`() {
+        val saved = routine(5L, "분리수거", cycleDays = 3, due = "2026-12-27T20:00").copy(repeatTime = EVENING, location = "1층 수거장")
+        val detail = RepeatDetail(EVENING, "1층 수거장")
+        given(routineService.createRoutine(1L, CreateRoutineReqDto("분리수거", RoutineCategory.OTHER, initialCycleDays = 3), detail))
+            .willReturn(saved)
+        given(routineService.findRoutine(1L, 5L)).willReturn(saved)
+        given(routineService.updateRoutine(1L, 5L, UpdateRoutineReqDto(name = "분리수거", cycleDays = 3), detail)).willReturn(saved)
+        given(routineService.updateRoutine(1L, 5L, UpdateRoutineReqDto(name = "분리수거", cycleDays = 3), RepeatDetail(null, null)))
+            .willReturn(saved.copy(repeatTime = null, location = null))
+        val req = req("분리수거", ScheduleRepeat.CYCLE, cycleDays = 3)
+        val timed = req.copy(repeatTime = EVENING, location = " 1층 수거장 ")
+
+        val created = service.createSchedule(1L, timed)
+
+        assertEquals(EVENING to "1층 수거장", created.repeatTime to created.location)
+        assertEquals(listOf<Any?>(null, null, true), listOf(created.startAt, created.endAt, created.allDay))
+        assertEquals(created, service.updateSchedule(1L, ScheduleKind.REPEAT, 5L, timed))
+        val cleared = service.updateSchedule(1L, ScheduleKind.REPEAT, 5L, req.copy(location = " "))
+        assertEquals(null to null, cleared.repeatTime to cleared.location)
+    }
+
+    @Test
+    fun `같은 날이면 시각이 없는 것부터 반복과 일정을 시각순으로 섞는다`() {
+        givenEvents(
+            "2026-12-24",
+            "2026-12-25",
+            event(1L, "치과", "2026-12-24T14:00", "2026-12-24T15:00"),
+            event(2L, "저녁 약속", "2026-12-24T20:30", "2026-12-24T22:00"),
+            event(3L, "연말 휴가", "2026-12-24T00:00", "2026-12-25T00:00", allDay = true),
+        )
+        givenRoutines(
+            routine(4L, "분리수거", cycleDays = 1, due = "2026-12-22T20:00").copy(repeatTime = EVENING),
+            routine(5L, "환기", cycleDays = 7, due = "2026-12-24T09:00").copy(repeatTime = LocalTime.of(9, 0)),
+            routine(6L, "빨래", cycleDays = 7, due = "2026-12-24T18:00"),
+        )
+
+        val schedules = list("2026-12-24", "2026-12-25").schedules
+
+        assertEquals(
+            listOf("연말 휴가", "빨래", "환기", "치과", "분리수거", "저녁 약속", "분리수거"),
+            schedules.map { it.title },
+        )
+        assertEquals(listOf(true, false), schedules.filter { it.id == 4L }.map { it.overdue })
     }
 
     @Test
@@ -231,7 +289,8 @@ class ScheduleServiceImplTest {
             req("빨래", ScheduleRepeat.CYCLE, weekdays = friday),
             req("빨래", ScheduleRepeat.CYCLE, cycleDays = 3, weekdays = friday),
             req("빨래", ScheduleRepeat.CYCLE, cycleDays = 3, startAt = now, endAt = now),
-            req("빨래", ScheduleRepeat.CYCLE, cycleDays = 3).copy(location = "세탁소"),
+            req("빨래", ScheduleRepeat.CYCLE, cycleDays = 3, startAt = now).copy(repeatTime = EVENING),
+            req("빨래", ScheduleRepeat.NONE, startAt = now, endAt = now).copy(repeatTime = EVENING),
             req("빨래", ScheduleRepeat.CYCLE, cycleDays = 3).copy(externalId = "ios-1"),
             req("가".repeat(51), ScheduleRepeat.CYCLE, cycleDays = 3),
             req("빨래", ScheduleRepeat.WEEKDAYS),
@@ -247,8 +306,14 @@ class ScheduleServiceImplTest {
         given(calendarService.updateEvent(1L, 3L, UpdateCalendarEventReqDto("치과 검진", start, end, location = "강남역")))
             .willReturn(event(3L, "치과 검진", "2026-12-25T14:00", "2026-12-25T15:00", location = "강남역"))
         given(routineService.findRoutine(1L, 3L)).willReturn(routine(3L, "빨래", cycleDays = 3, due = "2026-12-20T10:00"))
-        given(routineService.updateRoutine(1L, 3L, UpdateRoutineReqDto(name = "이불 빨래", weekdays = setOf(DayOfWeek.FRIDAY))))
-            .willReturn(routine(3L, "이불 빨래", weekdays = listOf(DayOfWeek.FRIDAY), due = "2026-12-25T18:00"))
+        given(
+            routineService.updateRoutine(
+                1L,
+                3L,
+                UpdateRoutineReqDto(name = "이불 빨래", weekdays = setOf(DayOfWeek.FRIDAY)),
+                RepeatDetail(null, null),
+            ),
+        ).willReturn(routine(3L, "이불 빨래", weekdays = listOf(DayOfWeek.FRIDAY), due = "2026-12-25T18:00"))
 
         val event =
             service.updateSchedule(
@@ -288,6 +353,8 @@ class ScheduleServiceImplTest {
         assertStatus(HttpStatus.BAD_REQUEST) { update(ScheduleKind.REPEAT, 1L, none.copy(startAt = now, endAt = now)) }
         assertStatus(HttpStatus.BAD_REQUEST) { update(ScheduleKind.REPEAT, 2L, req("빨래", ScheduleRepeat.CYCLE, cycleDays = 3)) }
         assertStatus(HttpStatus.BAD_REQUEST) { update(ScheduleKind.REPEAT, 2L, none.copy(startAt = now, endAt = now)) }
+        assertStatus(HttpStatus.BAD_REQUEST) { update(ScheduleKind.REPEAT, 2L, none.copy(repeatTime = EVENING)) }
+        assertStatus(HttpStatus.BAD_REQUEST) { update(ScheduleKind.REPEAT, 2L, none.copy(location = "세탁소")) }
         verifyNoInteractions(calendarService)
 
         val renamed = update(ScheduleKind.REPEAT, 2L, none)
@@ -409,6 +476,10 @@ class ScheduleServiceImplTest {
         name: String,
         due: String?,
     ) = routine(id, name, due = due).copy(oneTime = true)
+
+    private companion object {
+        val EVENING: LocalTime = LocalTime.of(20, 0)
+    }
 
     private fun at(local: String): Instant = LocalDateTime.parse(local).atZone(zone).toInstant()
 }

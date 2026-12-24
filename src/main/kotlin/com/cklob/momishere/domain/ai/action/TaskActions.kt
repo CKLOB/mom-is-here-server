@@ -139,7 +139,7 @@ class TaskActions(
         step: ActionStep,
         executedAt: Instant,
     ) {
-        val before = step.before?.task
+        val before = step.before?.let { it.task?.copy(repeatTime = it.taskRepeatTime, location = it.taskLocation) }
         val after = step.after?.task
         when {
             before == null -> routineService.deleteRoutine(memberId, requireNotNull(after).id)

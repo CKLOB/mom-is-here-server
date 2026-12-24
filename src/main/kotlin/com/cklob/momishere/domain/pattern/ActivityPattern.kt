@@ -11,6 +11,7 @@ import jakarta.persistence.Id
 import jakarta.persistence.Table
 import java.time.DayOfWeek
 import java.time.Instant
+import java.time.LocalTime
 
 /** 회원·활동별 추정한 반복 주기. memberId + activityKey당 하나다. */
 @Entity
@@ -40,6 +41,9 @@ class ActivityPattern(
     /** 회원이 주기를 정하거나 주기 제안에 답한 시각. 그 뒤 완료 기록이 쌓여야 다시 제안한다. */
     @Column
     var cycleDecidedAt: Instant? = null,
+    /** 회원이 정한 예정 시각. 없으면 요일 반복은 [DAY_DUE_TIME], 며칠마다는 마지막 완료 시각을 따른다. */
+    @Column
+    var repeatTime: LocalTime? = null,
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     val id: Long? = null,

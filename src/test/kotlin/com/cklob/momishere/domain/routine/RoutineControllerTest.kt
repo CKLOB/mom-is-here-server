@@ -12,6 +12,7 @@ import org.springframework.core.MethodParameter
 import org.springframework.http.MediaType
 import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter
 import org.springframework.security.core.annotation.AuthenticationPrincipal
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
@@ -24,6 +25,7 @@ import org.springframework.web.method.support.ModelAndViewContainer
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
 import kotlin.test.Test
 
 class RoutineControllerTest {
@@ -49,6 +51,19 @@ class RoutineControllerTest {
                     ): Any = 1L
                 },
             ).build()
+
+    @Test
+    fun `반복의 시각과 장소는 예전 응답에 넣지 않는다`() {
+        val timed = routineRes(cycleDays = 3).copy(repeatTime = LocalTime.of(20, 0), location = "1층")
+        given(routineService.listRoutines(1L)).willReturn(listOf(timed))
+
+        mockMvc
+            .perform(get("/v1/routines"))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$[0].name").exists())
+            .andExpect(jsonPath("$[0].repeatTime").doesNotExist())
+            .andExpect(jsonPath("$[0].location").doesNotExist())
+    }
 
     @Test
     fun `이미 나간 앱의 생성 요청을 그대로 받고 기존 필드를 유지한다`() {

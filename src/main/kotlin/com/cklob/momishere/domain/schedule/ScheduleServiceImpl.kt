@@ -39,7 +39,7 @@ class ScheduleServiceImpl(
             routineService.listRoutines(memberId).flatMap { toSchedules(it, it.id in completedIds, from, to, today, clock.zone) }
         return ScheduleListResDto(
             calendarIntegrated = calendarService.isIntegrated(memberId),
-            schedules = (events.map { it.toSchedule(clock.zone, from) } + repeats).sortedWith(SCHEDULE_ORDER),
+            schedules = (events.map { it.toSchedule(clock.zone, from) } + repeats).sortedWith(scheduleOrder(clock.zone)),
         )
     }
 
@@ -51,7 +51,7 @@ class ScheduleServiceImpl(
         if (reqDto.repeat == ScheduleRepeat.NONE) {
             return calendarService.addEvent(memberId, reqDto.toCreateEvent()).toSchedule(clock.zone)
         }
-        return routineService.createRoutine(memberId, reqDto.toCreateRoutine()).toNextSchedule()
+        return routineService.createRoutine(memberId, reqDto.toCreateRoutine(), reqDto.toRepeatDetail()).toNextSchedule()
     }
 
     @Transactional
@@ -70,7 +70,7 @@ class ScheduleServiceImpl(
         }
         requireRepeatFields(reqDto)
         val update = UpdateRoutineReqDto(name = reqDto.title, cycleDays = reqDto.cycleDays, weekdays = reqDto.weekdays)
-        return routineService.updateRoutine(memberId, id, update).toNextSchedule()
+        return routineService.updateRoutine(memberId, id, update, reqDto.toRepeatDetail().takeUnless { oneTime }).toNextSchedule()
     }
 
     @Transactional

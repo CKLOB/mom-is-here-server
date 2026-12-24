@@ -1,8 +1,10 @@
 package com.cklob.momishere.domain.schedule
 
 import com.cklob.momishere.domain.routine.RoutineCategory
+import com.fasterxml.jackson.annotation.JsonFormat
 import com.fasterxml.jackson.annotation.JsonSetter
 import com.fasterxml.jackson.annotation.Nulls
+import com.fasterxml.jackson.annotation.OptBoolean
 import io.swagger.v3.oas.annotations.media.Schema
 import jakarta.validation.constraints.Min
 import jakarta.validation.constraints.NotBlank
@@ -12,6 +14,7 @@ import org.springframework.format.annotation.DateTimeFormat
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
 
 /** 일정이 저장된 곳. id는 이 안에서만 겹치지 않는다. */
 enum class ScheduleKind {
@@ -46,9 +49,9 @@ data class SaveScheduleReqDto(
     val startAt: Instant? = null,
     @Schema(description = "repeat가 NONE이면 필수입니다. 반복하는 일정에는 보낼 수 없습니다.")
     val endAt: Instant? = null,
-    @Schema(description = "종일 일정 여부입니다. startAt은 첫날 0시, endAt은 마지막 날 다음 날 0시로 보냅니다. 반복하는 일정은 늘 종일입니다.")
+    @Schema(description = "종일 일정 여부입니다. startAt은 첫날 0시, endAt은 마지막 날 다음 날 0시로 보냅니다. 반복하는 일정에서는 보지 않습니다.")
     val allDay: Boolean = false,
-    @Schema(description = "장소입니다. 수정할 때 생략하면 지웁니다. 반복하는 일정에는 보낼 수 없습니다.")
+    @Schema(description = "장소입니다. 수정할 때 생략하면 지웁니다. 한 번만 할 일에는 보낼 수 없습니다.")
     @field:Size(max = 100, message = "location은 100자 이하여야 합니다.")
     val location: String? = null,
     @Schema(description = "며칠마다 반복할지입니다. repeat가 CYCLE일 때만 보냅니다.")
@@ -63,6 +66,13 @@ data class SaveScheduleReqDto(
     @Schema(description = "휴대폰 캘린더 일정을 추가할 때만 씁니다. 연동과 동의가 있어야 하고, 같은 식별자의 일정을 갱신합니다.")
     @field:Size(max = 255, message = "externalId는 255자 이하여야 합니다.")
     val externalId: String? = null,
+    @Schema(
+        description = "반복하는 일정의 예정 시각(한국 시각)입니다. repeat가 NONE이면 보낼 수 없습니다. 수정할 때 생략하면 지웁니다.",
+        example = "20:00",
+        type = "string",
+    )
+    @field:JsonFormat(pattern = "HH:mm", lenient = OptBoolean.FALSE)
+    val repeatTime: LocalTime? = null,
 )
 
 data class ScheduleResDto(
@@ -72,10 +82,11 @@ data class ScheduleResDto(
     val title: String,
     @Schema(description = "이 항목을 놓을 날짜(한국 시간)입니다. 여러 날 일정은 시작한 날이고, 조회 기간보다 먼저 시작했으면 기간의 첫날입니다.")
     val date: LocalDate,
-    @Schema(description = "시작 시각입니다. REPEAT이면 null입니다.")
+    @Schema(description = "시작 시각입니다. REPEAT이면 null이고 repeatTime을 봅니다.")
     val startAt: Instant? = null,
     @Schema(description = "종료 시각입니다. REPEAT이면 null입니다.")
     val endAt: Instant? = null,
+    @Schema(description = "종일 여부입니다. REPEAT이면 repeatTime이 있어도 true입니다.")
     val allDay: Boolean,
     val location: String? = null,
     @Schema(description = "kind가 REPEAT인데 NONE이면 예전에 만든 한 번만 할 일입니다.")
@@ -93,6 +104,9 @@ data class ScheduleResDto(
     val overdue: Boolean = false,
     @Schema(description = "휴대폰 캘린더 일정의 식별자입니다. 있으면 고칠 수 없습니다.")
     val externalId: String? = null,
+    @Schema(description = "반복하는 일정의 예정 시각(한국 시각)입니다. 정하지 않았거나 EVENT이면 null입니다.", example = "20:00", type = "string")
+    @field:JsonFormat(pattern = "HH:mm")
+    val repeatTime: LocalTime? = null,
 )
 
 data class ScheduleListResDto(

@@ -8,6 +8,7 @@ import com.cklob.momishere.domain.calendar.CreateCalendarEventReqDto
 import com.cklob.momishere.domain.calendar.UpdateCalendarEventReqDto
 import com.cklob.momishere.domain.pattern.CycleSource
 import com.cklob.momishere.domain.routine.CreateRoutineReqDto
+import com.cklob.momishere.domain.routine.RepeatDetail
 import com.cklob.momishere.domain.routine.RoutineCategory
 import com.cklob.momishere.domain.routine.RoutineResDto
 import com.cklob.momishere.domain.routine.RoutineService
@@ -22,6 +23,7 @@ import com.cklob.momishere.domain.shopping.ShoppingService
 import com.cklob.momishere.domain.shopping.UpdateShoppingItemReqDto
 import com.cklob.momishere.global.InMemoryTransactionManager
 import com.cklob.momishere.global.exception.ExpectedException
+import com.fasterxml.jackson.databind.ObjectMapper
 import jakarta.validation.Validation
 import org.mockito.Mockito.mock
 import org.springframework.http.HttpStatus
@@ -758,6 +760,7 @@ class AiActionServiceTest {
     fun `모든 종류를 원래 값으로 되돌린다`() {
         calendar.add("치과", "2026-12-24", "15:00", location = "강남")
         routines.add("빨래", due = "2026-12-23")
+        routines.items[0] = routines.items[0].copy(repeatTime = LocalTime.of(20, 0), location = "지하 세탁실")
         routines.addOneTime("세탁소 들르기", due = "2026-12-24")
         shopping.add("우유", quantity = "2개")
         shopping.addOwned("두부", quantity = "반 모")
@@ -822,6 +825,32 @@ class AiActionServiceTest {
 
         shopping.items.clear()
         assertEquals(ActionStatus.NOT_ALLOWED, service.undo(ME, id).status)
+    }
+
+    @Test
+    fun `말로 고친 뒤 앱에서 시각이나 장소를 바꿨으면 되돌리지 않는다`() {
+        routines.add("빨래", due = "2026-12-23")
+        val id = requireNotNull(sayOne(ActionCommand("UPDATE_TASK", title = "빨래", newTitle = "이불 빨래")).actionId)
+        val renamed = routines.items.single()
+
+        listOf(renamed.copy(repeatTime = LocalTime.of(20, 0)), renamed.copy(location = "지하 세탁실")).forEach {
+            routines.items[0] = it
+            assertEquals(ActionStatus.NOT_ALLOWED, service.undo(ME, id).status)
+            assertEquals(it, routines.items.single())
+        }
+    }
+
+    @Test
+    fun `되돌릴 값을 JSON으로 저장해도 할 일의 시각과 장소가 남는다`() {
+        val mapper = ObjectMapper().findAndRegisterModules()
+        routines.add("빨래", due = "2026-12-23")
+        val target =
+            routines.items
+                .single()
+                .copy(repeatTime = LocalTime.of(20, 0), location = "지하 세탁실")
+                .toTarget()
+
+        assertEquals(target, mapper.readValue(mapper.writeValueAsString(target), ActionTarget::class.java))
     }
 
     @Test
@@ -1197,6 +1226,7 @@ private class FakeRoutines(
     override fun createRoutine(
         memberId: Long,
         reqDto: CreateRoutineReqDto,
+        detail: RepeatDetail?,
     ) = reqDto.dueOn?.let { addOneTime(reqDto.name, it.toString()) }
         ?: requireNotNull(reqDto.initialCycleDays).let { save(reqDto.name, START, START.plus(it.toLong(), ChronoUnit.DAYS), it) }
 
@@ -1249,6 +1279,7 @@ private class FakeRoutines(
         memberId: Long,
         routineId: Long,
         reqDto: UpdateRoutineReqDto,
+        detail: RepeatDetail?,
     ) = change(routineId) {
         val renamed = it.copy(name = reqDto.name ?: it.name)
         val days = reqDto.cycleDays ?: return@change renamed

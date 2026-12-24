@@ -92,7 +92,7 @@ private fun normalizeTitle(text: String): String =
 /** 완료한 시각은 일정의 JSON에 들어가지 않아 따로 남긴다. */
 fun CalendarEventResDto.toTarget() = ActionTarget(event = copy(completedAt = null), eventCompletedAt = completedAt?.toDbPrecision())
 
-/** 기록에서 계산한 값은 회원이 바꾼 것이 아니어도 달라지므로 뺀다. */
+/** 기록에서 계산한 값은 회원이 바꾼 것이 아니어도 달라지므로 뺀다. 시각과 장소는 루틴의 JSON에 들어가지 않아 따로 남긴다. */
 fun RoutineResDto.toTarget() =
     ActionTarget(
         task =
@@ -102,7 +102,11 @@ fun RoutineResDto.toTarget() =
                 createdAt = createdAt.toDbPrecision(),
                 recordedCycleDays = null,
                 cycleSuggestion = null,
+                repeatTime = null,
+                location = null,
             ),
+        taskRepeatTime = repeatTime,
+        taskLocation = location,
     )
 
 fun ShoppingItemResDto.toTarget() = ActionTarget(shopping = copy(createdAt = createdAt.toDbPrecision()))

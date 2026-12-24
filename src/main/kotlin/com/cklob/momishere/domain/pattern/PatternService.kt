@@ -3,6 +3,7 @@ package com.cklob.momishere.domain.pattern
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
 
 interface PatternService {
     /** 완료를 기록하고, 추정 주기와 다음 예정일을 갱신한다. */
@@ -31,6 +32,13 @@ interface PatternService {
         memberId: Long,
         activityKey: String,
         dueOn: LocalDate,
+    ): PatternResDto
+
+    /** 예정 시각을 정하거나(null이면) 지운다. 다음 예정일의 날짜는 그대로다. */
+    fun setRepeatTime(
+        memberId: Long,
+        activityKey: String,
+        repeatTime: LocalTime?,
     ): PatternResDto
 
     /** 이 활동의 잔소리를 켜고 끈다. 예정일은 그대로다. */

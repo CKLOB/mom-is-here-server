@@ -64,8 +64,13 @@ class PatternServiceImpl(
         pattern.nextDueAt =
             pattern.weekdays?.let {
                 // 지난 완료를 나중에 적어도 이미 지나간 요일로 돌아가지 않는다.
-                nextWeekdayDueAt(it, maxOf(dateOf(completedAt).plusDays(1), LocalDate.now(clock)), clock.zone)
-            } ?: cycleDays?.let { nextDueAt(completedAt, it) }
+                nextWeekdayDueAt(
+                    it,
+                    maxOf(dateOf(completedAt).plusDays(1), LocalDate.now(clock)),
+                    clock.zone,
+                    pattern.repeatTime ?: DAY_DUE_TIME,
+                )
+            } ?: cycleDays?.let { pattern.atRepeatTime(nextDueAt(completedAt, it)) }
         return save(pattern)
     }
 
@@ -85,7 +90,7 @@ class PatternServiceImpl(
         if (keepsDueAt) return save(pattern)
         // 처음 주기를 정하는 시점이면 지금을 기준으로 다음 예정일을 바로 계산한다.
         if (pattern.lastCompletedAt == null) pattern.lastCompletedAt = clock.instant()
-        pattern.nextDueAt = pattern.lastCompletedAt?.let { nextDueAt(it, cycleDays) }
+        pattern.nextDueAt = pattern.lastCompletedAt?.let { pattern.atRepeatTime(nextDueAt(it, cycleDays)) }
         return save(pattern)
     }
 
@@ -102,8 +107,9 @@ class PatternServiceImpl(
         // lastCompletedAt은 주기를 처음 정한 시각일 수도 있어 실제 완료 기록으로 오늘 했는지 본다.
         val today = LocalDate.now(clock)
         val doneToday = findRecentCompletions(memberId, listOf(activityKey))[activityKey].orEmpty().any { dateOf(it) == today }
-        val skipToday = doneToday || !LocalTime.now(clock).isBefore(DAY_DUE_TIME)
-        pattern.nextDueAt = nextWeekdayDueAt(weekdays, if (skipToday) today.plusDays(1) else today, clock.zone)
+        val time = pattern.repeatTime ?: DAY_DUE_TIME
+        val skipToday = doneToday || !LocalTime.now(clock).isBefore(time)
+        pattern.nextDueAt = nextWeekdayDueAt(weekdays, if (skipToday) today.plusDays(1) else today, clock.zone, time)
         return save(pattern)
     }
 
@@ -118,6 +124,26 @@ class PatternServiceImpl(
         pattern.cycleDays = null
         pattern.weekdays = null
         pattern.nextDueAt = dueOn.atTime(DAY_DUE_TIME).atZone(clock.zone).toInstant()
+        return save(pattern)
+    }
+
+    @Transactional
+    override fun setRepeatTime(
+        memberId: Long,
+        activityKey: String,
+        repeatTime: LocalTime?,
+    ): PatternResDto {
+        val pattern = findOrCreatePattern(memberId, activityKey)
+        pattern.repeatTime = repeatTime
+        // 시각을 지우면 처음부터 정하지 않은 것과 같은 시각으로 돌린다.
+        val time =
+            repeatTime
+                ?: pattern.lastCompletedAt
+                    ?.takeIf { pattern.weekdays == null }
+                    ?.atZone(clock.zone)
+                    ?.toLocalTime()
+                ?: DAY_DUE_TIME
+        pattern.nextDueAt = pattern.nextDueAt?.let { atTime(it, time) }
         return save(pattern)
     }
 
@@ -168,7 +194,7 @@ class PatternServiceImpl(
         val pattern = findOrCreatePattern(memberId, activityKey)
         // 이미 밀린 예정일에서 미루면 여전히 밀린 상태일 수 있어 지금부터 센다.
         val now = clock.instant()
-        pattern.nextDueAt = nextDueAt(maxOf(pattern.nextDueAt ?: now, now), days)
+        pattern.nextDueAt = pattern.atRepeatTime(nextDueAt(maxOf(pattern.nextDueAt ?: now, now), days))
         if (isAnalysisEnabled(memberId)) {
             activityPostponementRepository.save(
                 ActivityPostponement(memberId = memberId, activityKey = activityKey, postponedAt = now, days = days),
@@ -216,6 +242,7 @@ class PatternServiceImpl(
                 notificationEnabled = deleted.notificationEnabled,
                 // 전에 답한 주기 제안을 바로 다시 꺼내지 않는다.
                 cycleDecidedAt = clock.instant(),
+                repeatTime = deleted.repeatTime,
             ),
         )
     }
@@ -300,6 +327,14 @@ class PatternServiceImpl(
         activityCompletionRepository
             .findRecent(memberId, activityKeys, ESTIMATION_WINDOW)
             .groupBy({ it.activityKey }, { it.completedAt })
+
+    /** 정한 시각이 있으면 그날의 그 시각, 없으면 그대로다. */
+    private fun ActivityPattern.atRepeatTime(dueAt: Instant): Instant = repeatTime?.let { atTime(dueAt, it) } ?: dueAt
+
+    private fun atTime(
+        instant: Instant,
+        time: LocalTime,
+    ): Instant = dateOf(instant).atTime(time).atZone(clock.zone).toInstant()
 
     private fun dateOf(instant: Instant): LocalDate = instant.atZone(clock.zone).toLocalDate()
 }
