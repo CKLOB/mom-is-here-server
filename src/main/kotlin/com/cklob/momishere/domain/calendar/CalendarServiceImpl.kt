@@ -76,7 +76,7 @@ class CalendarServiceImpl(
         val existing = calendarEventRepository.findByMemberIdAndExternalId(memberId, externalId)
         val event =
             if (existing != null) {
-                existing.update(title = reqDto.title, startAt = reqDto.startAt, endAt = reqDto.endAt, allDay = reqDto.allDay)
+                existing.update(reqDto.title, reqDto.startAt, reqDto.endAt, reqDto.allDay, clock.zone)
                 calendarEventRepository.save(existing)
             } else {
                 calendarEventRepository.save(
@@ -105,7 +105,7 @@ class CalendarServiceImpl(
             throw ExpectedException("휴대폰에서 온 일정은 휴대폰 캘린더에서 고쳐 주세요.", HttpStatus.CONFLICT)
         }
         requireValidPeriod(reqDto.startAt, reqDto.endAt)
-        event.update(title = reqDto.title, startAt = reqDto.startAt, endAt = reqDto.endAt, allDay = reqDto.allDay)
+        event.update(reqDto.title, reqDto.startAt, reqDto.endAt, reqDto.allDay, clock.zone)
         event.location = normalizeLocation(reqDto.location)
         event.source = CalendarEventSource.MANUAL
         return event.toResDto()
@@ -116,6 +116,18 @@ class CalendarServiceImpl(
         memberId: Long,
         eventId: Long,
     ) = calendarEventRepository.delete(findOwnEvent(memberId, eventId))
+
+    @Transactional
+    override fun changeCompletion(
+        memberId: Long,
+        eventId: Long,
+        completedAt: Instant?,
+    ): CalendarEventResDto {
+        val event = findOwnEvent(memberId, eventId)
+        if (event.source == CalendarEventSource.DEVICE && !isIntegrated(memberId)) throw eventNotFound()
+        event.completedAt = completedAt?.let { event.completedAt ?: it }
+        return event.toResDto()
+    }
 
     override fun findEvent(
         memberId: Long,
@@ -262,7 +274,9 @@ class CalendarServiceImpl(
         eventId: Long,
     ): CalendarEvent =
         calendarEventRepository.findByIdAndMemberId(eventId, memberId)
-            ?: throw ExpectedException("일정을 찾을 수 없습니다.", HttpStatus.NOT_FOUND)
+            ?: throw eventNotFound()
+
+    private fun eventNotFound() = ExpectedException("일정을 찾을 수 없습니다.", HttpStatus.NOT_FOUND)
 
     private fun requireValidPeriod(
         startAt: Instant,

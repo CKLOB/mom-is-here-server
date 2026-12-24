@@ -1,6 +1,7 @@
 package com.cklob.momishere.domain.calendar
 
 import com.cklob.momishere.domain.routine.RoutineCategory
+import com.fasterxml.jackson.annotation.JsonIgnore
 import io.swagger.v3.oas.annotations.media.Schema
 import jakarta.validation.constraints.Max
 import jakarta.validation.constraints.Min
@@ -64,6 +65,9 @@ data class CalendarEventResDto(
     val location: String? = null,
     @Schema(description = "일정의 출처입니다. DEVICE는 연동을 끄면 지우고 MANUAL은 남깁니다.")
     val source: CalendarEventSource = CalendarEventSource.DEVICE,
+    /** 예전 API의 응답을 바꾸지 않으려고 JSON에는 넣지 않는다. 앱에는 `/v1/schedules`로 준다. */
+    @JsonIgnore
+    val completedAt: Instant? = null,
 )
 
 fun CalendarEvent.toResDto() =
@@ -76,6 +80,7 @@ fun CalendarEvent.toResDto() =
         allDay = allDay,
         location = location,
         source = source,
+        completedAt = completedAt,
     )
 
 data class TodayResDto(

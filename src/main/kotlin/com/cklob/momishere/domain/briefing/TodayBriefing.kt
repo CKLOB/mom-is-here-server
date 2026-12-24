@@ -23,8 +23,8 @@ class BriefingSource(
 
     val dueRoutines = routines.filter { isDue(it) }
 
-    // 내일 0시에 시작하는 종일 일정은 오늘 일정이 아니다.
-    val events = todayEvents.filter { it.startAt.isBefore(startOfTomorrow) }
+    // 내일 0시에 시작하는 종일 일정은 오늘 일정이 아니다. 완료한 일정은 남은 일이 아니다.
+    val events = todayEvents.filter { it.completedAt == null && it.startAt.isBefore(startOfTomorrow) }
 
     private val upcomingEvents = events.filter { it.endAt.isAfter(now) }
 

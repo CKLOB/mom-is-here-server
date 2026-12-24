@@ -60,6 +60,28 @@ class ScheduleController(
         @Valid @RequestBody reqDto: SaveScheduleReqDto,
     ): ScheduleResDto = scheduleService.updateSchedule(memberId, kind, id, reqDto)
 
+    @Operation(
+        summary = "일정 완료",
+        description =
+            "EVENT를 지금 완료합니다. 휴대폰에서 온 일정도 됩니다. 이미 완료했으면 처음 시각 그대로 돌려줍니다. " +
+                "REPEAT이면 400이고 POST /v1/routines/{id}/complete를 씁니다. " +
+                "없거나 다른 회원의 일정이거나 연동이나 동의가 없는 휴대폰 일정이면 404를 반환합니다.",
+    )
+    @PostMapping("/{kind}/{id}/complete")
+    fun complete(
+        @AuthenticationPrincipal memberId: Long,
+        @PathVariable kind: ScheduleKind,
+        @PathVariable id: Long,
+    ): ScheduleResDto = scheduleService.completeSchedule(memberId, kind, id)
+
+    @Operation(summary = "일정 완료 취소", description = "EVENT의 완료를 취소합니다. 완료하지 않았으면 그대로 돌려줍니다. 오류는 완료와 같습니다.")
+    @DeleteMapping("/{kind}/{id}/complete")
+    fun cancelCompletion(
+        @AuthenticationPrincipal memberId: Long,
+        @PathVariable kind: ScheduleKind,
+        @PathVariable id: Long,
+    ): ScheduleResDto = scheduleService.cancelCompletion(memberId, kind, id)
+
     @Operation(summary = "일정 삭제", description = "반복하는 일정이면 모든 날짜에서 지웁니다. 없거나 다른 회원의 일정이면 404를 반환합니다.")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @DeleteMapping("/{kind}/{id}")

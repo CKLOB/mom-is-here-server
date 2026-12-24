@@ -53,7 +53,7 @@ class DailyCareServiceImpl(
             val snapshot = calendarService.getToday(memberId)
             val content =
                 MorningContent(
-                    events = snapshot.events,
+                    events = snapshot.events.filter { it.completedAt == null },
                     tasks = routineService.listRoutines(memberId).filter { it.nextDueAt?.isBefore(endOfToday) == true }.map { it.name },
                     bills = billService.list(memberId).filter { isBillReminderDay(it, today) },
                     weather = snapshot.weather,

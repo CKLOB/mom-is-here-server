@@ -99,6 +99,7 @@ fun CalendarEventResDto.toSchedule(
     allDay = allDay,
     location = location,
     repeat = ScheduleRepeat.NONE,
+    completedAt = completedAt,
     externalId = externalId,
 )
 
