@@ -1,11 +1,22 @@
 package com.cklob.momishere.domain.ai.call
 
 import com.cklob.momishere.domain.routine.RoutineResDto
+import com.cklob.momishere.global.ai.CallVoice
 
 /** AI 엄빠 실시간 통화. 음성은 앱과 AI 서비스 `/v1/calls` WebSocket이 직접 주고받고, 서버는 통화 맥락·티켓·지표만 다룬다. */
 interface AiCallService {
     /** 통화 맥락(말투·승인한 부모 프로필·가족 범위)을 만들고 통화 기록을 연 뒤, 앱이 AI 서비스에 붙을 티켓을 발급한다. */
     fun start(reqDto: StartAiCallReqDto): AiCallStartResDto
+
+    /**
+     * 통화가 고르는 순서로 고른 목소리. 등록한 음색, 페르소나에 고른 기본 목소리 순서이고 둘 다 없으면 null이다.
+     * 등록한 음색이면 통화를 시작할 때처럼 확인하고 합성 횟수에 센다.
+     */
+    fun findVoice(
+        memberId: Long,
+        voiceOwnerId: Long?,
+        personaId: Long?,
+    ): CallVoice?
 
     /** 앱이 AI 서비스 메시지에서 모은 응답 지연·발화 중단 수를 기록하고 통화를 닫는다. 이미 닫힌 통화면 기록을 바꾸지 않는다. */
     fun end(reqDto: EndAiCallReqDto): AiCallResDto

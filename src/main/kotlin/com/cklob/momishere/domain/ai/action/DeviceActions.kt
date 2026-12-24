@@ -180,6 +180,13 @@ class DeviceActions(
         return action.state == AiActionState.WAITING && expiresAt?.isAfter(now()) == true
     }
 
+    /** 폰에 줬고 폰이 맞추지 못했다고 하지 않은, 아직 울리지 않은 알람인지. 결과를 아직 알리지 않은 것도 맞춘 것일 수 있다. */
+    fun isUpcomingAlarm(action: AiAction): Boolean {
+        val alarm = action.detail?.device?.command ?: return false
+        val live = action.state == AiActionState.WAITING || action.state == AiActionState.DONE
+        return action.kind == ActionKind.SET_ALARM && live && !isPast(alarm)
+    }
+
     private fun isPast(alarm: DeviceCommand): Boolean = alarm.at?.isAfter(now()) != true
 
     private fun refused(

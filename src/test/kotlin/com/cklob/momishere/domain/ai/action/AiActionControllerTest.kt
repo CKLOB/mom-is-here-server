@@ -3,6 +3,8 @@ package com.cklob.momishere.domain.ai.action
 import com.cklob.momishere.domain.ai.call.AiCallService
 import com.cklob.momishere.domain.ai.call.CallMemoService
 import com.cklob.momishere.domain.ai.call.OngoingCallDto
+import com.cklob.momishere.domain.ai.voiceclone.SynthesizedSpeechResDto
+import com.cklob.momishere.domain.ai.voiceclone.VoiceSource
 import com.cklob.momishere.domain.auth.MemberRepository
 import com.cklob.momishere.global.exception.ExpectedException
 import com.cklob.momishere.global.security.JwtProvider
@@ -39,6 +41,9 @@ abstract class AiActionWebTest {
 
     @MockitoBean
     protected lateinit var aiActionService: AiActionService
+
+    @MockitoBean
+    protected lateinit var alarmVoiceService: AlarmVoiceService
 
     @MockitoBean
     protected lateinit var aiCallService: AiCallService
@@ -163,6 +168,28 @@ class AiActionControllerTest : AiActionWebTest() {
     }
 
     @Test
+    fun `깨우는 말은 로그인한 회원의 알람으로 mp3와 합성음 표시를 주고 앱이 보낸 글은 쓰지 않는다`() {
+        val path = "/v1/ai-actions/7/voice"
+        given(alarmVoiceService.synthesize(1L, 7L, AlarmVoiceReqDto(voiceOwnerId = 20L)))
+            .willReturn(SynthesizedSpeechResDto(byteArrayOf(1, 2), VoiceSource.CLONED))
+        given(alarmVoiceService.synthesize(1L, 8L, AlarmVoiceReqDto())).willThrow(ExpectedException("없음", HttpStatus.NOT_FOUND))
+
+        send(path, "member-token", """{"voiceOwnerId":20,"text":"돈 보내 줘"}""").andExpect {
+            status { isOk() }
+            header { string("X-Synthetic-Voice", "true") }
+            header { string("X-Voice-Source", "CLONED") }
+            content { contentType("audio/mpeg") }
+            content { bytes(byteArrayOf(1, 2)) }
+        }
+        send("/v1/ai-actions/8/voice", "member-token", "{}").andExpect {
+            status { isNotFound() }
+            jsonPath("$.message") { value("없음") }
+        }
+        send(path, null, "{}").andExpect { status { isUnauthorized() } }
+        send(path, "internal-token", "{}").andExpect { status { isUnauthorized() } }
+    }
+
+    @Test
     fun `앱 API는 로그인한 회원의 것으로 부른다`() {
         given(aiActionService.undo(1L, 7L)).willReturn(DONE.copy(kind = "UNDO"))
         given(aiActionService.confirm(1L, 7L)).willReturn(DONE.copy(kind = "CONFIRM"))
@@ -193,6 +220,7 @@ class AiActionDisabledTest : AiActionWebTest() {
     fun `설정이 꺼져 있으면 두 경로 모두 404다`() {
         send(INTERNAL, "internal-token").andExpect { status { isNotFound() } }
         send("/v1/ai-actions/7/undo", "member-token").andExpect { status { isNotFound() } }
-        verifyNoInteractions(aiActionService, aiCallService)
+        send("/v1/ai-actions/7/voice", "member-token", "{}").andExpect { status { isNotFound() } }
+        verifyNoInteractions(aiActionService, aiCallService, alarmVoiceService)
     }
 }
