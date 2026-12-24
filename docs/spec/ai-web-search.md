@@ -83,7 +83,7 @@
 | --- | --- |
 | `POST /v1/chat` 요청 | `canSearch: true`. 찾지 않을 때는 필드가 없다 |
 | `POST /v1/chat`의 `done` | `searched: true`. 실제로 찾았으면 출처가 없거나 실패해도 있다. 찾지 않았으면 없다 |
-| `POST /v1/chat`의 `done.sources` | 웹 출처 `{ "title": "…", "url": "https://…" }`. 공통 지식(`common`), 가족(`family`), 부모 프로필(`parentProfile`)과 같은 목록에 넣는다. `origin`은 없거나 `web`이다 |
+| `POST /v1/chat`의 `done.sources` | 웹 출처 `{ "origin": "web", "title": "…", "url": "https://…" }`. 공통 지식(`common`), 가족(`family`), 부모 프로필(`parentProfile`)과 같은 목록에 넣는다. server는 `origin`이 없어도 웹 출처로 읽는다 |
 | 통화 티켓 | 선택 클레임 `canSearch: true` |
 
 server가 `canSearch`를 보내지 않았으면 AI가 준 웹 출처를 쓰지 않는다.
