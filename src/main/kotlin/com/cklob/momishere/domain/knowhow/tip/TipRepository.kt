@@ -24,6 +24,20 @@ interface TipRepository : JpaRepository<Tip, Long> {
         pageable: Pageable,
     ): Page<Tip>
 
+    /** [pattern]은 공백을 뺀 제목으로 만든 likePattern이다. 제목이 짧은 것부터라 똑같은 제목이 개수에 밀려 빠지지 않는다. */
+    @Query(
+        """
+        SELECT t FROM Tip t
+        WHERE t.reviewStatus = :status AND LOWER(REPLACE(t.title, ' ', '')) LIKE :pattern ESCAPE '\'
+        ORDER BY LENGTH(t.title), t.id DESC
+        """,
+    )
+    fun findAllByTitle(
+        status: TipReviewStatus,
+        pattern: String,
+        pageable: Pageable,
+    ): List<Tip>
+
     @Query(
         """
         SELECT t FROM Tip t JOIN TipSave s ON s.tipId = t.id

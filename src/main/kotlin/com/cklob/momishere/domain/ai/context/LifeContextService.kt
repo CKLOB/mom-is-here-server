@@ -33,6 +33,8 @@ class LifeContextService(
     private val familyRecipeService: FamilyRecipeService,
     private val callMemoService: CallMemoService,
     private val memoryService: MemoryService,
+    private val lifeRecordService: LifeRecordService,
+    private val recordsProperties: AiRecordsProperties,
     private val clock: Clock = Clock.systemUTC(),
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
@@ -76,11 +78,29 @@ class LifeContextService(
                         memberId,
                         LifeQuestion(it, previousQuestion, today),
                         today,
-                        routines.orEmpty(),
-                        recipeTitles.orEmpty(),
+                        { routines.orEmpty() },
+                        { recipeTitles.orEmpty() },
                         familyItemIds,
                     )
                 },
+        )
+    }
+
+    /** [question]에 필요한 기록만 찾는다. 통화 중에 쓴다. 찾을 것이 없으면 null이고, 그때는 거의 조회하지 않는다. */
+    fun lookUp(
+        memberId: Long,
+        question: String,
+        previousQuestion: String?,
+        familyItemIds: MutableSet<Long> = mutableSetOf(),
+    ): LifeLookup? {
+        val today = clock.instant().toKstDate()
+        return lookUp(
+            memberId,
+            LifeQuestion(question, previousQuestion, today),
+            today,
+            { part("tasks") { routineService.listRoutines(memberId) }.orEmpty() },
+            { part("recipes") { familyRecipeService.findTitlesForAi(memberId) }.orEmpty() },
+            familyItemIds,
         )
     }
 
@@ -88,11 +108,17 @@ class LifeContextService(
         memberId: Long,
         question: LifeQuestion,
         today: LocalDate,
-        routines: List<RoutineResDto>,
-        recipeTitles: List<String>,
+        routines: () -> List<RoutineResDto>,
+        recipeTitles: () -> List<String>,
         familyItemIds: MutableSet<Long>,
     ): LifeLookup? {
-        val titles = pickRecipeTitles(recipeTitles, question)
+        val asks = if (recordsProperties.enabled) findRecordAsks(question.text) else emptyList()
+        val records =
+            asks
+                .mapNotNull { ask -> part("lookup ${ask.topic}") { lifeRecordService.find(memberId, ask, question) } }
+                .ifEmpty { null }
+        if (records.orEmpty().any { it.byOthers == true }) familyItemIds += UNTRACKED_FAMILY_ITEM_ID
+        val titles = if (question.asksCooking) pickRecipeTitles(recipeTitles(), question) else emptyList()
         val recipes =
             titles.takeIf { it.isNotEmpty() }?.let {
                 part("lookup recipes") {
@@ -101,18 +127,22 @@ class LifeContextService(
                     toLifeRecipes(found)
                 }
             }
-        if (!question.asksRecord) return LifeLookup(recipes = recipes).orNullIfUnused()
+        // "지난주 소식 뭐 있었어?"의 기간은 소식의 기간이다. 묻지 않은 일정을 보내지 않는다.
+        val asksOnlyRecords = asks.any { !it.nameOnly } && !question.asksSchedule && !question.asksPurchase
+        if (!question.asksRecord || asksOnlyRecords) return LifeLookup(recipes = recipes, records = records).orNullIfUnused()
 
         val events = part("lookup events") { findEvents(memberId, question, today) }
         val purchases = part("lookup purchases") { toLifePurchases(pickPurchases(shoppingService.findPurchases(memberId), question)) }
-        val completions = toLifeCompletions(pickRoutines(routines, question))
+        val completions = toLifeCompletions(pickRoutines(routines(), question))
         // 아무것도 없으면 분명히 물어본 쪽만 '찾지 못함'으로 알린다. "이불은 언제 빨아?" 같은 생활 질문에는 알리지 않는다.
-        val nothing = events.isNullOrEmpty() && purchases.isNullOrEmpty() && completions.isEmpty() && recipes.isNullOrEmpty()
+        val nothing =
+            events.isNullOrEmpty() && purchases.isNullOrEmpty() && completions.isEmpty() && recipes.isNullOrEmpty() && records == null
         return LifeLookup(
             events = events?.takeIf { it.isNotEmpty() || (nothing && question.asksEvents && !question.asksPurchase) },
             purchases = purchases?.takeIf { it.isNotEmpty() || (nothing && question.asksPurchase) },
             completions = completions.ifEmpty { null },
             recipes = recipes,
+            records = records,
         ).orNullIfUnused()
     }
 

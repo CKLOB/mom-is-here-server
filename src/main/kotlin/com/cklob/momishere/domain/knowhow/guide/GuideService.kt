@@ -16,6 +16,21 @@ interface GuideService {
         reqDto: QueryGuideReqDto,
     ): Page<GuideSummaryResDto>
 
+    /** 본인의 가이드를 항목까지 최신순으로 100개까지 돌려준다. */
+    fun listGuides(memberId: Long): List<GuideResDto>
+
+    /** 없거나 다른 회원의 것이면 null이다. */
+    fun findGuide(
+        memberId: Long,
+        guideId: Long,
+    ): GuideResDto?
+
+    /** 지운 가이드를 체크와 출처까지 새 ID로 다시 만든다. 연결된 작업이 없어졌으면 연결만 뺀다. */
+    fun restoreGuide(
+        memberId: Long,
+        deleted: GuideResDto,
+    ): GuideResDto
+
     /** 가이드에서 만든 작업은 남긴다. */
     fun deleteGuide(
         memberId: Long,

@@ -98,6 +98,17 @@ class ConsentServiceImplTest {
     }
 
     @Test
+    fun `철회한 적이 있고 다시 동의하지 않았을 때만 철회로 본다`() {
+        assertFalse(service.hasWithdrawn(1L, ConsentType.FAMILY_CONNECT))
+
+        latest = ConsentLog(memberId = 1L, consentType = ConsentType.FAMILY_CONNECT, agreed = true)
+        assertFalse(service.hasWithdrawn(1L, ConsentType.FAMILY_CONNECT))
+
+        latest = ConsentLog(memberId = 1L, consentType = ConsentType.FAMILY_CONNECT, agreed = false)
+        assertTrue(service.hasWithdrawn(1L, ConsentType.FAMILY_CONNECT))
+    }
+
+    @Test
     fun `동의한 시각은 지금 동의한 상태일 때만 돌려준다`() {
         assertNull(service.agreedAt(1L, ConsentType.AI_MEMORY))
 

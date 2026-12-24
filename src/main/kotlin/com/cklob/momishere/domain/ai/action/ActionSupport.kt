@@ -4,6 +4,11 @@ import com.cklob.momishere.domain.ai.context.KST
 import com.cklob.momishere.domain.ai.context.toKstDate
 import com.cklob.momishere.domain.ai.context.toLifeText
 import com.cklob.momishere.domain.calendar.CalendarEventResDto
+import com.cklob.momishere.domain.knowhow.family.ApprovalStatus
+import com.cklob.momishere.domain.knowhow.family.FamilyRecipeIngredientDto
+import com.cklob.momishere.domain.knowhow.family.FamilyRecipeKind
+import com.cklob.momishere.domain.knowhow.family.FamilyRecipeResDto
+import com.cklob.momishere.domain.knowhow.guide.GuideResDto
 import com.cklob.momishere.domain.routine.RoutineResDto
 import com.cklob.momishere.domain.shopping.OwnedItemResDto
 import com.cklob.momishere.domain.shopping.ShoppingItemResDto
@@ -15,6 +20,9 @@ import java.time.LocalTime
 import java.time.temporal.ChronoUnit
 
 private const val MAX_NAMES = 5
+
+/** 물어볼 때 읽어 줄 내용의 길이. AI 서비스가 결과의 글을 300자까지만 읽는다. */
+private const val MAX_CONTENT_LENGTH = 90
 
 /** 명령을 하지 않고 멈춘다. 그 명령이 바꾼 것은 모두 되돌아가고 이 상태와 글로 답한다. */
 class ActionStop(
@@ -36,7 +44,15 @@ class ParsedCommand(
     val newTime: LocalTime? = parse(command.newTime, LocalTime::parse)
     val quantity: String? = text(command.quantity)
     val repeatDays: Int? = command.repeatDays
+    val body: String? = text(command.body)
+    val ingredients: List<FamilyRecipeIngredientDto>? = command.ingredients?.ifEmpty { null }
+    val steps: List<String>? = command.steps?.mapNotNull(::text)?.ifEmpty { null }
     val all: Boolean = command.all == true
+
+    /** 재료나 순서를 말했으면 레시피, 아니면 팁이다. */
+    fun recipeKind(): FamilyRecipeKind = if (ingredients == null && steps == null) FamilyRecipeKind.TIP else FamilyRecipeKind.RECIPE
+
+    fun requireTitle(): String = title ?: throw ActionStop(ActionStatus.INVALID, "이름을 알려 주세요.")
 
     private fun text(value: String?): String? = value?.trim()?.takeIf { it.isNotEmpty() }
 
@@ -86,10 +102,18 @@ fun ShoppingItemResDto.toTarget() = ActionTarget(shopping = copy(createdAt = cre
 
 fun OwnedItemResDto.toTarget() = ActionTarget(pantry = copy(confirmedAt = confirmedAt.toDbPrecision()))
 
+/** 가족의 승인은 내용이 바뀐 것이 아니므로 뺀다. */
+fun FamilyRecipeResDto.toTarget() =
+    ActionTarget(familyRecipe = copy(status = ApprovalStatus.PENDING, reviewedByMemberId = null, createdAt = createdAt.toDbPrecision()))
+
+fun GuideResDto.toTarget() = ActionTarget(guide = copy(createdAt = createdAt.toDbPrecision()))
+
 /** 방금 저장한 값은 나노초까지 있고 DB에서 다시 읽으면 마이크로초다. 드라이버와 똑같이 반올림해 두 값을 비교할 수 있게 한다. */
 private fun Instant.toDbPrecision(): Instant = plusNanos(500).truncatedTo(ChronoUnit.MICROS)
 
-fun ActionTarget.name(): String = event?.title ?: task?.name ?: shopping?.name ?: pantry?.name.orEmpty()
+fun ActionTarget.name(): String =
+    event?.title ?: task?.name ?: shopping?.name ?: pantry?.name ?: tip?.title ?: familyRecipe?.title ?: guide?.title
+        ?: guideItem?.content.orEmpty()
 
 /** 결과의 글과 고를 이름. 날짜는 올해가 아닐 때만 연도를 붙인다. */
 class ActionText(
@@ -104,6 +128,8 @@ class ActionText(
             val hint =
                 target.event?.let { "(${start(it)})" }
                     ?: target.task?.takeIf { mixed }?.let { "(할 일 ${due(listOf(target))})" }
+                    ?: target.guide?.let { "(${date(it.createdAt.toKstDate())})" }
+                    ?: target.guideItem?.let { "(${short(it.guideTitle)})" }
                     ?: target.shopping?.quantity
             listOfNotNull(short(target.name()), hint).joinToString(" ")
         }
@@ -115,10 +141,10 @@ class ActionText(
 
     fun done(
         kind: ActionKind,
-        steps: List<ActionStep>,
+        detail: ActionDetail,
     ): String {
-        val what = whatToDo(kind, steps)
-        val after = steps.mapNotNull { it.after }
+        val what = whatToDo(kind, detail)
+        val after = detail.steps.mapNotNull { it.after }
         return when (kind) {
             ActionKind.ADD_TASK -> {
                 val repeat =
@@ -133,16 +159,23 @@ class ActionText(
             ActionKind.COMPLETE_TASK -> "$what 오늘 한 것으로 표시했어요."
             ActionKind.POSTPONE_TASK -> "$what ${due(after)}로 미뤘어요."
             ActionKind.CHECK_SHOPPING -> "$what 샀다고 표시했어요."
+            ActionKind.ADD_TIP, ActionKind.ADD_FAMILY_RECIPE -> "$what 올렸어요. ${detail.audience}"
+            ActionKind.UPDATE_TIP, ActionKind.UPDATE_FAMILY_RECIPE -> "$what 고쳤어요. ${detail.audience}"
+            ActionKind.SAVE_TIP -> "$what 저장했어요."
+            ActionKind.UNSAVE_TIP -> "${what(kind, detail)} 저장을 취소했어요."
+            ActionKind.ADD_GUIDE ->
+                if (after.isEmpty()) "$what 만들기 시작했어요. 잠시 뒤 노하우에서 볼 수 있어요." else "$what 만들었어요. 노하우에서 볼 수 있어요."
+            ActionKind.CHECK_GUIDE_ITEM -> "$what 체크했어요."
             else -> if (kind.isDelete()) "$what 지웠어요." else "$what 추가했어요."
         }
     }
 
     fun ask(
         kind: ActionKind,
-        steps: List<ActionStep>,
-        command: ParsedCommand,
+        detail: ActionDetail,
     ): String {
-        val what = whatToDo(kind, steps)
+        val what = whatToDo(kind, detail)
+        val command = ParsedCommand(detail.command)
         return when (kind) {
             ActionKind.UPDATE_EVENT -> {
                 val changes =
@@ -157,44 +190,95 @@ class ActionText(
             ActionKind.COMPLETE_TASK -> "$what 오늘 한 것으로 표시할까요?"
             ActionKind.POSTPONE_TASK -> "$what ${date(requireNotNull(command.newDate))}로 미룰까요?"
             ActionKind.CHECK_SHOPPING -> "$what 샀다고 표시할까요?"
-            else -> "$what 지울까요?"
+            // 받는 쪽이 글의 뒤를 자를 수 있어 누가 보는지를 내용보다 먼저 적는다.
+            ActionKind.ADD_TIP, ActionKind.ADD_FAMILY_RECIPE -> "$what 올릴까요? ${detail.audience} 내용: ${content(command)}"
+            ActionKind.UPDATE_TIP, ActionKind.UPDATE_FAMILY_RECIPE -> {
+                val changes = listOfNotNull(command.newTitle?.let { "이름 '${short(it)}'" }, content(command)?.let { "내용 $it" })
+                "$what 고칠까요? ${detail.audience} 고치면 되돌릴 수 없어요. 바꿀 값: ${changes.joinToString()}"
+            }
+            ActionKind.SAVE_TIP -> "$what 저장할까요?"
+            ActionKind.UNSAVE_TIP -> "${what(kind, detail)} 저장을 취소할까요?"
+            ActionKind.CHECK_GUIDE_ITEM -> "$what 체크할까요?"
+            else -> "$what 지울까요?" + if (kind.undoable) "" else " 지우면 되돌릴 수 없어요."
         }
     }
 
     fun undone(
         kind: ActionKind,
-        steps: List<ActionStep>,
-    ): String = "${what(kind, steps)} ${work(kind)} 되돌렸어요."
+        detail: ActionDetail,
+    ): String = "${what(kind, detail)} ${work(kind)} 되돌렸어요."
 
     fun canceled(
         kind: ActionKind,
-        steps: List<ActionStep>,
-    ): String = "${what(kind, steps)} ${work(kind)} 하지 않기로 했어요."
+        detail: ActionDetail,
+    ): String = "${what(kind, detail)} ${work(kind)} 하지 않기로 했어요."
+
+    fun notUndoable(
+        kind: ActionKind,
+        detail: ActionDetail,
+    ): String = "${what(kind, detail)} ${if (kind.isDelete()) "삭제는" else "변경은"} 되돌릴 수 없어요."
+
+    /** 본문의 앞부분. 레시피면 재료와 순서도 넣는다. */
+    private fun content(command: ParsedCommand): String? {
+        val parts =
+            listOfNotNull(
+                command.body,
+                command.ingredients?.joinToString(prefix = "재료 ") { listOfNotNull(it.name, it.quantity).joinToString(" ") },
+                command.steps?.withIndex()?.joinToString(" ", prefix = "순서 ") { (i, step) -> "${i + 1}. $step" },
+            )
+        if (parts.isEmpty()) return null
+        return parts.joinToString(" / ") { excerpt(it, MAX_CONTENT_LENGTH / parts.size) }
+    }
+
+    private fun excerpt(
+        text: String,
+        maxLength: Int,
+    ): String = toLifeText(text, maxLength).orEmpty() + if (toLifeText(text, maxLength + 1) == toLifeText(text, maxLength)) "" else "…"
 
     private fun what(
         kind: ActionKind,
-        steps: List<ActionStep>,
-    ): String = "${names(targets(kind, steps))} ${kind.target?.label}"
+        detail: ActionDetail,
+    ): String {
+        val targets = targets(kind, detail)
+        // 아직 올리지 않은 글과 만드는 중인 가이드는 말한 이름뿐이다.
+        val names = if (targets.isEmpty()) "'${short(detail.command.title.orEmpty())}'" else names(targets)
+        return "$names ${label(kind, targets, detail.command)}"
+    }
+
+    private fun label(
+        kind: ActionKind,
+        targets: List<ActionTarget>,
+        command: ActionCommand,
+    ): String {
+        val label = requireNotNull(kind.target).label
+        if (kind.target != ActionTargetType.FAMILY_RECIPE) return label
+        val kinds = targets.mapNotNull { it.familyRecipe?.kind }.ifEmpty { listOf(ParsedCommand(command).recipeKind()) }
+        return when (kinds.distinct().singleOrNull()) {
+            FamilyRecipeKind.RECIPE -> "가족 레시피"
+            FamilyRecipeKind.TIP -> "가족 팁"
+            null -> label
+        }
+    }
 
     // 추가한 물건은 이미 있었어도 추가한 뒤의 값으로 말한다.
     private fun targets(
         kind: ActionKind,
-        steps: List<ActionStep>,
-    ): List<ActionTarget> = steps.mapNotNull { if (kind == ActionKind.ADD_PANTRY) it.after else it.before ?: it.after }
+        detail: ActionDetail,
+    ): List<ActionTarget> = detail.steps.mapNotNull { if (kind == ActionKind.ADD_PANTRY) it.after else it.before ?: it.after }
 
     /** 목적어. AI가 이 글을 따라 말하므로 목록에서 넣고 빼는 것은 "장보기에서 '우유'를"처럼 말하는 순서로 적는다. */
     private fun whatToDo(
         kind: ActionKind,
-        steps: List<ActionStep>,
+        detail: ActionDetail,
     ): String {
         val place =
             when (kind.target) {
                 ActionTargetType.SHOPPING -> "장보기"
                 ActionTargetType.PANTRY -> "집에 있는 물건"
-                else -> return "${what(kind, steps)}을"
+                else -> return what(kind, detail).let { it + objectParticle(it) }
             }
-        val names = names(targets(kind, steps))
-        return "$place${if (kind.name.startsWith("ADD_")) "에" else "에서"} $names${objectParticle(names)}"
+        val names = names(targets(kind, detail))
+        return "$place${if (kind.isAdd()) "에" else "에서"} $names${objectParticle(names)}"
     }
 
     private fun every(days: Int): String =
@@ -210,6 +294,10 @@ class ActionText(
             ActionKind.COMPLETE_TASK -> "완료 표시를"
             ActionKind.POSTPONE_TASK -> "미루기를"
             ActionKind.CHECK_SHOPPING -> "구매 표시를"
+            ActionKind.UPDATE_TIP, ActionKind.UPDATE_FAMILY_RECIPE -> "변경을"
+            ActionKind.SAVE_TIP -> "저장을"
+            ActionKind.UNSAVE_TIP -> "저장 취소를"
+            ActionKind.CHECK_GUIDE_ITEM -> "체크를"
             else -> if (kind.isDelete()) "삭제를" else "추가를"
         }
 
@@ -233,10 +321,14 @@ class ActionText(
 }
 
 /** 마지막 글자의 받침에 맞는 '을'이나 '를'. 숫자는 한국어로 읽은 소리를 따르고, 그 밖의 글자는 '를'이다. */
-fun objectParticle(text: String): String {
-    val last = text.lastOrNull { it.isLetterOrDigit() } ?: return "를"
-    val closed = if (last in '가'..'힣') (last - '가') % 28 != 0 else last in "013678"
-    return if (closed) "을" else "를"
+fun objectParticle(text: String): String = if (endsClosed(text)) "을" else "를"
+
+/** 마지막 글자의 받침에 맞는 '이'나 '가'. */
+fun subjectParticle(text: String): String = if (endsClosed(text)) "이" else "가"
+
+private fun endsClosed(text: String): Boolean {
+    val last = text.lastOrNull { it.isLetterOrDigit() } ?: return false
+    return if (last in '가'..'힣') (last - '가') % 28 != 0 else last in "013678"
 }
 
 fun Instant.toKstTime(): LocalTime = atZone(KST).toLocalTime().truncatedTo(ChronoUnit.MINUTES)

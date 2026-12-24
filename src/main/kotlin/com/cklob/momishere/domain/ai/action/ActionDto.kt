@@ -1,10 +1,11 @@
 package com.cklob.momishere.domain.ai.action
 
+import com.cklob.momishere.domain.knowhow.family.FamilyRecipeIngredientDto
 import io.swagger.v3.oas.annotations.media.Schema
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.Size
 
-/** 명령이 다루는 대상. [label]은 모두 받침으로 끝나 뒤에 '을'을 붙인다. */
+/** 명령이 다루는 대상. */
 enum class ActionTargetType(
     val label: String,
 ) {
@@ -12,11 +13,19 @@ enum class ActionTargetType(
     TASK("할 일"),
     SHOPPING("장보기 항목"),
     PANTRY("집에 있는 물건"),
+    TIP("노하우"),
+    FAMILY_RECIPE("가족 레시피나 팁"),
+    GUIDE("생활 가이드"),
+    GUIDE_ITEM("생활 가이드 항목"),
 }
 
-/** 말로 시킬 수 있는 일. [target]이 null이면 앞에서 한 일이나 물어본 일에 대한 명령이다. */
+/**
+ * 말로 시킬 수 있는 일. [target]이 null이면 앞에서 한 일이나 물어본 일에 대한 명령이다.
+ * 공개하거나 가족과 나눈 글은 검토, 승인, 다른 사람의 저장이 돌아오지 않아 고치기와 지우기를 되돌리지 않는다([undoable]).
+ */
 enum class ActionKind(
     val target: ActionTargetType? = null,
+    val undoable: Boolean = true,
 ) {
     ADD_EVENT(ActionTargetType.EVENT),
     UPDATE_EVENT(ActionTargetType.EVENT),
@@ -30,10 +39,23 @@ enum class ActionKind(
     DELETE_SHOPPING(ActionTargetType.SHOPPING),
     ADD_PANTRY(ActionTargetType.PANTRY),
     DELETE_PANTRY(ActionTargetType.PANTRY),
+    ADD_TIP(ActionTargetType.TIP),
+    UPDATE_TIP(ActionTargetType.TIP, undoable = false),
+    DELETE_TIP(ActionTargetType.TIP, undoable = false),
+    SAVE_TIP(ActionTargetType.TIP),
+    UNSAVE_TIP(ActionTargetType.TIP),
+    ADD_FAMILY_RECIPE(ActionTargetType.FAMILY_RECIPE),
+    UPDATE_FAMILY_RECIPE(ActionTargetType.FAMILY_RECIPE, undoable = false),
+    DELETE_FAMILY_RECIPE(ActionTargetType.FAMILY_RECIPE, undoable = false),
+    ADD_GUIDE(ActionTargetType.GUIDE),
+    DELETE_GUIDE(ActionTargetType.GUIDE),
+    CHECK_GUIDE_ITEM(ActionTargetType.GUIDE_ITEM),
     CONFIRM,
     CANCEL,
     UNDO,
     ;
+
+    fun isAdd(): Boolean = name.startsWith("ADD_")
 
     fun isDelete(): Boolean = name.startsWith("DELETE_")
 }
@@ -66,6 +88,12 @@ data class ActionCommand(
     val quantity: String? = null,
     @Schema(description = "ADD_TASK에서 며칠마다 반복할지입니다. 없으면 한 번만 할 일입니다.", example = "7")
     val repeatDays: Int? = null,
+    @Schema(description = "노하우나 가족 팁의 본문입니다. CHECK_GUIDE_ITEM에서는 체크할 항목입니다.")
+    val body: String? = null,
+    @Schema(description = "가족 레시피의 재료입니다.")
+    val ingredients: List<FamilyRecipeIngredientDto>? = null,
+    @Schema(description = "가족 레시피의 조리 단계를 순서대로 담습니다.")
+    val steps: List<String>? = null,
     @Schema(description = "여러 개를 뜻하면 true입니다.")
     val all: Boolean? = null,
 )

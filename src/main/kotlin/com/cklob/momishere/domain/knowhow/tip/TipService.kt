@@ -15,6 +15,12 @@ interface TipService {
     /** 게시 상태가 아니면 404다. */
     fun get(tipId: Long): TipResDto
 
+    /** 게시 상태인 팁 중 제목에 [title]이 들어 있는 것. 공백과 대소문자 차이는 무시한다. 제목이 짧은(말한 것과 가까운) 순서로 50개까지다. */
+    fun findPublicByTitle(title: String): List<TipResDto>
+
+    /** 게시 상태가 아니면 null이다. */
+    fun findPublicTip(tipId: Long): TipResDto?
+
     fun querySaved(command: QuerySavedTipCommand): Page<TipResDto>
 
     /** 내가 작성한 팁을 검토 상태와 무관하게 최신순으로 돌려준다. */

@@ -85,6 +85,15 @@ class TipServiceImplTest {
     }
 
     @Test
+    fun `제목으로 찾을 때 공백을 빼고 특수 문자는 글자 그대로 찾는다`() {
+        val tip = Tip(memberId = 2L, title = "면 100% 빨래", body = "본문", source = null, id = 20L)
+        given(tipRepository.findAllByTitle(TipReviewStatus.PUBLISHED, "%면100\\%%", PageRequest.of(0, 50))).willReturn(listOf(tip))
+
+        assertEquals(listOf(20L), service.findPublicByTitle("면 100%").map { it.id })
+        assertEquals(emptyList(), service.findPublicByTitle(" "))
+    }
+
+    @Test
     fun `내가 쓴 팁이 없으면 저장 횟수 집계 쿼리를 호출하지 않는다`() {
         val pageable = PageRequest.of(0, 20)
         given(tipRepository.findByMemberIdOrderByIdDesc(1L, pageable)).willReturn(PageImpl(emptyList(), pageable, 0))

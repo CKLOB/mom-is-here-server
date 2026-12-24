@@ -64,18 +64,20 @@ class AiActionServiceTest {
     private val service = service(enabled = true)
     private var requests = 0
 
-    private fun service(enabled: Boolean) =
-        AiActionService(
+    private fun service(enabled: Boolean): AiActionService {
+        val validator = Validation.buildDefaultValidatorFactory().validator
+        val events = EventActions(calendar, validator, clock)
+        val tasks = TaskActions(routines, validator, clock)
+        return AiActionService(
             actionRepository = actions,
             requestRepository = FakeRequests(),
-            calendarService = calendar,
-            routineService = routines,
-            shoppingService = shopping,
-            validator = Validation.buildDefaultValidatorFactory().validator,
+            handlers = listOf(events, tasks, ShoppingActions(shopping, validator), PantryActions(shopping, validator)),
+            eventOrTaskPicker = EventOrTaskPicker(events, tasks, clock),
             transactionTemplate = TransactionTemplate(InMemoryTransactionManager()),
             properties = AiActionProperties(enabled = enabled),
             clock = clock,
         )
+    }
 
     /** 말 한마디. 요청마다 시각이 조금씩 흐른다. */
     private fun say(
@@ -1151,7 +1153,7 @@ private class FakeShopping(
     }
 }
 
-private class FakeActions(
+class FakeActions(
     base: AiActionRepository = mock(AiActionRepository::class.java),
 ) : AiActionRepository by base {
     val rows = mutableListOf<AiAction>()
@@ -1181,6 +1183,16 @@ private class FakeActions(
         ids: Collection<Long>,
     ) = rows.filter { it.memberId == memberId && it.id in ids }
 
+    override fun findAllUnfinishedGuides(limit: Int) =
+        rows.filter {
+            it.kind == ActionKind.ADD_GUIDE &&
+                it.state == AiActionState.DONE &&
+                it.detail
+                    ?.steps
+                    ?.single()
+                    ?.after == null
+        }
+
     override fun findFirstByMemberIdAndExecutedAtLessThanOrderByExecutedAtDesc(
         memberId: Long,
         before: Instant,
@@ -1192,7 +1204,7 @@ private class FakeActions(
     ) = rows.filter { it.memberId == memberId && it.executedAt == executedAt }.sortedByDescending { it.id }
 }
 
-private class FakeRequests(
+class FakeRequests(
     base: AiActionRequestRepository = mock(AiActionRequestRepository::class.java),
 ) : AiActionRequestRepository by base {
     private val rows = mutableListOf<AiActionRequest>()

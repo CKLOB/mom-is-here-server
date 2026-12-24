@@ -28,6 +28,9 @@ private const val MAX_RECIPE_INGREDIENT = 100
 private const val MAX_RECIPE_STEPS = 15
 private const val MAX_RECIPE_STEP = 200
 
+/** 쓸 수 있는지 다시 확인할 수 없는 다른 사람의 글을 근거로 남기는 값. 없는 글의 ID라 그 답변과 통화 요약은 AI에 다시 보내지 않는다. */
+const val UNTRACKED_FAMILY_ITEM_ID = 0L
+
 // 레시피 이름은 이만큼 겹치거나 통째로 겹쳐야 한다. "김치 국물"이 "김치찌개"를 부르지 않게 한다.
 private const val MIN_RECIPE_MATCH = 3
 
@@ -60,10 +63,10 @@ private val RECIPE_COMMON =
  *
  * ponytail: 낱말 규칙이라 "그날 뭐 했더라"처럼 돌려 물으면 놓친다. 그러면 AI가 모르겠다고 답한다. 자주 놓치면 낱말을 더한다.
  */
-class LifeQuestion(
-    question: String,
-    previousQuestion: String?,
-    today: LocalDate,
+data class LifeQuestion(
+    private val question: String,
+    private val previousQuestion: String?,
+    private val today: LocalDate,
 ) {
     /** 이름을 맞출 글. "그거 언제 샀지?"처럼 가리키는 말이 있을 때만 앞 질문을 붙인다. */
     val text: String = if (previousQuestion != null && question.contains(FOLLOW_UP)) "$previousQuestion $question" else question
@@ -323,4 +326,4 @@ fun FamilyRecipeResDto.toLifeRecipe(): LifeRecipe? {
 }
 
 /** 하나도 찾지 않았으면 null이다. */
-fun LifeLookup.orNullIfUnused(): LifeLookup? = takeIf { listOf(events, purchases, completions, recipes).any { it != null } }
+fun LifeLookup.orNullIfUnused(): LifeLookup? = takeIf { listOf(events, purchases, completions, recipes, records).any { it != null } }

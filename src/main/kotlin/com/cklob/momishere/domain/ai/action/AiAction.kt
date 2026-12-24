@@ -1,6 +1,8 @@
 package com.cklob.momishere.domain.ai.action
 
 import com.cklob.momishere.domain.calendar.CalendarEventResDto
+import com.cklob.momishere.domain.knowhow.family.FamilyRecipeResDto
+import com.cklob.momishere.domain.knowhow.guide.GuideResDto
 import com.cklob.momishere.domain.routine.RoutineResDto
 import com.cklob.momishere.domain.shopping.OwnedItemResDto
 import com.cklob.momishere.domain.shopping.ShoppingItemResDto
@@ -26,15 +28,36 @@ enum class AiActionState {
     CANCELED,
 }
 
-/** 명령이 바꾸는 것 하나의 값. 넷 중 하나만 있다. */
+/** 노하우 하나. 저장하거나 저장을 취소할 때는 다른 사람의 글이라 본문을 남기지 않고 저장했는지([saved])만 본다. */
+data class ActionTip(
+    val id: Long,
+    val title: String,
+    val body: String? = null,
+    val source: String? = null,
+    val saved: Boolean? = null,
+)
+
+data class ActionGuideItem(
+    val guideId: Long,
+    val guideTitle: String,
+    val itemId: Long,
+    val content: String,
+    val checked: Boolean,
+)
+
+/** 명령이 바꾸는 것 하나의 값. 하나만 있다. */
 data class ActionTarget(
     val event: CalendarEventResDto? = null,
     val task: RoutineResDto? = null,
     val shopping: ShoppingItemResDto? = null,
     val pantry: OwnedItemResDto? = null,
+    val tip: ActionTip? = null,
+    val familyRecipe: FamilyRecipeResDto? = null,
+    val guide: GuideResDto? = null,
+    val guideItem: ActionGuideItem? = null,
 )
 
-/** 대상 하나의 바꾸기 전과 바꾼 뒤. 새로 만들었으면 [before]가, 지웠거나 아직 하지 않았으면 [after]가 null이다. */
+/** 대상 하나의 바꾸기 전과 바꾼 뒤. 새로 만들면 [before]가, 지웠거나 아직 하지 않았으면 [after]가 null이다. 만드는 중인 가이드는 둘 다 null이다. */
 data class ActionStep(
     val before: ActionTarget? = null,
     val after: ActionTarget? = null,
@@ -43,6 +66,8 @@ data class ActionStep(
 data class ActionDetail(
     val command: ActionCommand,
     val steps: List<ActionStep>,
+    /** 남에게 보이는 일이면 누가 볼 수 있는지 적은 글. 물어볼 때와 달라지면 하지 않는다. */
+    val audience: String? = null,
 )
 
 /** 실행했거나 확인을 기다리는 명령 하나. 되돌리는 데 쓰고 24시간 뒤 지운다 (docs/spec/ai-action.md). */
