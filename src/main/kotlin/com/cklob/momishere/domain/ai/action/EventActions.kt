@@ -16,6 +16,12 @@ import java.time.LocalTime
 
 private val DEFAULT_EVENT_LENGTH: Duration = Duration.ofHours(1)
 
+/** 날짜 없이 다 했다고 하면 오늘과 지난 며칠까지의 일정만 본다. */
+private const val COMPLETABLE_DAYS = 3L
+
+/** 먼저 시작해 이어지는 여러 날 일정을 이만큼 앞에서부터 찾는다. */
+private const val LONGEST_EVENT_DAYS = 31L
+
 private const val CALENDAR_BLOCKED = "캘린더 연동과 동의가 있어야 일정을 찾아 바꿀 수 있어요."
 private const val DEVICE_BLOCKED = "휴대폰 캘린더에서 온 일정은 여기서 바꿔도 다음 동기화에 되돌아가요. 휴대폰 캘린더에서 바꿔 주세요."
 
@@ -34,8 +40,11 @@ class EventActions(
         kind: ActionKind,
         command: ParsedCommand,
     ): List<ActionTarget> {
-        val events = findEvents(memberId, command) ?: throw ActionStop(ActionStatus.NOT_ALLOWED, CALENDAR_BLOCKED)
-        return if (command.title == null) events else matchByTitle(command.title, events) { it.name() }
+        val completes = kind == ActionKind.COMPLETE_EVENT
+        val events =
+            (if (completes) findCompletable(memberId, command) else findEvents(memberId, command))
+                ?: throw ActionStop(ActionStatus.NOT_ALLOWED, CALENDAR_BLOCKED)
+        return if (completes || command.title == null) events else matchByTitle(command.title, events) { it.name() }
     }
 
     /** 말한 날, 말하지 않았으면 오늘부터 1년 안에 시작하는 일정. 캘린더 연동이나 동의가 없으면 null이다. */
@@ -51,6 +60,31 @@ class EventActions(
             ?.map { it.toTarget() }
     }
 
+    /**
+     * 다 했다는 말에 맞는 일정. 앞날의 일정과 이미 완료한 일정은 보지 않는다. 캘린더 연동이나 동의가 없으면 null이다.
+     * 날짜를 말했으면 그날 걸친 것만 본다. 말하지 않았으면 오늘과 지난 [COMPLETABLE_DAYS]일에 걸친 것이고, 여럿이면 오늘 것을 먼저 고른다.
+     */
+    fun findCompletable(
+        memberId: Long,
+        command: ParsedCommand,
+    ): List<ActionTarget>? {
+        val today = clock.nowMillis().toKstDate()
+        val day = command.date ?: today
+        if (day > today) return emptyList()
+        val since = instantAt(command.date ?: today.minusDays(COMPLETABLE_DAYS), LocalTime.MIDNIGHT)
+        val events =
+            calendarService.findEvents(
+                memberId,
+                instantAt(day.minusDays(LONGEST_EVENT_DAYS), LocalTime.MIDNIGHT),
+                instantAt(day.plusDays(1), LocalTime.MIDNIGHT),
+            ) ?: return null
+        val named = matchByTitle(command.requireTitle(), events.filter { it.completedAt == null && it.reaches(since) }) { it.title }
+        val found = if (command.all) named else named.filter { it.reaches(instantAt(day, LocalTime.MIDNIGHT)) }.ifEmpty { named }
+        return found.map { it.toTarget() }
+    }
+
+    private fun CalendarEventResDto.reaches(from: Instant): Boolean = startAt >= from || endAt > from
+
     override fun findCurrent(
         memberId: Long,
         target: ActionTarget,
@@ -63,6 +97,10 @@ class EventActions(
         target: ActionTarget?,
     ): () -> ActionStep {
         val event = target?.event ?: return prepareAdd(memberId, command)
+        // 완료는 일정의 내용을 바꾸지 않고 동기화해도 남으므로 휴대폰 일정도 된다.
+        if (kind == ActionKind.COMPLETE_EVENT) {
+            return { ActionStep(target, calendarService.changeCompletion(memberId, event.id, clock.nowMillis()).toTarget()) }
+        }
         if (event.externalId != null) throw ActionStop(ActionStatus.NOT_ALLOWED, DEVICE_BLOCKED)
         if (kind.isDelete()) {
             return {
@@ -119,21 +157,29 @@ class EventActions(
         val after = step.after?.event
         if (before == null) {
             calendarService.deleteEvent(memberId, requireNotNull(after).id)
-        } else if (after == null) {
-            val reqDto =
-                CreateCalendarEventReqDto(
-                    title = before.title,
-                    startAt = before.startAt,
-                    endAt = before.endAt,
-                    allDay = before.allDay,
-                    location = before.location,
-                )
-            calendarService.addEvent(memberId, reqDto)
-        } else {
-            val reqDto = UpdateCalendarEventReqDto(before.title, before.startAt, before.endAt, before.allDay, before.location)
-            calendarService.updateEvent(memberId, after.id, reqDto)
+            return
         }
+        val restored =
+            when (after) {
+                // 완료만 한 것이다. 휴대폰 일정은 내용을 고칠 수 없다.
+                before -> after
+                null -> calendarService.addEvent(memberId, toCreate(before))
+                else -> {
+                    val reqDto = UpdateCalendarEventReqDto(before.title, before.startAt, before.endAt, before.allDay, before.location)
+                    calendarService.updateEvent(memberId, after.id, reqDto)
+                }
+            }
+        calendarService.changeCompletion(memberId, restored.id, step.before.eventCompletedAt)
     }
+
+    private fun toCreate(event: CalendarEventResDto) =
+        CreateCalendarEventReqDto(
+            title = event.title,
+            startAt = event.startAt,
+            endAt = event.endAt,
+            allDay = event.allDay,
+            location = event.location,
+        )
 
     override fun blockedReason(memberId: Long) = CALENDAR_BLOCKED.takeUnless { calendarService.isIntegrated(memberId) }
 
