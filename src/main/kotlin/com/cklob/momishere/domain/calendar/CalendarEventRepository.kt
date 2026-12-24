@@ -23,8 +23,9 @@ interface CalendarEventRepository : JpaRepository<CalendarEvent, Long> {
         sources: Collection<CalendarEventSource>,
     ): List<CalendarEvent>
 
-    fun findAllByMemberIdAndStartAtGreaterThanEqualAndStartAtLessThanOrderByStartAtAsc(
+    fun findAllByMemberIdAndSourceInAndStartAtGreaterThanEqualAndStartAtLessThanOrderByStartAtAsc(
         memberId: Long,
+        sources: Collection<CalendarEventSource>,
         startAtFrom: Instant,
         startAtToExclusive: Instant,
     ): List<CalendarEvent>
@@ -63,8 +64,9 @@ interface CalendarEventRepository : JpaRepository<CalendarEvent, Long> {
     @Query("SELECT e FROM CalendarEvent e WHERE e.id = :id")
     fun lockById(id: Long): CalendarEvent?
 
-    fun findTop50ByMemberIdAndEndAtAfterAndStartAtBeforeOrderByStartAtAsc(
+    fun findTop50ByMemberIdAndSourceInAndEndAtAfterAndStartAtBeforeOrderByStartAtAsc(
         memberId: Long,
+        sources: Collection<CalendarEventSource>,
         endAtAfter: Instant,
         startAtBefore: Instant,
     ): List<CalendarEvent>

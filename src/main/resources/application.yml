@@ -80,6 +80,9 @@ ai:
   records:
     # 채팅과 통화에서 노하우, 고정 지출, 소식 같은 앱의 기록을 말로 묻는다 (ADR 0028). 개인정보 안내에 AI로 보내는 기록을 적은 뒤 켠다.
     enabled: ${AI_RECORDS_ENABLED:false}
+  manual-events:
+    # 캘린더를 연동하지 않은 회원의 직접 적은 일정도 채팅, 통화, 브리핑에 쓴다 (ADR 0034). 개인정보 안내의 "캘린더 연동에 동의한 경우만"을 고친 뒤 켠다.
+    enabled: ${AI_MANUAL_EVENTS_ENABLED:false}
   web-search:
     # 채팅과 통화에서 웹을 찾아 답한다 (ADR 0033). 개인정보 안내에 찾을 말이 밖으로 나간다는 것을 적은 뒤 켠다.
     enabled: ${AI_WEB_SEARCH_ENABLED:false}

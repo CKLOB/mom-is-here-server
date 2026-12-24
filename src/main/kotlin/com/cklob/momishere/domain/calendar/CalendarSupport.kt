@@ -4,6 +4,7 @@ import com.cklob.momishere.domain.auth.MemberLanguage
 import com.cklob.momishere.domain.pattern.nextDueAt
 import com.cklob.momishere.domain.routine.RoutineResDto
 import com.cklob.momishere.global.exception.ExpectedException
+import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.http.HttpStatus
 import java.time.Instant
 import java.time.LocalDate
@@ -16,6 +17,12 @@ import java.time.temporal.ChronoUnit
 
 /** 월간 캘린더 조회 허용 범위(현재 월 기준 전후 개월 수). */
 const val CALENDAR_MONTH_RANGE_LIMIT = 12L
+
+/** 연동하지 않은 회원의 직접 적은 일정도 AI에 쓰는 설정. 개인정보 안내에 연동하지 않아도 나간다고 적은 뒤에 켠다. */
+@ConfigurationProperties(prefix = "ai.manual-events")
+data class AiManualEventsProperties(
+    val enabled: Boolean = false,
+)
 
 /** 연동을 켰고 동의도 있어야 실제로 캘린더 데이터를 쓴다. 둘 중 하나라도 아니면 수동 설정으로 대체한다. */
 fun isCalendarIntegrated(

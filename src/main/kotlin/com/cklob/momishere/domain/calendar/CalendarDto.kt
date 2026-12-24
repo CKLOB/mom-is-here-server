@@ -90,7 +90,8 @@ data class TodayResDto(
 )
 
 data class UpcomingEventsResDto(
-    val calendarIntegrated: Boolean,
+    /** AI에 알릴 연동 여부. false면 AI가 일정을 볼 수 없다고 답한다. 연동하지 않았어도 직접 적은 일정을 쓰면 null이다. */
+    val calendarIntegrated: Boolean?,
     val events: List<CalendarEventResDto>,
 )
 

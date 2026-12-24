@@ -5,7 +5,6 @@ import com.cklob.momishere.domain.ai.GetAiStyleReqDto
 import com.cklob.momishere.domain.auth.MemberService
 import com.cklob.momishere.domain.calendar.CalendarEventResDto
 import com.cklob.momishere.domain.calendar.CalendarService
-import com.cklob.momishere.domain.calendar.TodayResDto
 import com.cklob.momishere.domain.calendar.WeatherForecast
 import com.cklob.momishere.domain.routine.RoutineResDto
 import com.cklob.momishere.domain.routine.RoutineService
@@ -121,7 +120,7 @@ class BriefingServiceImpl(
                 record = briefingSummaryRepository.save(draft.record)
                 saved = briefingItemRepository.saveAll(draft.items)
             }
-            val source = loadSource(memberId, today, calendarService.getTodayEvents(memberId))
+            val source = loadSource(memberId, today, calendarService.getTodayEvents(memberId).orEmpty())
             val items = syncItems(memberId, saved, source).sortedWith(compareBy({ it.priority }, { it.id }))
             TodayBriefing(items = items, record = record, source = source)
         }
@@ -178,13 +177,14 @@ class BriefingServiceImpl(
         today: LocalDate,
     ): BriefingDraft? {
         val snapshot = calendarService.getToday(memberId)
-        // 연동하지 않은 회원의 오늘 일정에는 직접 적은 일정이 들어 있다. AI에는 연동과 동의가 있을 때만 보낸다.
-        val source = loadSource(memberId, today, if (snapshot.calendarIntegrated) snapshot.events else emptyList())
+        // snapshot의 일정은 회원에게 보여 줄 것이라 AI에 보내면 안 되는 것도 있다. 날씨를 기다린 뒤에 읽어 그사이 철회한 동의를 따른다.
+        val aiEvents = calendarService.getTodayEvents(memberId)
+        val source = loadSource(memberId, today, aiEvents.orEmpty())
         if (source.dueRoutines.isEmpty() && source.events.isEmpty() && snapshot.weather == null) return null
 
         // AI 서비스가 실패하거나 항목이 없으면 규칙 결과를 쓴다. 정해진 시각의 브리핑이 빠지면 안 된다 (ADR 0015 §3).
         // 규칙 결과의 루틴·일정 항목은 저장할 때 syncItems가 채운다. AI가 일정 자체를 항목으로 주지 않아도 빠지지 않는다.
-        val response = callAi(memberId, source, snapshot)
+        val response = callAi(memberId, source, snapshot.weather, canSeeEvents = aiEvents != null)
         val aiItems = response?.let { toItems(memberId, it, source) }.orEmpty()
         return BriefingDraft(
             items = aiItems.ifEmpty { listOfNotNull(snapshot.weather?.let { weatherItem(memberId, it, source) }) },
@@ -220,7 +220,8 @@ class BriefingServiceImpl(
     private fun callAi(
         memberId: Long,
         source: BriefingSource,
-        snapshot: TodayResDto,
+        weather: WeatherForecast?,
+        canSeeEvents: Boolean,
     ): BriefingResponse? {
         val zone = source.zone
         val request =
@@ -228,7 +229,7 @@ class BriefingServiceImpl(
                 date = source.today,
                 style = source.style.toBriefingStyle(),
                 events =
-                    if (snapshot.calendarIntegrated) {
+                    if (canSeeEvents) {
                         source.events.map {
                             CalendarEvent(
                                 title = it.title,
@@ -239,7 +240,7 @@ class BriefingServiceImpl(
                     } else {
                         null
                     },
-                weather = snapshot.weather?.toAiWeather(),
+                weather = weather?.toAiWeather(),
                 tasks = source.dueRoutines.map { PendingTask(taskType = it.name, nextDueOn = it.nextDueAt?.atZone(zone)?.toLocalDate()) },
             )
         return try {

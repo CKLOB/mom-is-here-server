@@ -72,7 +72,7 @@ class WakeUpProposalService(
         val day = now.toKstDate().plusDays(1)
         val dedupKey = "WAKE_UP:$day"
         if (!notificationService.canSendWakeUpProposal(memberId, dedupKey, now)) return
-        // 연동이나 동의가 없으면 null이다.
+        // AI에 쓸 수 있는 일정이 없는 회원이면 null이다.
         val event =
             calendarService
                 .findEvents(memberId, day.atStartOfDay(KST).toInstant(), day.plusDays(1).atStartOfDay(KST).toInstant())
@@ -231,9 +231,11 @@ class WakeUpProposalService(
             proposal.wakeAt > now() &&
             aiActionService.isDeviceEnabled() &&
             notificationService.getSetting(memberId).wakeUpProposalEnabled &&
-            calendarService.isIntegrated(memberId) &&
             calendarService.findEvent(memberId, proposal.eventId)?.let {
-                needsWakeUp(it) && it.title == proposal.eventTitle && it.startAt == proposal.eventStartAt
+                calendarService.canUseForAi(memberId, it.source) &&
+                    needsWakeUp(it) &&
+                    it.title == proposal.eventTitle &&
+                    it.startAt == proposal.eventStartAt
             } == true &&
             findAlarm(memberId, proposal.eventStartAt) == null
     }

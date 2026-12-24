@@ -614,11 +614,11 @@ class AiActionService(
         return "$names$label${subjectParticle(label)}"
     }
 
-    /** 이미 있던 것을 다루는 일은 연동과 동의가 있을 때만 한다. */
+    /** 이미 있던 것은 지금도 AI에 쓸 수 있을 때만 다룬다. */
     private fun blockedReason(
         action: AiAction,
         before: List<ActionTarget>,
-    ): String? = if (before.isEmpty()) null else handlerOf(action.kind).blockedReason(action.memberId)
+    ): String? = if (before.isEmpty()) null else handlerOf(action.kind).blockedReason(action.memberId, before)
 
     private fun text() = ActionText(now().toKstDate())
 

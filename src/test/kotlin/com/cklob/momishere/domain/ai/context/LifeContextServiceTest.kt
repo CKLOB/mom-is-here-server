@@ -6,6 +6,7 @@ import com.cklob.momishere.domain.ai.context.RecordTopic.BILL
 import com.cklob.momishere.domain.ai.context.RecordTopic.RECEIVED_POST
 import com.cklob.momishere.domain.ai.memory.MemoryService
 import com.cklob.momishere.domain.calendar.CalendarEventResDto
+import com.cklob.momishere.domain.calendar.CalendarEventSource
 import com.cklob.momishere.domain.calendar.CalendarService
 import com.cklob.momishere.domain.calendar.UpcomingEventsResDto
 import com.cklob.momishere.domain.calendar.WeatherForecast
@@ -130,6 +131,23 @@ class LifeContextServiceTest {
         // 근거를 확인하지 못하면 요약 없이 대화한다.
         given(callMemoService.findRecent(2L, null)).willThrow(IllegalStateException("down"))
         assertNull(service.build(2L, null).recentCalls)
+    }
+
+    @Test
+    fun `연동하지 않아도 직접 적은 일정을 쓰면 일정을 넣고 연동이 꺼졌다고 알리지 않는다`() {
+        val event = CalendarEventResDto(id = 1L, title = "치과", startAt = now, endAt = now, source = CalendarEventSource.MANUAL)
+        given(calendarService.getUpcomingEvents(1L, UPCOMING_DAYS))
+            .willReturn(UpcomingEventsResDto(null, listOf(event)), UpcomingEventsResDto(null, emptyList()))
+
+        val life = service.build(1L, null)
+        assertNull(life.calendarConnected)
+        assertEquals(listOf("치과"), life.events?.map { it.title })
+        assertTrue(life.isPersonal())
+
+        // 적은 일정이 없으면 볼 수 없는 것이 아니라 없는 것이다.
+        val empty = service.build(1L, null)
+        assertNull(empty.calendarConnected)
+        assertEquals(emptyList(), empty.events)
     }
 
     @Test

@@ -14,6 +14,7 @@ import com.cklob.momishere.global.currentTxState
 import com.cklob.momishere.global.exception.ExpectedException
 import com.cklob.momishere.global.transactionalProxy
 import org.mockito.ArgumentMatchers.any
+import org.mockito.ArgumentMatchers.anyCollection
 import org.mockito.ArgumentMatchers.anyLong
 import org.mockito.ArgumentMatchers.anyString
 import org.mockito.BDDMockito.given
@@ -55,7 +56,9 @@ class CalendarServiceImplTest {
             zone,
         )
 
-    private val service =
+    private val service = service(manualEvents = false)
+
+    private fun service(manualEvents: Boolean) =
         CalendarServiceImpl(
             calendarSyncSettingRepository = settingRepository,
             calendarEventRepository = eventRepository,
@@ -63,8 +66,116 @@ class CalendarServiceImplTest {
             weatherProvider = weatherProvider,
             routineService = routineService,
             memberService = memberService,
+            manualEventsProperties = AiManualEventsProperties(manualEvents),
             clock = fixedClock,
         )
+
+    /** AI가 쓰는 모든 조회에서 [memberId]에게 나온 일정의 ID. 조회할 수 없으면 null이다. */
+    private fun idsForAi(
+        service: CalendarService,
+        memberId: Long = 1L,
+    ): List<List<Long>?> {
+        val from = LocalDate.of(2026, 12, 18).atStartOfDay(zone).toInstant()
+        return listOf(
+            service.getTodayEvents(memberId),
+            service.findEvents(memberId, from, from.plusSeconds(86_400)),
+            service.getUpcomingEvents(memberId, 7L).let { res -> res.events.takeIf { res.calendarIntegrated != false } },
+        ).map { events -> events?.map { it.id } }
+    }
+
+    /** 회원 1의 오늘 일정: 7은 직접 적은 것, 8은 휴대폰에서 온 것, 9는 출처를 모르는 옛 일정이다. */
+    private fun stubEventsOfAllSources() {
+        val start = Instant.parse("2026-12-18T01:00:00Z")
+        val events =
+            listOf(
+                manualEvent(7L, start),
+                CalendarEvent(id = 8L, memberId = 1L, title = "회의", startAt = start, endAt = start, externalId = "ios-1"),
+                CalendarEvent(id = 9L, memberId = 1L, title = "옛 일정", startAt = start, endAt = start),
+            )
+
+        fun find(
+            memberId: Long,
+            sources: Collection<CalendarEventSource>,
+        ) = events.filter { it.memberId == memberId && it.source in sources }
+
+        given(eventRepository.findOverlapping(anyLong(), anyInstant(), anyInstant(), anySources()))
+            .willAnswer { find(it.getArgument(0), it.getArgument(3)) }
+        given(
+            eventRepository.findAllByMemberIdAndSourceInAndStartAtGreaterThanEqualAndStartAtLessThanOrderByStartAtAsc(
+                anyLong(),
+                anySources(),
+                anyInstant(),
+                anyInstant(),
+            ),
+        ).willAnswer { find(it.getArgument(0), it.getArgument(1)) }
+        given(
+            eventRepository.findTop50ByMemberIdAndSourceInAndEndAtAfterAndStartAtBeforeOrderByStartAtAsc(
+                anyLong(),
+                anySources(),
+                anyInstant(),
+                anyInstant(),
+            ),
+        ).willAnswer { find(it.getArgument(0), it.getArgument(1)) }
+    }
+
+    private fun anyInstant(): Instant = any(Instant::class.java) ?: Instant.EPOCH
+
+    private fun anySources(): Collection<CalendarEventSource> = anyCollection()
+
+    private fun stubIntegration(
+        enabled: Boolean,
+        agreed: Boolean,
+    ) {
+        given(settingRepository.findByMemberId(1L)).willReturn(CalendarSyncSetting(memberId = 1L, enabled = enabled))
+        given(consentService.isAgreed(1L, ConsentType.CALENDAR_INTEGRATION)).willReturn(agreed)
+    }
+
+    @Test
+    fun `직접 적은 일정을 AI에 써도 휴대폰 일정과 출처를 모르는 옛 일정은 연동과 동의가 모두 있어야 나온다`() {
+        val service = service(manualEvents = true)
+        stubEventsOfAllSources()
+
+        listOf(false to false, false to true, true to false).forEach { (enabled, agreed) ->
+            stubIntegration(enabled, agreed)
+            assertEquals(List(3) { listOf(7L) }, idsForAi(service), "enabled=$enabled agreed=$agreed")
+            assertFalse(service.canUseForAi(1L, CalendarEventSource.DEVICE))
+            assertTrue(service.canUseForAi(1L, CalendarEventSource.MANUAL))
+            assertEquals(List(3) { emptyList() }, idsForAi(service, memberId = 2L))
+        }
+        stubIntegration(enabled = true, agreed = true)
+        assertEquals(List(3) { listOf(7L, 8L, 9L) }, idsForAi(service))
+        assertTrue(CalendarEventSource.entries.all { service.canUseForAi(1L, it) })
+    }
+
+    @Test
+    fun `설정이 꺼져 있으면 연동이나 동의가 없는 회원의 일정은 직접 적은 것도 AI가 보지 못한다`() {
+        stubEventsOfAllSources()
+
+        listOf(false to false, false to true, true to false).forEach { (enabled, agreed) ->
+            stubIntegration(enabled, agreed)
+            assertEquals(listOf(null, null, null), idsForAi(service), "enabled=$enabled agreed=$agreed")
+            assertEquals(UpcomingEventsResDto(calendarIntegrated = false, events = emptyList()), service.getUpcomingEvents(1L, 7L))
+            assertTrue(CalendarEventSource.entries.none { service.canUseForAi(1L, it) })
+        }
+        stubIntegration(enabled = true, agreed = true)
+        assertEquals(List(3) { listOf(7L, 8L, 9L) }, idsForAi(service))
+        assertEquals(true, service.getUpcomingEvents(1L, 7L).calendarIntegrated)
+    }
+
+    @Test
+    fun `직접 적은 일정을 AI에 써도 앱에는 연동하지 않았다고 알리고 AI에는 연동 여부를 알리지 않는다`() {
+        val service = service(manualEvents = true)
+        stubEventsOfAllSources()
+        stubIntegration(enabled = true, agreed = false)
+
+        assertNull(service.getUpcomingEvents(1L, 7L).calendarIntegrated)
+        assertFalse(service.isIntegrated(1L))
+        assertFalse(service.getToday(1L).calendarIntegrated)
+        assertNull(service.findEventStartTimes(1L, Instant.EPOCH, Instant.EPOCH))
+
+        stubIntegration(enabled = true, agreed = true)
+        assertEquals(true, service.getUpcomingEvents(1L, 7L).calendarIntegrated)
+    }
 
     @Test
     fun `가까운 일정은 오늘 0시부터 찾고 연동이나 동의가 없으면 조회하지 않는다`() {
@@ -73,8 +184,9 @@ class CalendarServiceImplTest {
         given(settingRepository.findByMemberId(1L)).willReturn(CalendarSyncSetting(memberId = 1L, enabled = true))
         given(consentService.isAgreed(1L, ConsentType.CALENDAR_INTEGRATION)).willReturn(true, false)
         given(
-            eventRepository.findTop50ByMemberIdAndEndAtAfterAndStartAtBeforeOrderByStartAtAsc(
+            eventRepository.findTop50ByMemberIdAndSourceInAndEndAtAfterAndStartAtBeforeOrderByStartAtAsc(
                 1L,
+                CalendarEventSource.entries,
                 today.toInstant(),
                 today.plusDays(7).toInstant(),
             ),
@@ -82,7 +194,7 @@ class CalendarServiceImplTest {
 
         assertEquals(listOf("치과"), service.getUpcomingEvents(1L, 7L).events.map { it.title })
         assertEquals(UpcomingEventsResDto(calendarIntegrated = false, events = emptyList()), service.getUpcomingEvents(1L, 7L))
-        assertFalse(service.getUpcomingEvents(2L, 7L).calendarIntegrated)
+        assertEquals(false, service.getUpcomingEvents(2L, 7L).calendarIntegrated)
     }
 
     @Test
@@ -116,13 +228,24 @@ class CalendarServiceImplTest {
         val event = CalendarEvent(memberId = 1L, title = "치과", startAt = from, endAt = from, id = 3L)
         given(settingRepository.findByMemberId(1L)).willReturn(CalendarSyncSetting(memberId = 1L, enabled = true))
         given(consentService.isAgreed(1L, ConsentType.CALENDAR_INTEGRATION)).willReturn(true, false)
-        given(eventRepository.findAllByMemberIdAndStartAtGreaterThanEqualAndStartAtLessThanOrderByStartAtAsc(1L, from, to))
-            .willReturn(listOf(event))
+        given(
+            eventRepository.findAllByMemberIdAndSourceInAndStartAtGreaterThanEqualAndStartAtLessThanOrderByStartAtAsc(
+                1L,
+                CalendarEventSource.entries,
+                from,
+                to,
+            ),
+        ).willReturn(listOf(event))
 
         assertEquals(listOf("치과"), service.findEvents(1L, from, to)?.map { it.title })
         assertNull(service.findEvents(1L, from, to))
         assertNull(service.findEvents(2L, from, to))
-        verify(eventRepository).findAllByMemberIdAndStartAtGreaterThanEqualAndStartAtLessThanOrderByStartAtAsc(1L, from, to)
+        verify(eventRepository).findAllByMemberIdAndSourceInAndStartAtGreaterThanEqualAndStartAtLessThanOrderByStartAtAsc(
+            1L,
+            CalendarEventSource.entries,
+            from,
+            to,
+        )
     }
 
     @Test
@@ -504,7 +627,7 @@ class CalendarServiceImplTest {
 
         assertFalse(today.calendarIntegrated)
         assertEquals(listOf(7L), today.events.map { it.id })
-        assertEquals(emptyList(), service.getTodayEvents(1L))
+        assertNull(service.getTodayEvents(1L))
         assertEquals(emptyList(), service.getUpcomingEvents(1L, 7L).events)
         assertNull(service.findEvents(1L, start, end))
     }
@@ -671,10 +794,10 @@ class CalendarServiceImplTest {
             .willReturn(listOf(CalendarEvent(id = 10L, memberId = 1L, title = "치과", startAt = start, endAt = end)))
 
         given(settingRepository.findByMemberId(1L)).willReturn(CalendarSyncSetting(memberId = 1L, enabled = true, regionCode = "11"))
-        assertEquals(listOf("치과"), service.getTodayEvents(1L).map { it.title })
+        assertEquals(listOf("치과"), service.getTodayEvents(1L)?.map { it.title })
 
         given(settingRepository.findByMemberId(1L)).willReturn(CalendarSyncSetting(memberId = 1L, enabled = false, regionCode = "11"))
-        assertEquals(emptyList(), service.getTodayEvents(1L))
+        assertNull(service.getTodayEvents(1L))
         verify(weatherProvider, never()).getForecast(anyString())
     }
 
