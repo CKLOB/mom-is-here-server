@@ -33,7 +33,7 @@ class FamilyRecipeServiceImpl(
     private val cloneService: CloneService,
     private val transactionTemplate: TransactionTemplate,
 ) : FamilyRecipeService {
-    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    @Transactional(propagation = Propagation.SUPPORTS)
     override fun register(
         memberId: Long,
         reqDto: CreateFamilyRecipeReqDto,
@@ -43,7 +43,7 @@ class FamilyRecipeServiceImpl(
             saved to requestApproval(memberId, saved, ::recipeRequestedMessage)
         }
 
-    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    @Transactional(propagation = Propagation.SUPPORTS)
     override fun update(
         memberId: Long,
         recipeId: Long,
@@ -287,6 +287,8 @@ class FamilyRecipeServiceImpl(
         val language = memberService.findLanguage(receiverId)
         return notificationService.saveFamilyNotice(receiverId, language, body(language), deepLink = "/knowhow/recipes")
     }
+
+    override fun findAudience(memberId: Long): List<ConnectionResDto> = familyConnections(memberId)
 
     /** 친구에게는 가족 레시피를 보여주지 않는다. 친구 초대 화면이 그렇게 약속한다. */
     private fun familyConnections(memberId: Long): List<ConnectionResDto> =

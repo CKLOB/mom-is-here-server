@@ -36,6 +36,17 @@ interface AiActionRepository : JpaRepository<AiAction, Long> {
         executedAt: Instant,
     ): List<AiAction>
 
+    /** 시작했다고 답하고 아직 만들지 않은 생활 가이드. 24시간이 지난 기록은 지우므로 표가 작아 색인 없이 찾는다. */
+    @Query(
+        value = """
+            SELECT * FROM ai_action
+            WHERE kind = 'ADD_GUIDE' AND state = 'DONE' AND detail -> 'steps' -> 0 ->> 'after' IS NULL
+            ORDER BY id LIMIT :limit
+        """,
+        nativeQuery = true,
+    )
+    fun findAllUnfinishedGuides(limit: Int): List<AiAction>
+
     @Transactional
     @Modifying
     @Query("UPDATE AiAction a SET a.state = 'CANCELED', a.detail = NULL WHERE a.state = 'PENDING' AND a.createdAt < :before")

@@ -60,7 +60,7 @@ fun toToldResults(
         results.filterNot { it.status == ActionStatus.NOT_FOUND && it.kind in REPORT_KINDS }
     }
 
-private val REPORT_KINDS = setOf(ActionKind.COMPLETE_TASK.name, ActionKind.CHECK_SHOPPING.name)
+private val REPORT_KINDS = setOf(ActionKind.COMPLETE_TASK.name, ActionKind.CHECK_SHOPPING.name, ActionKind.CHECK_GUIDE_ITEM.name)
 
 /** AI는 [ActionResult.actionId]를 쓰지 않아 보내지 않는다. */
 fun ActionResult.toAiResult() = AiActionResult(kind = kind, status = status.name, text = text, undoable = undoable, candidates = candidates)
