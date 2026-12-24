@@ -43,6 +43,9 @@ val ACTION_CONFIRM_WINDOW: Duration = Duration.ofMinutes(10)
 
 private const val MAX_TARGETS = 50
 
+/** 가족의 질문을 다시 적을 수 없을 때 대신 쓰는 물음. */
+private const val ASK_ANSWER = "받은 질문에 답을 보낼까요?"
+
 /** 말한 본문을 여러 글에 똑같이 덮어쓰지 않게 하나만 고친다. 하나만 찾을 수 있는 저장도 이름을 말해야 한다. */
 private val ONE_AT_A_TIME =
     setOf(
@@ -93,7 +96,7 @@ class AiActionService(
         }
         val opened = locked(memberId) { findOrCreateRequest(memberId, requestKey, commands) }
         // AI가 같은 말을 다시 풀면 명령이 달라질 수 있다. 처음 것만 실행한다.
-        if (opened.commandsHash != commands.hashCode()) return withDevice(memberId, opened.results.flatten())
+        if (opened.commandsHash != commands.hashCode()) return withDevice(memberId, withoutRevoked(memberId, opened.results.flatten()))
         val answersPending = commands.any { it.kind == ActionKind.CONFIRM.name || it.kind == ActionKind.CANCEL.name }
         val results =
             commands.flatMapIndexed { index, command ->
@@ -121,7 +124,7 @@ class AiActionService(
             ?.results
             ?.flatten()
             ?.ifEmpty { null }
-            ?.let { withDevice(memberId, it) }
+            ?.let { withDevice(memberId, withoutRevoked(memberId, it)) }
 
     /**
      * [askedIds]는 바로 앞 답변이 물어본 일이다. 10분 안이라도 그 뒤에 다른 이야기를 했으면 "응"이 그 일의 답이 아닐 수 있어 넣지 않는다.
@@ -137,7 +140,7 @@ class AiActionService(
                     isAnswerable(it)
             }
         return TalkState(
-            pending = pending.joinToString(" ", transform = ::ask).ifEmpty { null },
+            pending = pending.joinToString(" ") { if (isRevoked(it)) ASK_ANSWER else ask(it) }.ifEmpty { null },
             canUndo = findLatest(memberId, now()).orEmpty().any { it.state == AiActionState.DONE && it.kind.undoable },
         )
     }
@@ -231,7 +234,7 @@ class AiActionService(
     ): List<ActionResult> =
         locked(slot.memberId) {
             val request = requireNotNull(requestRepository.findByMemberIdAndRequestKey(slot.memberId, slot.requestKey))
-            request.results.getOrNull(slot.index) ?: run {
+            request.results.getOrNull(slot.index)?.let { withoutRevoked(slot.memberId, it) } ?: run {
                 if (dropPending) findPending(request).forEach { it.close(AiActionState.CANCELED) }
                 // 폰이 할 일에는 문자 내용이 있고 곧 만료된다. 돌려줄 때마다 기록에서 다시 붙인다.
                 block(request).also { results -> request.results += listOf(results.map { it.copy(device = null) }) }
@@ -433,6 +436,35 @@ class AiActionService(
         action.complete(detail.copy(steps = changes.map { it() }), executedAt)
         return done(kind.name, action)
     }
+
+    /** 물어본 글에 든 가족의 질문을 이제 AI에 보낼 수 없는지. 동의를 철회했거나 연결을 끊었을 때다 (ADR 0028). */
+    private fun isRevoked(action: AiAction): Boolean {
+        if (action.kind != ActionKind.ANSWER_PARENT) return false
+        val detail = action.detail ?: return true
+        return !hasSameAudience(action.memberId, handlerOf(action.kind), action.kind, ParsedCommand(detail.command), detail)
+    }
+
+    /** 저장해 둔 결과를 다시 줄 때 쓴다. 후보로 준 질문은 누구의 것인지 남기지 않아 늘 뺀다. */
+    private fun withoutRevoked(
+        memberId: Long,
+        results: List<ActionResult>,
+    ): List<ActionResult> =
+        results.map { result ->
+            val asked =
+                result.actionId.takeIf {
+                    result.kind == ActionKind.ANSWER_PARENT.name && result.status == ActionStatus.NEEDS_CONFIRM
+                }
+            when {
+                result.kind == ActionKind.ANSWER_PARENT.name && result.candidates.isNotEmpty() -> result.copy(candidates = emptyList())
+                asked != null &&
+                    actionRepository
+                        .findByIdAndMemberId(
+                            asked,
+                            memberId,
+                        )?.let(::isRevoked) != false -> result.copy(text = ASK_ANSWER)
+                else -> result
+            }
+        }
 
     private fun hasSameAudience(
         memberId: Long,

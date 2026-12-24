@@ -457,6 +457,33 @@ class FamilyActionTest {
     }
 
     @Test
+    fun `물어본 뒤 동의를 철회하거나 연결을 끊으면 확인을 기다리는 글과 다시 준 결과에 질문을 넣지 않는다`() {
+        connect(connection(CHILD, "민지", parentId = ME))
+        questions.receive(CHILD, "된장찌개 간은?")
+        val asked = say(ActionCommand("ANSWER_PARENT", body = "국간장", title = "된장")).single()
+        questions.receive(CHILD, "된장 보관은?")
+        val key = "r${requests - 1}"
+
+        fun pending() = service.findTalkState(ME, setOf(requireNotNull(asked.actionId))).pending
+
+        fun replayed() = listOf(service.findResults(ME, key), service.execute(ME, key, listOf(ActionCommand("UNDO"))))
+        assertEquals(asked.text, pending())
+        assertEquals(List(2) { listOf(asked) }, replayed())
+
+        listOf<() -> Unit>({ withdrawn += CHILD }, { connect() }).forEach { stop ->
+            stop()
+            assertEquals("받은 질문에 답을 보낼까요?", pending())
+            assertEquals(List(2) { listOf(asked.copy(text = "받은 질문에 답을 보낼까요?")) }, replayed())
+            connect(connection(CHILD, "민지", parentId = ME))
+            withdrawn.clear()
+        }
+
+        val ambiguous = say(ActionCommand("ANSWER_PARENT", body = "국간장")).single()
+        assertEquals(2, ambiguous.candidates.size)
+        assertEquals(emptyList(), requireNotNull(service.findResults(ME, "r${requests - 1}")).single().candidates)
+    }
+
+    @Test
     fun `다른 회원이 받은 질문과 물어본 일은 없는 것과 같다`() {
         connect(connection(CHILD, "민지", parentId = ME))
         questions.receive(CHILD, "된장찌개 간은?")
