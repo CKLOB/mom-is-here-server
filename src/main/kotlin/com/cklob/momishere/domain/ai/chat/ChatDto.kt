@@ -126,7 +126,7 @@ data class ChatMessageResDto(
     val role: ChatRole,
     @Schema(description = "질문 또는 AI가 쓴 답변입니다. 부모의 실제 발언은 familySources의 quote뿐입니다.")
     val content: String,
-    @Schema(description = "답변 근거로 쓴 생활 지식 출처입니다. 일반 지식으로 답했으면 비어 있습니다.")
+    @Schema(description = "답변 근거로 쓴 출처입니다. origin이 WEB이면 웹에서 찾은 글이고 name은 비어 있습니다. 일반 지식으로 답했으면 비어 있습니다.")
     val sources: List<ChatSource>,
     @Schema(description = "답변 근거로 쓴 가족 지식입니다. 부모가 승인한 실제 발언만 담습니다. 가족 지식을 쓰지 않았으면 비어 있습니다.")
     val familySources: List<FamilySource>,

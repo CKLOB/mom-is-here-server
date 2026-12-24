@@ -16,6 +16,8 @@
 | `AI_CALL_MEMO_ENABLED` | `true`면 통화 요약과 정한 일을 90일 저장한다 (ADR 0023) | false |          |
 | `AI_MEMORY_ENABLED` | `true`면 동의한 회원이 말한 생활 사실을 기억한다 (ADR 0025) | false |          |
 | `AI_RECORDS_ENABLED` | `true`면 노하우, 고정 지출, 질문, 소식 같은 앱의 기록을 말로 물을 수 있다 (ADR 0028) | false |          |
+| `AI_WEB_SEARCH_ENABLED` | `true`면 채팅과 통화에서 웹을 찾아 답한다 (ADR 0033) | false |          |
+| `AI_WEB_SEARCH_DAILY_LIMIT` | 회원 한 명이 하루에 찾는 횟수. 한국 시각 자정에 새로 센다. 통화 하나는 3번으로 센다 | 20 |          |
 | `AI_ACTIONS_ENABLED` | `true`면 말로 시킨 일정·할 일·장보기 변경을 실행한다 (ADR 0027) | false |          |
 | `AI_DEVICE_ACTIONS_ENABLED` | `true`면 알람, 문자, 전화, 앱 열기, 배달 담기를 폰에 맡긴다 (ADR 0029). `AI_ACTIONS_ENABLED`도 켜야 한다 | false |          |
 | `AI_ACTION_TOKEN` | AI 서비스가 통화 중에 서버의 `/internal/**`을 부를 때 쓰는 값. AI 서비스의 `AI_ACTION_TOKEN`과 같다. 비어 있으면 서버가 항상 401로 거절한다 | 없음 | **비밀** |
@@ -70,6 +72,14 @@
 - [ ] 개인정보처리방침, 앱의 안내, 스토어의 데이터 수집 항목에 AI로 보내는 기록을 적는다. 항목은 [명세 4절](../spec/ai-conversation-list.md#앱의-기록-물어보기)의 표에 있다. 다른 회원이 쓴 글(저장한 노하우, 답변, 질문, 소식)도 나간다는 것을 적는다.
 - [ ] 밖에서 `POST /internal/ai-calls/1/lookup`을 부르면 404인지 확인한다.
 - [ ] `AI_RECORDS_ENABLED=true`로 바꾸고 서버를 다시 띄운다.
+
+### 웹에서 찾아 답하기를 켜기 전에
+
+- [ ] `canSearch`를 읽는 AI 서비스(mom-is-here-ai#251)를 먼저 배포하고 AI 서비스에 `WEB_SEARCH=true`를 넣는다. 운영은 `.ai-hub.env`에 넣는다. 옛 AI 서비스는 이 값을 무시하고 지금처럼 답한다.
+- [ ] 개인정보처리방침, 앱의 안내, 스토어의 데이터 수집 항목에 찾을 말이 밖의 검색 서비스로 나간다는 것을 적는다. 회원 설정의 기본이 켜짐이라 켜기 전에 올려야 한다.
+- [ ] 앱에 "웹에서 찾아보기" 설정을 넣는다. [명세](../spec/ai-web-search.md#회원-설정)
+- [ ] `AI_WEB_SEARCH_ENABLED=true`로 바꾸고 서버를 다시 띄운다.
+- [ ] 문제가 있으면 이 값을 끈다. 켠 뒤에 `WEB` 출처를 모르는 옛 서버로 되돌리면 그 출처가 있는 대화를 읽지 못한다.
 
 ### 말로 시킨 일을 켜기 전에
 

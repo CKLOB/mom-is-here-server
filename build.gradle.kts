@@ -72,6 +72,7 @@ allOpen {
 // 말로 시킨 일(/v1/actions/plan, ChatRequest.actionResults)만 mom-is-here-ai@277e6e4c2df0ab7cf2406d889290b7ac0fc0503b5c3361ea1def71b6af713f3f (develop)에서 더했다 (#276).
 // 5개를 넘게 시켰는지(PlanResponse.truncated, ChatRequest.actionsTruncated)만 mom-is-here-ai@3152bca09cfd5eebd4ce693ea5861c4ce630d3813f1cf74fc15361ac34baee0e (develop)에서 더했다 (#281).
 // 말로 물은 앱의 기록(LifeLookup.records, LifeRecords)은 server가 먼저 정한 계약이다 (#289). AI 레포에 들어가면 그 커밋을 적는다.
+// 웹에서 찾아도 되는지(ChatRequest.canSearch)는 server와 AI가 함께 정한 계약이다 (#310). AI 레포(mom-is-here-ai#251)에 들어가면 그 커밋을 적는다.
 // 올릴 때는 그 커밋의 openapi.json으로 src/main/openapi/ai-openapi.json을 바꾸고 위 커밋을 고친다.
 val aiClientDir = layout.buildDirectory.dir("generated/ai-client")
 
