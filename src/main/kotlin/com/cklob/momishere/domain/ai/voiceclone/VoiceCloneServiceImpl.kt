@@ -106,6 +106,21 @@ class VoiceCloneServiceImpl(
         return clone!!.providerVoiceId
     }
 
+    override fun findUsage(
+        requesterId: Long,
+        ownerId: Long,
+    ): VoiceCloneUsageResDto {
+        val clone = voiceCloneRepository.findByMemberId(ownerId)
+        val source =
+            resolveVoiceSource(
+                isSelfOrConnected = requesterId == ownerId || isConnected(requesterId, ownerId),
+                hasClone = clone != null,
+                ownerAgreed = isVoiceAllowed(requesterId, ownerId),
+            )
+        val usable = source == VoiceSource.CLONED
+        return VoiceCloneUsageResDto(usable, clone?.createdAt.takeIf { usable })
+    }
+
     override fun isRegisteredVoice(providerVoiceId: String): Boolean =
         voiceCloneRepository.existsByProviderVoiceId(providerVoiceId) || voiceDeletionRepository.existsByProviderVoiceId(providerVoiceId)
 

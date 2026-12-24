@@ -18,6 +18,15 @@ interface VoiceCloneService {
         ownerId: Long,
     ): String?
 
+    /**
+     * 등록한 음색을 지금 쓸 수 있는지. 앱이 저장한 음성을 지울지 정하는 데 쓰고 합성 횟수에 세지 않는다.
+     * 본인이나 연결된 사람이 아니면 403이다.
+     */
+    fun findUsage(
+        requesterId: Long,
+        ownerId: Long,
+    ): VoiceCloneUsageResDto
+
     /** 회원이 등록했거나 삭제를 기다리는 음색의 공급자 ID인지. 기본 목소리 설정에 잘못 넣은 음색을 거르는 데 쓴다. */
     fun isRegisteredVoice(providerVoiceId: String): Boolean
 
