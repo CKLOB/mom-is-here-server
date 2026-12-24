@@ -8,6 +8,7 @@ import com.cklob.momishere.global.ai.client.models.MemoryFact
 import com.cklob.momishere.global.exception.ExpectedException
 import com.sun.net.httpserver.HttpServer
 import org.mockito.BDDMockito.given
+import org.mockito.Mockito.inOrder
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.never
 import org.mockito.Mockito.times
@@ -99,7 +100,7 @@ class CallMemoServiceTest {
 
         assertEquals((1..3).map { "/v1/call-summaries/$it" to "9" }, requests.toList())
         verify(repository).deletePending(2L)
-        verify(repository).fill(3L, "저녁을 정했다.", listOf("장보기"), null)
+        verify(repository).fill(3L, "저녁을 정했다.", listOf("장보기"))
         verify(repository, never()).deletePending(1L)
     }
 
@@ -110,7 +111,7 @@ class CallMemoServiceTest {
         answers["/v1/call-summaries/1"] = 200 to """{"summary":"집 이야기를 했다.","decisions":[],$memories}"""
         answers["/v1/call-summaries/2"] = 200 to """{"summary":"","decisions":[],$memories}"""
         answers["/v1/call-summaries/3"] = 200 to """{"summary":"가져오는 동안 지웠다.","decisions":[],$memories}"""
-        given(repository.fill(1L, "집 이야기를 했다.", emptyList(), null)).willReturn(1)
+        given(repository.fill(1L, "집 이야기를 했다.", emptyList())).willReturn(1)
         given(repository.deletePending(2L)).willReturn(1)
 
         service().sync()
@@ -119,7 +120,7 @@ class CallMemoServiceTest {
     }
 
     @Test
-    fun `요약의 근거는 통화를 시작할 때 이어받은 것과 통화 중 찾은 것을 합치고 하나라도 모르면 모른다고 남긴다`() {
+    fun `요약의 근거는 AI가 통화 중 찾은 것을 저장된 것에 이어 붙이고 하나라도 모르면 모른다고 남긴다`() {
         given(repository.findTop50BySummaryIsNullOrderByCreatedAtAsc()).willReturn(
             listOf(
                 memo(1L, familyItemIds = listOf(70L)),
@@ -137,11 +138,17 @@ class CallMemoServiceTest {
 
         service().sync()
 
-        // 읽을 수 없는 ID는 없는 글(0)로 남겨 쓰지 않게 한다.
-        verify(repository).fill(1L, "a", emptyList(), listOf(70L, 71L, 0L))
-        verify(repository).fill(2L, "b", emptyList(), emptyList())
-        verify(repository).fill(3L, "c", emptyList(), null)
-        verify(repository).fill(4L, "d", emptyList(), null)
+        // 읽을 수 없는 ID는 없는 글(0)로 남겨 쓰지 않게 한다. 읽어 둔 뒤 통화 중에 더한 근거를 덮어쓰지 않게, AI가 알려 준 것만 요약을 채우기 전에 이어 붙인다.
+        val order = inOrder(repository)
+        order.verify(repository).addFamilyItemIds(1L, "[71, 70, 0]")
+        order.verify(repository).fill(1L, "a", emptyList())
+        order.verify(repository).addFamilyItemIds(2L, "[]")
+        order.verify(repository).fill(2L, "b", emptyList())
+        order.verify(repository).addFamilyItemIds(3L, null)
+        order.verify(repository).fill(3L, "c", emptyList())
+        // 저장된 근거가 null이면 이어 붙여도 null이다.
+        order.verify(repository).addFamilyItemIds(4L, "[71]")
+        order.verify(repository).fill(4L, "d", emptyList())
     }
 
     @Test

@@ -149,7 +149,9 @@ class CallMemoService(
                 if (summary.isEmpty()) {
                     repository.deletePending(memo.callId)
                 } else {
-                    repository.fill(memo.callId, summary, toDecisions(found.decisions), toFamilyItemIds(memo, found))
+                    // memo를 읽은 뒤에도 통화 중에 근거가 더해질 수 있다. 읽어 둔 값으로 덮어쓰지 않고 이어 붙인다. 요약보다 먼저 해야 근거 없는 요약이 남지 않는다.
+                    repository.addFamilyItemIds(memo.callId, toFamilyItemIds(found)?.toString())
+                    repository.fill(memo.callId, summary, toDecisions(found.decisions))
                 }
             // 가져오는 동안 회원이 요약을 지웠거나 다른 요청이 먼저 처리했으면 기억하지 않는다.
             if (settled == 1) memoryService.remember(memo.memberId, memo.createdAt, found.memories.orEmpty())
@@ -159,15 +161,8 @@ class CallMemoService(
     private fun toDecisions(decisions: List<String>) =
         decisions.map { it.trim().takeCodePoints(MAX_DECISION_LENGTH) }.filter { it.isNotEmpty() }.take(MAX_DECISIONS)
 
-    /** 이어받은 근거와 통화 중 찾은 근거를 합친다. 한쪽이라도 모르면 null이다. 읽을 수 없는 ID는 없는 글(0)로 남겨 그 요약을 쓰지 않게 한다. */
-    private fun toFamilyItemIds(
-        memo: AiCallMemo,
-        found: CallMemo,
-    ): List<Long>? {
-        val inherited = memo.familyItemIds ?: return null
-        val searched = found.familyItemIds ?: return null
-        return (inherited + searched.map { it.toLongOrNull() ?: 0L }).distinct()
-    }
+    /** AI가 통화 중 찾은 근거. 모르면 null이다. 읽을 수 없는 ID는 없는 글(0)로 남겨 그 요약을 쓰지 않게 한다. */
+    private fun toFamilyItemIds(found: CallMemo): List<Long>? = found.familyItemIds?.map { it.toLongOrNull() ?: 0L }?.distinct()
 
     /** 통화 중이거나 요약을 만드는 중이면 AI 서비스가 404로 답한다. 오류가 아니라서 null로 돌려준다. */
     private fun fetch(memo: AiCallMemo): CallMemo? =
