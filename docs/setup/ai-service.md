@@ -16,6 +16,7 @@
 | `AI_CALL_MEMO_ENABLED` | `true`면 통화 요약과 정한 일을 90일 저장한다 (ADR 0023) | false |          |
 | `AI_MEMORY_ENABLED` | `true`면 동의한 회원이 말한 생활 사실을 기억한다 (ADR 0025) | false |          |
 | `AI_RECORDS_ENABLED` | `true`면 노하우, 고정 지출, 질문, 소식 같은 앱의 기록을 말로 물을 수 있다 (ADR 0028) | false |          |
+| `AI_MANUAL_EVENTS_ENABLED` | `true`면 캘린더를 연동하지 않은 회원의 직접 적은 일정도 채팅, 통화, 브리핑에 쓴다 (ADR 0034) | false |          |
 | `AI_WEB_SEARCH_ENABLED` | `true`면 채팅과 통화에서 웹을 찾아 답한다 (ADR 0033) | false |          |
 | `AI_WEB_SEARCH_DAILY_LIMIT` | 회원 한 명이 하루에 찾는 횟수. 한국 시각 자정에 새로 센다. 통화 하나는 3번으로 센다 | 20 |          |
 | `AI_ACTIONS_ENABLED` | `true`면 말로 시킨 일정·할 일·장보기 변경을 실행한다 (ADR 0027) | false |          |
@@ -74,6 +75,11 @@
 - [ ] 개인정보처리방침, 앱의 안내, 스토어의 데이터 수집 항목에 AI로 보내는 기록을 적는다. 항목은 [명세 4절](../spec/ai-conversation-list.md#앱의-기록-물어보기)의 표에 있다. 다른 회원이 쓴 글(저장한 노하우, 답변, 질문, 소식)도 나간다는 것을 적는다.
 - [ ] 밖에서 `POST /internal/ai-calls/1/lookup`을 부르면 404인지 확인한다.
 - [ ] `AI_RECORDS_ENABLED=true`로 바꾸고 서버를 다시 띄운다.
+
+### 연동하지 않은 회원의 직접 적은 일정을 켜기 전에
+
+- [ ] 개인정보처리방침, 앱의 안내, 스토어의 데이터 수집 항목에서 "캘린더 연동에 동의한 경우만" 일정을 보낸다는 말을 고친다. 연동과 동의가 없어도 앱에 직접 적은 일정의 제목과 시각이 AI로 간다.
+- [ ] `AI_MANUAL_EVENTS_ENABLED=true`로 바꾸고 서버를 다시 띄운다. AI 서비스는 바꿀 것이 없다.
 
 ### 웹에서 찾아 답하기를 켜기 전에
 
