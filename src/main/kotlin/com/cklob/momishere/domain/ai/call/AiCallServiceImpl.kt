@@ -20,6 +20,7 @@ import com.cklob.momishere.domain.ai.voice.DefaultVoiceProperties
 import com.cklob.momishere.domain.ai.voiceclone.VoiceCloneService
 import com.cklob.momishere.domain.ai.voiceclone.VoiceSource
 import com.cklob.momishere.domain.ai.wakeup.WakeUpProposalService
+import com.cklob.momishere.domain.ai.websearch.WebSearchService
 import com.cklob.momishere.domain.auth.MemberService
 import com.cklob.momishere.domain.checkincall.CheckInCallService
 import com.cklob.momishere.domain.connect.ConnectService
@@ -42,6 +43,12 @@ import java.time.Instant
 // 통화 기록의 model 열 값. 음성·대화 모델은 AI 서비스가 고르므로 server는 알지 못한다.
 private const val AI_CALL_MODEL = "ai-service"
 
+/**
+ * 웹에서 찾을 수 있는 통화 하나를 하루 한도에서 몇 번으로 셀지. 통화를 시작할 때 센다.
+ * ponytail: 실제로 찾은 횟수가 아니다. AI가 통화가 끝난 뒤 횟수를 알려 주는 길이 생기면 그 값으로 바꾼다.
+ */
+const val SEARCHES_PER_CALL = 3
+
 @Service
 class AiCallServiceImpl(
     private val aiCallRepository: AiCallRepository,
@@ -58,6 +65,7 @@ class AiCallServiceImpl(
     private val callMemoService: CallMemoService,
     private val memoryService: MemoryService,
     private val wakeUpProposalService: WakeUpProposalService,
+    private val webSearchService: WebSearchService,
     private val callTicketIssuer: CallTicketIssuer,
     private val properties: AiServiceProperties,
     private val actionProperties: AiActionProperties,
@@ -153,6 +161,8 @@ class AiCallServiceImpl(
                                 },
                             // 비밀값이 없으면 통화에서 온 요청을 모두 거절한다.
                             canLookup = recordsProperties.enabled && actionProperties.token.isNotBlank(),
+                            // 티켓을 못 만들면 센 횟수도 되돌린다.
+                            canSearch = webSearchService.reserve(reqDto.memberId, SEARCHES_PER_CALL) != null,
                         )
                 },
             )

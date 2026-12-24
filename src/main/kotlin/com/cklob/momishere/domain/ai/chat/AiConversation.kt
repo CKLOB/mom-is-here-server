@@ -105,9 +105,12 @@ class AiMessage(
 enum class SourceOrigin {
     COMMON,
     FAMILY,
+
+    /** 답할 때 웹에서 찾은 글. 앱이 url을 그대로 연다. */
+    WEB,
 }
 
-/** AI 답변의 근거로 쓴 공통 생활 지식이나 가족이 승인한 팁·레시피의 출처. 새 답변은 확인 날짜를 받지 못해 null이다. */
+/** AI 답변의 근거로 쓴 공통 생활 지식, 가족이 승인한 팁·레시피, 웹에서 찾은 글의 출처. 새 답변은 확인 날짜를 받지 못해 null이다. */
 data class ChatSource(
     val title: String,
     val name: String,

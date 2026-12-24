@@ -68,6 +68,7 @@ class CallTicketIssuer(
         remember: Boolean = false,
         canAct: Boolean = false,
         canLookup: Boolean = false,
+        canSearch: Boolean = false,
         deviceCapabilities: Set<DeviceCapability>? = null,
         wakeUpProposal: CallWakeUpProposal? = null,
     ): IssuedCallTicket {
@@ -110,6 +111,8 @@ class CallTicketIssuer(
         if (wakeUpProposal != null) claimsNode.set<ObjectNode>("wakeUpProposal", aiObjectMapper.valueToTree(wakeUpProposal))
         // 통화에서 앱의 기록을 물을 수 있을 때만 넣는다. AI 서비스가 통화 중에 server의 /internal/ai-calls/{sid}/lookup을 부른다 (ADR 0028).
         if (canLookup) claimsNode.put("canLookup", true)
+        // 통화에서 웹을 찾아 답해도 될 때만 넣는다 (ADR 0033).
+        if (canSearch) claimsNode.put("canSearch", true)
         val ticket =
             Jwts
                 .builder()
