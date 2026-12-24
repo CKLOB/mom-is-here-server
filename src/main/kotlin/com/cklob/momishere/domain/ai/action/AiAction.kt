@@ -21,10 +21,13 @@ import java.time.Instant
 enum class AiActionState {
     /** 회원이 확인하기를 기다린다. */
     PENDING,
+
+    /** 폰에 맡기고 결과를 기다린다. */
+    WAITING,
     DONE,
     UNDONE,
 
-    /** 회원이 취소했거나, 새 명령이 왔거나, 시간이 지났거나, 대상이 바뀌어 하지 않았다. */
+    /** 회원이 취소했거나, 새 명령이 왔거나, 시간이 지났거나, 대상이 바뀌었거나, 폰이 하지 못했다. */
     CANCELED,
 }
 
@@ -68,6 +71,8 @@ data class ActionDetail(
     val steps: List<ActionStep>,
     /** 남에게 보이는 일이면 누가 볼 수 있는지 적은 글. 물어볼 때와 달라지면 하지 않는다. */
     val audience: String? = null,
+    /** 폰이 실행하는 명령이면 있다. 그때 [command]에는 폰에 줄 값이 없고 [steps]는 비어 있다. */
+    val device: DeviceState? = null,
 )
 
 /** 실행했거나 확인을 기다리는 명령 하나. 되돌리는 데 쓰고 24시간 뒤 지운다 (docs/spec/ai-action.md). */

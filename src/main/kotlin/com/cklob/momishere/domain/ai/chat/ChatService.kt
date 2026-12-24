@@ -4,6 +4,7 @@ import com.cklob.momishere.domain.ai.AiStyleService
 import com.cklob.momishere.domain.ai.GetAiStyleReqDto
 import com.cklob.momishere.domain.ai.action.ActionStatus
 import com.cklob.momishere.domain.ai.action.AiActionService
+import com.cklob.momishere.domain.ai.action.DeviceCapability
 import com.cklob.momishere.domain.ai.action.MAX_ACTION_COMMANDS
 import com.cklob.momishere.domain.ai.clone.CloneService
 import com.cklob.momishere.domain.ai.clone.FindUsableProfileReqDto
@@ -203,7 +204,8 @@ class ChatServiceImpl(
                             // 이어받은 답변의 말도 다시 할 수 있어 그 근거도 함께 남긴다.
                             familyItemIds =
                                 (toFamilyItemIds(result.done) + familyItemIds + history.flatMap { it.familyItemIds.orEmpty() }).distinct(),
-                            actions = actions,
+                            // 폰이 할 일에는 문자 내용이 있고 곧 만료된다. 읽을 때마다 실행 기록에서 붙인다.
+                            actions = actions.map { it.copy(device = null) },
                             createdAt = now,
                         ),
                     ).toResDto(setOfNotNull(usedCloneId), personaId, aiActionService.refresh(reqDto.memberId, listOf(actions)).single())
@@ -240,14 +242,15 @@ class ChatServiceImpl(
                 pending = state.pending?.take(MAX_PENDING_LENGTH),
                 canUndo = state.canUndo,
             )
+        val capabilities = reqDto.deviceCapabilities.takeIf { aiActionService.isDeviceEnabled() }
         return CompletableFuture.supplyAsync({
-            val plan = plan(memberId, request, language)
+            val plan = plan(memberId, request, language, capabilities)
             val commands = plan?.commands?.take(MAX_ACTION_COMMANDS)
             val truncated = plan != null && (plan.truncated || plan.commands.size > MAX_ACTION_COMMANDS)
             when {
                 commands == null -> ({ ActionOutcome(listOf(PLAN_FAILED)) })
                 commands.isEmpty() -> ({ ActionOutcome() })
-                else -> ({ ActionOutcome(aiActionService.execute(memberId, requestKey, commands), truncated) })
+                else -> ({ ActionOutcome(aiActionService.execute(memberId, requestKey, commands, capabilities), truncated) })
             }
         }, planExecutor)
     }
@@ -261,6 +264,7 @@ class ChatServiceImpl(
         memberId: Long,
         request: PlanRequest,
         language: MemberLanguage,
+        capabilities: Set<DeviceCapability>?,
     ): ActionPlan? =
         try {
             aiServiceClient
@@ -269,7 +273,7 @@ class ChatServiceImpl(
                         .post()
                         .uri("/v1/actions/plan")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .body(withLanguage(request, language))
+                        .body(toPlanBody(request, language, capabilities))
                         .retrieve()
                         .body(ActionPlan::class.java)
                 } ?: ActionPlan(emptyList())

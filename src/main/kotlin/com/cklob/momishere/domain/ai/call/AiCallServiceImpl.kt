@@ -3,6 +3,7 @@ package com.cklob.momishere.domain.ai.call
 import com.cklob.momishere.domain.ai.AiStyleService
 import com.cklob.momishere.domain.ai.GetAiStyleReqDto
 import com.cklob.momishere.domain.ai.action.AiActionProperties
+import com.cklob.momishere.domain.ai.action.toDeviceCapabilities
 import com.cklob.momishere.domain.ai.chat.ChatService
 import com.cklob.momishere.domain.ai.chat.FindCallHistoryReqDto
 import com.cklob.momishere.domain.ai.clone.CloneService
@@ -107,6 +108,7 @@ class AiCallServiceImpl(
                 ?.let { CallVoice(it, VoiceSource.CLONED) }
                 ?: customPersona?.voiceKey?.let(::findDefaultVoice)
         val language = memberService.findLanguage(reqDto.memberId)
+        val capabilities = reqDto.deviceCapabilities.takeIf { actionProperties.usableInCalls && actionProperties.deviceUsable }
         // 통화에서 들은 사실은 통화 요약과 함께 가져오므로 요약을 남기는 통화에서만 기억한다.
         val remember = callMemoService.isEnabled() && memoryService.isActive(reqDto.memberId)
         val (call, issued) =
@@ -119,6 +121,7 @@ class AiCallServiceImpl(
                                 persona = persona,
                                 model = AI_CALL_MODEL,
                                 setupLatencyMs = ((System.nanoTime() - startedNanos) / 1_000_000).toInt(),
+                                deviceCapabilities = capabilities?.map { it.name },
                             ),
                         )
                     val savedId = requireNotNull(saved.id)
@@ -137,6 +140,7 @@ class AiCallServiceImpl(
                             keepMemo = callMemoService.open(savedId, reqDto.memberId, usableCloneId, familyItemIds),
                             remember = remember,
                             canAct = actionProperties.usableInCalls,
+                            deviceCapabilities = capabilities,
                             // 비밀값이 없으면 통화에서 온 요청을 모두 거절한다.
                             canLookup = recordsProperties.enabled && actionProperties.token.isNotBlank(),
                         )
@@ -224,14 +228,16 @@ class AiCallServiceImpl(
         return routineService.createRoutine(reqDto.memberId, reqDto.routine)
     }
 
-    override fun findOngoingMemberId(callId: Long): Long =
+    override fun findOngoingMemberId(callId: Long): Long = findOngoingCall(callId).memberId
+
+    override fun findOngoingCall(callId: Long): OngoingCallDto =
         aiCallRepository
             .findById(callId)
             .orElse(null)
             ?.takeIf {
                 it.endedAt == null &&
                     !it.startedAt.isBefore(staleCallCutoff(Instant.now(), properties.callTicketTtl, properties.callMaxDuration))
-            }?.memberId
+            }?.let { OngoingCallDto(it.memberId, it.deviceCapabilities?.let(::toDeviceCapabilities)) }
             ?: throw ExpectedException("진행 중인 통화가 아닙니다.", HttpStatus.NOT_FOUND)
 
     @Transactional

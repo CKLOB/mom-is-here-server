@@ -85,6 +85,8 @@ ai:
     enabled: ${AI_ACTIONS_ENABLED:false}
     # AI 서비스가 통화 중에 /internal/**을 부를 때 쓰는 비밀값. 다른 비밀값과 달라야 한다. 비어 있으면 항상 401이다.
     token: ${AI_ACTION_TOKEN:}
+    # 알람, 문자, 전화, 앱 열기, 배달 담기처럼 폰이 실행하는 명령을 쓴다 (ADR 0029). enabled도 켜야 한다.
+    device: ${AI_DEVICE_ACTIONS_ENABLED:false}
 
 jwt:
   secret: ${JWT_SECRET:local-development-only-secret-key-please-rotate-before-production-32bytes}

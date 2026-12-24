@@ -174,6 +174,7 @@ class ActionText(
         kind: ActionKind,
         detail: ActionDetail,
     ): String {
+        detail.device?.let { return askDevice(it.command) }
         val what = whatToDo(kind, detail)
         val command = ParsedCommand(detail.command)
         return when (kind) {
@@ -211,7 +212,7 @@ class ActionText(
     fun canceled(
         kind: ActionKind,
         detail: ActionDetail,
-    ): String = "${what(kind, detail)} ${work(kind)} 하지 않기로 했어요."
+    ): String = detail.device?.let { cancelDevice(it.command) } ?: "${what(kind, detail)} ${work(kind)} 하지 않기로 했어요."
 
     fun notUndoable(
         kind: ActionKind,

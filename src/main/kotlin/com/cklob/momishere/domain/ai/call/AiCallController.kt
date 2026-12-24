@@ -1,5 +1,6 @@
 package com.cklob.momishere.domain.ai.call
 
+import com.cklob.momishere.domain.ai.action.toDeviceCapabilities
 import com.cklob.momishere.domain.routine.CreateRoutineReqDto
 import com.cklob.momishere.domain.routine.RoutineResDto
 import io.swagger.v3.oas.annotations.Operation
@@ -45,6 +46,7 @@ class AiCallController(
                 voiceOwnerId = reqDto.voiceOwnerId,
                 personaId = reqDto.personaId,
                 checkInCallId = reqDto.checkInCallId,
+                deviceCapabilities = toDeviceCapabilities(reqDto.deviceCapabilities),
             ),
         )
 
