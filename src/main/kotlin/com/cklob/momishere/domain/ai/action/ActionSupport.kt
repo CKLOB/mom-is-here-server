@@ -301,8 +301,9 @@ class ActionText(
                 ActionKind.UPDATE_TASK ->
                     listOf(
                         command.repeatDays?.let { "${every(it)} 반복" },
+                        command.weekdays?.let { "${every(it)} 반복" },
                         command.newTime?.let { "반복 시각 $it" },
-                        command.repeatDays?.let { "다음 예정일 ${due(after)}" },
+                        (command.repeatDays ?: command.weekdays)?.let { "다음 예정일 ${due(after)}" },
                     )
                 ActionKind.UPDATE_BILL ->
                     listOf(command.amount?.let { "금액 ${won(it)}" }, command.dayOfMonth?.let { "매달 ${it}일" })
@@ -380,8 +381,8 @@ class ActionText(
     /** "매주 화요일, 목요일 20:00에", "3일마다". 반복하지 않으면 null이다. */
     private fun repeat(target: ActionTarget): String? {
         val task = target.task ?: return null
-        val days = task.weekdays.joinToString { it.getDisplayName(TextStyle.FULL, Locale.KOREAN) }
-        val every = if (days.isEmpty()) task.cycleDays?.let(::every) ?: return null else "매주 $days"
+        val days = task.weekdays
+        val every = if (days.isEmpty()) task.cycleDays?.let(::every) ?: return null else every(days)
         val time = target.taskRepeatTime
         return when {
             time != null -> "$every ${time}에"
@@ -392,6 +393,9 @@ class ActionText(
 
     /** 이름이 아니라 따옴표로 감싸지 않는다. */
     private fun place(location: String?): String = location?.let { " 장소: ${full(it)}" }.orEmpty()
+
+    private fun every(weekdays: Collection<DayOfWeek>): String =
+        "매주 " + weekdays.sorted().joinToString { it.getDisplayName(TextStyle.FULL, Locale.KOREAN) }
 
     private fun every(days: Int): String =
         when (days) {
