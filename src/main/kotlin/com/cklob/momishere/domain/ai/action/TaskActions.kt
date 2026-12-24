@@ -97,10 +97,7 @@ class TaskActions(
             val reqDto = validator.requireValid(once)
             return { ActionStep(after = routineService.createRoutine(memberId, reqDto).toTarget()) }
         }
-        if (repeatDays != null && weekdays != null) {
-            throw ActionStop(ActionStatus.INVALID, "며칠마다 반복할지와 요일 중 하나만 정할 수 있어요.")
-        }
-        repeatDays?.let(::requireRepeatable)
+        requireRepeatable(command)
         val reqDto = validator.requireValid(once.copy(initialCycleDays = repeatDays, weekdays = weekdays, dueOn = null))
         val detail = RepeatDetail(command.time?.let(::requireMinute), command.location)
         return { ActionStep(after = addRepeating(memberId, reqDto, detail, date).toTarget()) }
@@ -127,16 +124,20 @@ class TaskActions(
         task: RoutineResDto,
         command: ParsedCommand,
     ): UpdateRoutineReqDto {
-        if (command.weekdays != null) throw ActionStop(ActionStatus.NOT_ALLOWED, "반복하는 요일은 말로 바꿀 수 없어요. 앱에서 바꿔 주세요.")
-        if (command.newTitle == null && command.repeatDays == null && command.newTime == null) throw nothingToChange()
-        if (command.newTime != null && task.oneTime && command.repeatDays == null) {
+        val repeats = command.repeatDays != null || command.weekdays != null
+        if (command.newTitle == null && command.newTime == null && !repeats) throw nothingToChange()
+        if (command.newTime != null && task.oneTime && !repeats) {
             throw ActionStop(ActionStatus.NOT_ALLOWED, "'${task.name}' 할 일은 한 번만 하는 일이라 시각을 정할 수 없어요.")
         }
-        command.repeatDays?.let(::requireRepeatable)
-        return validator.requireValid(UpdateRoutineReqDto(name = command.newTitle, cycleDays = command.repeatDays))
+        requireRepeatable(command)
+        return validator.requireValid(
+            UpdateRoutineReqDto(name = command.newTitle, cycleDays = command.repeatDays, weekdays = command.weekdays),
+        )
     }
 
-    private fun requireRepeatable(repeatDays: Int) {
+    private fun requireRepeatable(command: ParsedCommand) {
+        val repeatDays = command.repeatDays ?: return
+        if (command.weekdays != null) throw ActionStop(ActionStatus.INVALID, "며칠마다 반복할지와 요일 중 하나만 정할 수 있어요.")
         if (repeatDays < 1) throw ActionStop(ActionStatus.INVALID, "며칠마다 반복할지는 1일 이상이어야 해요.")
     }
 
