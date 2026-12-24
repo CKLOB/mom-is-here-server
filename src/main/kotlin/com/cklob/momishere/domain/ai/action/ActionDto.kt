@@ -17,11 +17,15 @@ enum class ActionTargetType(
     FAMILY_RECIPE("가족 레시피나 팁"),
     GUIDE("생활 가이드"),
     GUIDE_ITEM("생활 가이드 항목"),
+    BILL("고정 지출"),
+    QUESTION("질문"),
+    POST("소식"),
 }
 
 /**
  * 말로 시킬 수 있는 일. [target]이 null이면 앞에서 한 일이나 물어본 일에 대한 명령이다.
  * 공개하거나 가족과 나눈 글은 검토, 승인, 다른 사람의 저장이 돌아오지 않아 고치기와 지우기를 되돌리지 않는다([undoable]).
+ * 보낸 답도 거둘 수 없고, 지운 소식은 사진과 신고를 되살릴 수 없다.
  */
 enum class ActionKind(
     val target: ActionTargetType? = null,
@@ -34,11 +38,14 @@ enum class ActionKind(
     COMPLETE_TASK(ActionTargetType.TASK),
     POSTPONE_TASK(ActionTargetType.TASK),
     DELETE_TASK(ActionTargetType.TASK),
+    UPDATE_TASK(ActionTargetType.TASK),
     ADD_SHOPPING(ActionTargetType.SHOPPING),
     CHECK_SHOPPING(ActionTargetType.SHOPPING),
     DELETE_SHOPPING(ActionTargetType.SHOPPING),
+    UPDATE_SHOPPING(ActionTargetType.SHOPPING),
     ADD_PANTRY(ActionTargetType.PANTRY),
     DELETE_PANTRY(ActionTargetType.PANTRY),
+    UPDATE_PANTRY(ActionTargetType.PANTRY),
     ADD_TIP(ActionTargetType.TIP),
     UPDATE_TIP(ActionTargetType.TIP, undoable = false),
     DELETE_TIP(ActionTargetType.TIP, undoable = false),
@@ -50,12 +57,21 @@ enum class ActionKind(
     ADD_GUIDE(ActionTargetType.GUIDE),
     DELETE_GUIDE(ActionTargetType.GUIDE),
     CHECK_GUIDE_ITEM(ActionTargetType.GUIDE_ITEM),
+    ADD_BILL(ActionTargetType.BILL),
+    UPDATE_BILL(ActionTargetType.BILL),
+    PAY_BILL(ActionTargetType.BILL),
+    DELETE_BILL(ActionTargetType.BILL),
+    ASK_PARENT(ActionTargetType.QUESTION),
+    ANSWER_PARENT(ActionTargetType.QUESTION, undoable = false),
+    ADD_POST(ActionTargetType.POST),
+    UPDATE_POST(ActionTargetType.POST),
+    DELETE_POST(ActionTargetType.POST, undoable = false),
     CONFIRM,
     CANCEL,
     UNDO,
     ;
 
-    fun isAdd(): Boolean = name.startsWith("ADD_")
+    fun isAdd(): Boolean = name.startsWith("ADD_") || this == ASK_PARENT
 
     fun isDelete(): Boolean = name.startsWith("DELETE_")
 }
@@ -86,14 +102,20 @@ data class ActionCommand(
     val newDate: String? = null,
     val newTime: String? = null,
     val quantity: String? = null,
-    @Schema(description = "ADD_TASK에서 며칠마다 반복할지입니다. 없으면 한 번만 할 일입니다.", example = "7")
+    @Schema(description = "ADD_TASK와 UPDATE_TASK에서 며칠마다 반복할지입니다. ADD_TASK에 없으면 한 번만 할 일입니다.", example = "7")
     val repeatDays: Int? = null,
-    @Schema(description = "노하우나 가족 팁의 본문입니다. CHECK_GUIDE_ITEM에서는 체크할 항목입니다.")
+    @Schema(description = "노하우, 가족 팁, 질문, 답, 소식의 본문입니다. CHECK_GUIDE_ITEM에서는 체크할 항목입니다.")
     val body: String? = null,
     @Schema(description = "가족 레시피의 재료입니다.")
     val ingredients: List<FamilyRecipeIngredientDto>? = null,
     @Schema(description = "가족 레시피의 조리 단계를 순서대로 담습니다.")
     val steps: List<String>? = null,
+    @Schema(description = "질문, 답, 소식을 받을 사람의 이름이나 호칭입니다.", example = "엄마")
+    val person: String? = null,
+    @Schema(description = "고정 지출의 금액(원)입니다.", example = "500000")
+    val amount: Long? = null,
+    @Schema(description = "고정 지출을 매달 내는 날(1~31)입니다.", example = "25")
+    val dayOfMonth: Int? = null,
     @Schema(description = "여러 개를 뜻하면 true입니다.")
     val all: Boolean? = null,
 )
@@ -110,6 +132,9 @@ data class ActionResult(
     @Schema(description = "AMBIGUOUS일 때 고를 이름들입니다. 최대 5개입니다.")
     val candidates: List<String> = emptyList(),
 )
+
+/** 가족이 쓴 글이 든 결과인지. 이 결과로 한 답변은 동의 철회나 연결 끊기 뒤에 AI에 다시 보내지 않게 표시한다 (ADR 0028). */
+fun List<ActionResult>.quotesFamily(): Boolean = any { it.kind == ActionKind.ANSWER_PARENT.name }
 
 data class CallActionsReqDto(
     @Schema(description = "요청마다 새로 만드는 값입니다. 다시 보낼 때는 같은 값을 보냅니다.")

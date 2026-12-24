@@ -33,8 +33,8 @@ private val ORDER =
             // 추가해, 완료!
             "|(?:추가|등록|저장|기록|예약|삭제|취소|변경|수정|완료|체크|표시|연기)\\s*(?:해(?![서도])|[.!~]|$)" +
             // 우유 빼, 금요일로 미뤄
-            "|(?:넣어|적어|지워|빼|옮겨|미뤄|바꿔|되돌려)(?:라|요)?\\s*(?:[.!~]|$)" +
-            "|\\b(?:add|put|set|schedule|remind|delete|remove|cancel|move|postpone|reschedule|change|rename|mark|undo|please)\\b" +
+            "|(?:넣어|적어|지워|빼|옮겨|미뤄|바꿔|되돌려|올려|보내|고쳐|물어봐)(?:라|요)?\\s*(?:[.!~]|$)" +
+            "|\\b(?:add|put|set|schedule|remind|delete|remove|cancel|move|postpone|reschedule|change|rename|mark|undo|send|please)\\b" +
             "|\\bcheck\\s+off\\b" +
             "|て(?:ください|くれ|ね|[。!！]|$)|お願い|(?:追加|登録|削除|キャンセル|変更|完了|延期)(?:して|[。!！]|$)",
         RegexOption.IGNORE_CASE,
@@ -60,7 +60,8 @@ fun toToldResults(
         results.filterNot { it.status == ActionStatus.NOT_FOUND && it.kind in REPORT_KINDS }
     }
 
-private val REPORT_KINDS = setOf(ActionKind.COMPLETE_TASK.name, ActionKind.CHECK_SHOPPING.name, ActionKind.CHECK_GUIDE_ITEM.name)
+private val REPORT_KINDS =
+    setOf(ActionKind.COMPLETE_TASK, ActionKind.CHECK_SHOPPING, ActionKind.CHECK_GUIDE_ITEM, ActionKind.PAY_BILL).map { it.name }
 
 /** AI는 [ActionResult.actionId]를 쓰지 않아 보내지 않는다. */
 fun ActionResult.toAiResult() = AiActionResult(kind = kind, status = status.name, text = text, undoable = undoable, candidates = candidates)

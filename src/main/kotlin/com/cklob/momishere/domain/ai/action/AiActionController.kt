@@ -1,6 +1,8 @@
 package com.cklob.momishere.domain.ai.action
 
 import com.cklob.momishere.domain.ai.call.AiCallService
+import com.cklob.momishere.domain.ai.call.CallMemoService
+import com.cklob.momishere.domain.ai.context.UNTRACKED_FAMILY_ITEM_ID
 import io.swagger.v3.oas.annotations.Hidden
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.tags.Tag
@@ -50,6 +52,7 @@ class AiActionController(
 class CallActionController(
     private val aiActionService: AiActionService,
     private val aiCallService: AiCallService,
+    private val callMemoService: CallMemoService,
 ) {
     @PostMapping
     fun execute(
@@ -57,6 +60,8 @@ class CallActionController(
         @Valid @RequestBody reqDto: CallActionsReqDto,
     ): CallActionsResDto {
         val memberId = aiCallService.findOngoingMemberId(callId)
-        return CallActionsResDto(aiActionService.execute(memberId, "call:$callId:${reqDto.requestId}", reqDto.commands))
+        val results = aiActionService.execute(memberId, "call:$callId:${reqDto.requestId}", reqDto.commands)
+        if (results.quotesFamily()) callMemoService.addFamilyItemIds(callId, setOf(UNTRACKED_FAMILY_ITEM_ID))
+        return CallActionsResDto(results)
     }
 }

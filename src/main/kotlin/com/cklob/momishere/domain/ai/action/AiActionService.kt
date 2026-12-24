@@ -40,7 +40,18 @@ val ACTION_CONFIRM_WINDOW: Duration = Duration.ofMinutes(10)
 private const val MAX_TARGETS = 50
 
 /** 말한 본문을 여러 글에 똑같이 덮어쓰지 않게 하나만 고친다. 하나만 찾을 수 있는 저장도 이름을 말해야 한다. */
-private val ONE_AT_A_TIME = setOf(ActionKind.UPDATE_TIP, ActionKind.UPDATE_FAMILY_RECIPE, ActionKind.SAVE_TIP)
+private val ONE_AT_A_TIME =
+    setOf(
+        ActionKind.UPDATE_TIP,
+        ActionKind.UPDATE_FAMILY_RECIPE,
+        ActionKind.SAVE_TIP,
+        ActionKind.UPDATE_TASK,
+        ActionKind.UPDATE_SHOPPING,
+        ActionKind.UPDATE_PANTRY,
+        ActionKind.UPDATE_BILL,
+        ActionKind.ANSWER_PARENT,
+        ActionKind.UPDATE_POST,
+    )
 
 /**
  * AI가 말에서 뽑은 명령을 회원 본인의 데이터에 실행하고, 확인받고, 되돌린다 (docs/spec/ai-action.md, ADR 0027).
@@ -337,10 +348,10 @@ class AiActionService(
                 detail = null,
                 createdAt = request.createdAt,
             )
-        val audience = handler.audience(memberId, kind)
         val targets = if (kind.isAdd()) listOf(null) else find(memberId, kind, parsed)
+        val audience = handler.audience(memberId, kind, parsed, targets.first())
         val changes = targets.map { handler.prepare(memberId, kind, parsed, it) }
-        val detail = ActionDetail(command, targets.map { ActionStep(before = it) }, audience)
+        val detail = ActionDetail(command, targets.map { ActionStep(before = it) }, audience?.text, audience?.memberIds.orEmpty())
         if (kind.isDelete() || targets.size > 1 || audience != null) {
             action.detail = detail
             val id = actionRepository.save(action).id
@@ -381,7 +392,8 @@ class AiActionService(
         val before = detail.steps.map { it.before }
         val targets = before.filterNotNull()
         blockedReason(action, targets)?.let { return refused(kind, it) }
-        if (detail.audience != handler.audience(action.memberId, action.kind)) {
+        val command = ParsedCommand(detail.command)
+        if (detail.audience != null && !hasSameAudience(action.memberId, handler, action.kind, command, detail)) {
             action.close(AiActionState.CANCELED)
             return refused(kind, "물어본 뒤에 볼 수 있는 사람이 바뀌어서 하지 않았어요. 다시 말해 주세요.")
         }
@@ -389,11 +401,24 @@ class AiActionService(
             action.close(AiActionState.CANCELED)
             return refused(kind, "물어본 뒤에 ${changed(action, targets)} 바뀌었거나 없어져서 하지 않았어요.")
         }
-        val command = ParsedCommand(detail.command)
         val changes = before.map { handler.prepare(action.memberId, action.kind, command, it) }
         action.complete(detail.copy(steps = changes.map { it() }), executedAt)
         return done(kind.name, action)
     }
+
+    private fun hasSameAudience(
+        memberId: Long,
+        handler: ActionHandler,
+        kind: ActionKind,
+        command: ParsedCommand,
+        asked: ActionDetail,
+    ): Boolean =
+        try {
+            handler.audience(memberId, kind, command, asked.steps.first().before) ==
+                ActionAudience(asked.audience.orEmpty(), asked.audienceIds)
+        } catch (e: ActionStop) {
+            false
+        }
 
     private fun cancel(action: AiAction): ActionResult {
         val kind = ActionKind.CANCEL
@@ -458,13 +483,14 @@ class AiActionService(
             }
         }
 
-    /** "'우유' 장보기 항목이". */
+    /** "'우유' 장보기 항목이". 질문은 남의 글이라 다시 적지 않는다. */
     private fun changed(
         action: AiAction,
         targets: List<ActionTarget>,
     ): String {
         val label = requireNotNull(action.kind.target).label
-        return "${text().names(targets)} $label${subjectParticle(label)}"
+        val names = if (action.kind.target == ActionTargetType.QUESTION) "" else "${text().names(targets)} "
+        return "$names$label${subjectParticle(label)}"
     }
 
     /** 이미 있던 것을 다루는 일은 연동과 동의가 있을 때만 한다. */
@@ -483,7 +509,7 @@ class AiActionService(
         val handler = handlerOf(kind)
         val label = handler.type.label
         val all = command.all && kind !in ONE_AT_A_TIME
-        if (!handler.isNamed(command) || (kind in ONE_AT_A_TIME && command.title == null)) {
+        if (!handler.isNamed(command) || (kind in ONE_AT_A_TIME && command.title == null && command.all)) {
             throw ActionStop(ActionStatus.INVALID, "어떤 ${label}인지 이름을 알려 주세요.")
         }
         val found = handler.find(memberId, kind, command)

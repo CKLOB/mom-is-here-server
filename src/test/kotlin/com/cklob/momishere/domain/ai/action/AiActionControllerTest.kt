@@ -1,12 +1,14 @@
 package com.cklob.momishere.domain.ai.action
 
 import com.cklob.momishere.domain.ai.call.AiCallService
+import com.cklob.momishere.domain.ai.call.CallMemoService
 import com.cklob.momishere.domain.auth.MemberRepository
 import com.cklob.momishere.global.exception.ExpectedException
 import com.cklob.momishere.global.security.JwtProvider
 import com.cklob.momishere.global.security.SecurityConfig
 import org.junit.jupiter.api.BeforeEach
 import org.mockito.BDDMockito.given
+import org.mockito.Mockito.verify
 import org.mockito.Mockito.verifyNoInteractions
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest
@@ -36,6 +38,9 @@ abstract class AiActionWebTest {
 
     @MockitoBean
     protected lateinit var aiCallService: AiCallService
+
+    @MockitoBean
+    protected lateinit var callMemoService: CallMemoService
 
     @MockitoBean
     protected lateinit var jwtProvider: JwtProvider
@@ -69,6 +74,19 @@ class AiActionControllerTest : AiActionWebTest() {
             send(INTERNAL, token).andExpect { status { isUnauthorized() } }
         }
         verifyNoInteractions(aiActionService, aiCallService)
+    }
+
+    @Test
+    fun `가족의 질문이 든 결과면 통화 요약을 AI에 다시 보내지 않게 표시한다`() {
+        given(aiCallService.findOngoingMemberId(10L)).willReturn(1L)
+        val body = """{"requestId":"t1","commands":[{"kind":"ANSWER_PARENT","body":"국간장","person":"민지"}]}"""
+        val commands = listOf(ActionCommand("ANSWER_PARENT", body = "국간장", person = "민지"))
+        given(aiActionService.execute(1L, "call:10:t1", commands))
+            .willReturn(listOf(ActionResult("ANSWER_PARENT", ActionStatus.NEEDS_CONFIRM, "'민지'의 질문", actionId = 8)))
+
+        send(INTERNAL, "internal-token", body).andExpect { status { isOk() } }
+
+        verify(callMemoService).addFamilyItemIds(10L, setOf(0L))
     }
 
     @Test

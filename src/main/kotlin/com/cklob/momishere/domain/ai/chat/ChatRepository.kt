@@ -82,6 +82,8 @@ interface AiMessageRepository : JpaRepository<AiMessage, Long> {
     fun findAllByConversationIdOrderByIdAsc(conversationId: Long): List<AiMessage>
 
     // ponytail: 최근 20개 메시지만 이력으로 보낸다. 긴 대화의 맥락이 모자라면 요약을 붙인다.
+    fun findFirstByConversationIdOrderByIdDesc(conversationId: Long): AiMessage?
+
     fun findTop20ByConversationIdOrderByIdDesc(conversationId: Long): List<AiMessage>
 
     // ponytail: 대화의 모든 답변에서 상대만 읽는다. 대화 하나가 수만 건이 되면 DISTINCT 쿼리로 바꾼다.
