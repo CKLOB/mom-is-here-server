@@ -237,6 +237,10 @@ class AiActionServiceTest {
             recycling(weekdays = listOf("TUESDAY", "FUNDAY")),
             recycling(weekdays = listOf("화요일")),
             recycling(weekdays = listOf("")),
+            ObjectMapper().findAndRegisterModules().readValue(
+                """{"kind":"ADD_TASK","title":"분리수거","weekdays":["TUESDAY",null]}""",
+                ActionCommand::class.java,
+            ),
             recycling(repeatDays = 7),
             recycling(time = "8시"),
             recycling(time = "24:00"),
@@ -322,7 +326,13 @@ class AiActionServiceTest {
         val task = sayOne(ActionCommand("UPDATE_EVENT", title = "분리수거", newTime = "21:00"))
         val event = sayOne(ActionCommand("UPDATE_TASK", title = "치과", newTime = "16:00"))
 
-        assertEquals(listOf("UPDATE_TASK" to ActionStatus.DONE, "UPDATE_EVENT" to ActionStatus.DONE), listOf(task, event).map { it.kind to it.status })
+        assertEquals(
+            listOf("UPDATE_TASK" to ActionStatus.DONE, "UPDATE_EVENT" to ActionStatus.DONE),
+            listOf(task, event).map {
+                it.kind to
+                    it.status
+            },
+        )
         assertEquals(LocalTime.of(21, 0) to "16:00", routines.items.first().repeatTime to calendar.events.single().startTime())
         // 하루만 바꾸라는 말일 수 있으면 모든 날의 시각을 바꾸지 않는다.
         listOf(
