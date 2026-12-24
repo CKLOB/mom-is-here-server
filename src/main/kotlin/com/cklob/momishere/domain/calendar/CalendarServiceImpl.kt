@@ -23,6 +23,7 @@ class CalendarServiceImpl(
     private val weatherProvider: WeatherProvider,
     private val routineService: RoutineService,
     private val memberService: MemberService,
+    private val manualEventsProperties: AiManualEventsProperties,
     private val clock: Clock = Clock.systemDefaultZone(),
 ) : CalendarService {
     override fun getSetting(memberId: Long): CalendarSettingResDto = findSettingOrDefault(memberId).toResDto()
@@ -150,8 +151,16 @@ class CalendarServiceImpl(
         return TodayResDto(calendarIntegrated = integrated, events = events, weather = weather)
     }
 
-    override fun getTodayEvents(memberId: Long): List<CalendarEventResDto> =
-        if (isIntegrated(memberId)) findTodayEvents(memberId, integrated = true) else emptyList()
+    override fun canUseForAi(
+        memberId: Long,
+        source: CalendarEventSource,
+    ): Boolean = source in findSourcesForAi(isIntegrated(memberId))
+
+    override fun getTodayEvents(memberId: Long): List<CalendarEventResDto>? {
+        val today = LocalDate.now(clock)
+        val sources = findSourcesForAi(isIntegrated(memberId)).ifEmpty { return null }
+        return findOverlapping(memberId, today, today.plusDays(1), sources)
+    }
 
     override fun findEventStartTimes(
         memberId: Long,
@@ -163,18 +172,18 @@ class CalendarServiceImpl(
         memberId: Long,
         days: Long,
     ): UpcomingEventsResDto {
-        val enabled = findSettingOrDefault(memberId).enabled
-        if (!isCalendarIntegrated(enabled, consentService.isAgreed(memberId, ConsentType.CALENDAR_INTEGRATION))) {
-            return UpcomingEventsResDto(calendarIntegrated = false, events = emptyList())
-        }
+        val integrated = isIntegrated(memberId)
+        val sources =
+            findSourcesForAi(integrated).ifEmpty { return UpcomingEventsResDto(calendarIntegrated = false, events = emptyList()) }
         val today = LocalDate.now(clock)
         val events =
-            calendarEventRepository.findTop50ByMemberIdAndEndAtAfterAndStartAtBeforeOrderByStartAtAsc(
+            calendarEventRepository.findTop50ByMemberIdAndSourceInAndEndAtAfterAndStartAtBeforeOrderByStartAtAsc(
                 memberId,
+                sources,
                 today.atStartOfDay(clock.zone).toInstant(),
                 today.plusDays(days).atStartOfDay(clock.zone).toInstant(),
             )
-        return UpcomingEventsResDto(calendarIntegrated = true, events = events.map { it.toResDto() })
+        return UpcomingEventsResDto(calendarIntegrated = true.takeIf { integrated }, events = events.map { it.toResDto() })
     }
 
     override fun findEvents(
@@ -182,10 +191,14 @@ class CalendarServiceImpl(
         from: Instant,
         toExclusive: Instant,
     ): List<CalendarEventResDto>? {
-        if (!isIntegrated(memberId)) return null
+        val sources = findSourcesForAi(isIntegrated(memberId)).ifEmpty { return null }
         return calendarEventRepository
-            .findAllByMemberIdAndStartAtGreaterThanEqualAndStartAtLessThanOrderByStartAtAsc(memberId, from, toExclusive)
-            .map { it.toResDto() }
+            .findAllByMemberIdAndSourceInAndStartAtGreaterThanEqualAndStartAtLessThanOrderByStartAtAsc(
+                memberId,
+                sources,
+                from,
+                toExclusive,
+            ).map { it.toResDto() }
     }
 
     // 날씨 제공자를 기다리는 동안 DB 커넥션을 잡지 않는다.
@@ -261,12 +274,33 @@ class CalendarServiceImpl(
         toExclusive: LocalDate,
         integrated: Boolean,
     ): List<CalendarEventResDto> =
+        findOverlapping(
+            memberId,
+            from,
+            toExclusive,
+            if (integrated) CalendarEventSource.entries else listOf(CalendarEventSource.MANUAL),
+        )
+
+    /** AI에 쓸 수 있는 일정의 출처. 비어 있으면 AI는 일정을 볼 수 없다. */
+    private fun findSourcesForAi(integrated: Boolean): List<CalendarEventSource> =
+        when {
+            integrated -> CalendarEventSource.entries
+            manualEventsProperties.enabled -> listOf(CalendarEventSource.MANUAL)
+            else -> emptyList()
+        }
+
+    private fun findOverlapping(
+        memberId: Long,
+        from: LocalDate,
+        toExclusive: LocalDate,
+        sources: List<CalendarEventSource>,
+    ): List<CalendarEventResDto> =
         calendarEventRepository
             .findOverlapping(
                 memberId,
                 from.atStartOfDay(clock.zone).toInstant(),
                 toExclusive.atStartOfDay(clock.zone).toInstant(),
-                if (integrated) CalendarEventSource.entries else listOf(CalendarEventSource.MANUAL),
+                sources,
             ).map { it.toResDto() }
 
     private fun findOwnEvent(

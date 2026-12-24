@@ -3,6 +3,7 @@ package com.cklob.momishere.domain.ai.action
 import com.cklob.momishere.domain.ai.context.KST
 import com.cklob.momishere.domain.ai.context.toKstDate
 import com.cklob.momishere.domain.calendar.CalendarEventResDto
+import com.cklob.momishere.domain.calendar.CalendarEventSource
 import com.cklob.momishere.domain.calendar.CalendarService
 import com.cklob.momishere.domain.calendar.CreateCalendarEventReqDto
 import com.cklob.momishere.domain.calendar.UpdateCalendarEventReqDto
@@ -47,7 +48,7 @@ class EventActions(
         return if (completes || command.title == null) events else matchByTitle(command.title, events) { it.name() }
     }
 
-    /** 말한 날, 말하지 않았으면 오늘부터 1년 안에 시작하는 일정. 캘린더 연동이나 동의가 없으면 null이다. */
+    /** 말한 날, 말하지 않았으면 오늘부터 1년 안에 시작하는 일정. AI에 쓸 수 있는 일정이 없는 회원이면 null이다. */
     fun findEvents(
         memberId: Long,
         command: ParsedCommand,
@@ -61,7 +62,7 @@ class EventActions(
     }
 
     /**
-     * 다 했다는 말에 맞는 일정. 앞날의 일정과 이미 완료한 일정은 보지 않는다. 캘린더 연동이나 동의가 없으면 null이다.
+     * 다 했다는 말에 맞는 일정. 앞날의 일정과 이미 완료한 일정은 보지 않는다. AI에 쓸 수 있는 일정이 없는 회원이면 null이다.
      * 날짜를 말했으면 그날 걸친 것만 본다. 말하지 않았으면 오늘과 지난 [COMPLETABLE_DAYS]일에 걸친 것이고, 여럿이면 오늘 것을 먼저 고른다.
      */
     fun findCompletable(
@@ -181,7 +182,12 @@ class EventActions(
             location = event.location,
         )
 
-    override fun blockedReason(memberId: Long) = CALENDAR_BLOCKED.takeUnless { calendarService.isIntegrated(memberId) }
+    override fun blockedReason(
+        memberId: Long,
+        targets: List<ActionTarget>,
+    ) = CALENDAR_BLOCKED.takeUnless {
+        targets.map { it.event?.source ?: CalendarEventSource.DEVICE }.distinct().all { calendarService.canUseForAi(memberId, it) }
+    }
 
     private fun instantAt(
         date: LocalDate,

@@ -18,6 +18,7 @@ import com.cklob.momishere.domain.ai.context.KST
 import com.cklob.momishere.domain.auth.MemberLanguage
 import com.cklob.momishere.domain.auth.MemberService
 import com.cklob.momishere.domain.calendar.CalendarEventResDto
+import com.cklob.momishere.domain.calendar.CalendarEventSource
 import com.cklob.momishere.domain.calendar.CalendarService
 import com.cklob.momishere.domain.notification.NotificationIntensity
 import com.cklob.momishere.domain.notification.NotificationService
@@ -80,6 +81,7 @@ class WakeUpProposalServiceTest {
 
     private val events = mutableListOf<CalendarEventResDto>()
     private var integrated = true
+    private var manualEvents = false
     private var enabled = true
     private var paused = false
     private val sent = mutableListOf<Sent>()
@@ -89,15 +91,20 @@ class WakeUpProposalServiceTest {
         mock(CalendarService::class.java) {
             when (it.method.name) {
                 "isIntegrated" -> integrated
+                "canUseForAi" -> canUseForAi(it.getArgument(1))
                 "findEvent" -> events.find { e -> it.getArgument<Long>(0) == ME && e.id == it.getArgument<Long>(1) }
                 "findEvents" ->
                     events
                         .filter { e -> it.getArgument<Long>(0) == ME && e.startAt >= it.getArgument(1) && e.startAt < it.getArgument(2) }
                         .sortedBy { e -> e.startAt }
-                        .takeIf { integrated }
+                        .filter { e -> canUseForAi(e.source) }
+                        .takeIf { integrated || manualEvents }
                 else -> null
             }
         }
+
+    private fun canUseForAi(source: CalendarEventSource) = integrated || (manualEvents && source == CalendarEventSource.MANUAL)
+
     private val notificationService =
         mock(NotificationService::class.java) {
             when (it.method.name) {
@@ -159,7 +166,9 @@ class WakeUpProposalServiceTest {
         start: String = "2026-12-25T09:00",
         title: String = "면접",
         allDay: Boolean = false,
-    ) = CalendarEventResDto(100L + events.size, title, kst(start), kst(start).plusSeconds(3600), allDay = allDay).also { events += it }
+        source: CalendarEventSource = CalendarEventSource.DEVICE,
+    ) = CalendarEventResDto(100L + events.size, title, kst(start), kst(start).plusSeconds(3600), allDay = allDay, source = source)
+        .also { events += it }
 
     /** 면접 제안 하나를 보내고 ID를 준다. */
     private fun propose(): Long {
@@ -388,6 +397,33 @@ class WakeUpProposalServiceTest {
         assertEquals(ProposalStatus.EXPIRED, statusOf(id))
         assertEquals(ActionStatus.NOT_ALLOWED, accept(id).status)
         assertTrue(actions.rows.isEmpty())
+    }
+
+    @Test
+    fun `직접 적은 일정을 AI에 쓰면 연동하지 않아도 그 일정으로만 묻고 답을 받는다`() {
+        integrated = false
+        manualEvents = true
+        addEvent(start = "2026-12-25T08:00", title = "휴대폰 회의")
+        addEvent(source = CalendarEventSource.MANUAL)
+
+        service.proposeAll()
+
+        val proposal = proposals.rows.single()
+        assertEquals("면접", proposal.eventTitle)
+        assertEquals(ProposalStatus.OPEN, statusOf(requireNotNull(proposal.id)))
+    }
+
+    @Test
+    fun `직접 적은 일정을 AI에 써도 휴대폰 일정의 제안은 동의를 철회하면 쓰지 못한다`() {
+        manualEvents = true
+        val id = propose()
+        assertEquals(ProposalStatus.OPEN, statusOf(id))
+
+        integrated = false
+
+        assertEquals(ProposalStatus.EXPIRED, statusOf(id))
+        assertEquals(ActionStatus.NOT_ALLOWED, accept(id).status)
+        assertNull(service.takeForCall(ME))
     }
 
     @Test

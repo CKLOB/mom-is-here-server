@@ -1226,6 +1226,53 @@ class AiActionServiceTest {
         assertEquals("16:00", calendar.events.single().startTime())
     }
 
+    @Test
+    fun `직접 적은 일정을 AI에 쓰면 연동하지 않아도 말로 찾아 고치고 완료하고 지우고 되돌린다`() {
+        calendar.integrated = false
+        calendar.manualEvents = true
+        calendar.add("치과", "2026-12-23", "08:00")
+        val before = snapshot()
+
+        assertEquals(ActionStatus.DONE, sayOne(ActionCommand("UPDATE_EVENT", title = "치과", newTime = "16:00")).status)
+        assertEquals("16:00", calendar.events.single().startTime())
+        assertEquals(ActionStatus.DONE, sayOne(ActionCommand("UNDO")).status)
+        assertEquals("UPDATE_EVENT", sayOne(ActionCommand("POSTPONE_TASK", title = "치과", newDate = "2026-12-26")).kind)
+        assertEquals(ActionStatus.DONE, sayOne(ActionCommand("UNDO")).status)
+        assertEquals(ActionStatus.DONE, sayOne(ActionCommand("COMPLETE_TASK", title = "치과")).status)
+        assertNotNull(calendar.events.single().completedAt)
+        assertEquals(ActionStatus.DONE, sayOne(ActionCommand("UNDO")).status)
+        assertEquals(before, snapshot())
+
+        val delete = ActionCommand("DELETE_EVENT", title = "치과")
+        assertEquals(ActionStatus.NOT_FOUND, say(delete, memberId = OTHER).single().status)
+        assertEquals(ActionStatus.NEEDS_CONFIRM, sayOne(delete).status)
+        assertEquals(ActionStatus.DONE, sayOne(ActionCommand("CONFIRM")).status)
+        assertTrue(calendar.events.isEmpty())
+    }
+
+    @Test
+    fun `직접 적은 일정을 AI에 써도 휴대폰 일정은 연동 없이 찾지 못하고 동의를 철회하면 되돌리지도 못한다`() {
+        calendar.manualEvents = true
+        calendar.add("회의", "2026-12-23", "08:00", externalId = "ios-1")
+        // V67 전에 저장해 출처를 모르는 일정은 externalId 없이 DEVICE다.
+        calendar.add("옛 약속", "2026-12-23", "08:30")
+        calendar.events[1] = calendar.events[1].copy(source = CalendarEventSource.DEVICE)
+        val done = requireNotNull(sayOne(ActionCommand("COMPLETE_TASK", title = "회의")).actionId)
+        val asked = requireNotNull(sayOne(ActionCommand("DELETE_EVENT", title = "옛 약속")).actionId)
+        calendar.integrated = false
+        val before = snapshot()
+
+        listOf(service.undo(ME, done), service.confirm(ME, asked)).forEach {
+            assertEquals(ActionStatus.NOT_ALLOWED, it.status)
+            assertFalse("회의" in it.text || "옛 약속" in it.text)
+        }
+        listOf("회의", "옛 약속").forEach {
+            assertEquals(ActionStatus.NOT_FOUND, sayOne(ActionCommand("UPDATE_EVENT", title = it, newTime = "16:00")).status)
+            assertEquals(ActionStatus.NOT_FOUND, sayOne(ActionCommand("DELETE_EVENT", title = it)).status)
+        }
+        assertEquals(before, snapshot())
+    }
+
     // 중복, 켜고 끄기, 그 밖
 
     @Test
@@ -1418,6 +1465,7 @@ private class FakeCalendar(
 ) : CalendarService by base {
     val events = mutableListOf<CalendarEventResDto>()
     var integrated = true
+    var manualEvents = false
 
     fun add(
         title: String,
@@ -1435,6 +1483,11 @@ private class FakeCalendar(
 
     override fun isIntegrated(memberId: Long) = integrated
 
+    override fun canUseForAi(
+        memberId: Long,
+        source: CalendarEventSource,
+    ) = integrated || (manualEvents && source == CalendarEventSource.MANUAL)
+
     override fun findEvent(
         memberId: Long,
         eventId: Long,
@@ -1444,7 +1497,9 @@ private class FakeCalendar(
         memberId: Long,
         from: Instant,
         toExclusive: Instant,
-    ) = events.filter { memberId == ME && it.startAt >= from && it.startAt < toExclusive }.takeIf { integrated }
+    ) = events
+        .filter { memberId == ME && it.startAt >= from && it.startAt < toExclusive && canUseForAi(memberId, it.source) }
+        .takeIf { integrated || manualEvents }
 
     override fun addEvent(
         memberId: Long,

@@ -20,10 +20,15 @@ import com.cklob.momishere.global.ai.client.models.BriefingResponse
 import com.cklob.momishere.global.currentTxState
 import com.cklob.momishere.global.exception.ExpectedException
 import com.cklob.momishere.global.transactionalProxy
+import com.fasterxml.jackson.databind.JsonNode
+import com.fasterxml.jackson.databind.ObjectMapper
 import org.mockito.Mockito.mock
 import org.springframework.http.HttpStatus
 import org.springframework.transaction.support.TransactionCallback
 import org.springframework.transaction.support.TransactionTemplate
+import org.springframework.web.client.ResourceAccessException
+import org.springframework.web.client.RestClient
+import java.io.IOException
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -34,6 +39,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -47,6 +53,8 @@ class BriefingServiceImplTest {
     private val events = mutableListOf<CalendarEventResDto>()
     private val completed = mutableListOf<Long>()
     private var calendarIntegrated = true
+    private var manualEvents = false
+    private var aiRequest: ((RestClient) -> Any?)? = null
     private var weather: WeatherForecast? = WeatherForecast("11", "비", 4.0)
     private var language = MemberLanguage.KO
     private var style = AiStyle.GENTLE
@@ -97,12 +105,13 @@ class BriefingServiceImplTest {
                     calls += "weather" to currentTxState()
                     TodayResDto(calendarIntegrated = calendarIntegrated, events = events.toList(), weather = weather)
                 }
-                else -> events.filter { calendarIntegrated }
+                else -> events.toList().takeIf { calendarIntegrated || manualEvents }
             }
         }
     private val aiServiceClient =
         mock(AiServiceClient::class.java) {
             calls += "ai" to currentTxState()
+            aiRequest = it.getArgument(2)
             onAiCall()
         }
     private val clock =
@@ -159,6 +168,45 @@ class BriefingServiceImplTest {
 
         assertEquals(emptyList(), titles())
         assertEquals(0, calls.count { it.first == "ai" })
+    }
+
+    @Test
+    fun `직접 적은 일정을 AI에 쓰면 연동하지 않은 회원의 일정도 브리핑에 넣는다`() {
+        calendarIntegrated = false
+        manualEvents = true
+        weather = null
+        events += event(1L, "장보기")
+        onAiCall = { response() }
+
+        assertEquals(listOf("장보기"), titles())
+        assertEquals(
+            listOf("장보기"),
+            requestToAi().path("events").map { it.path("title").asText() },
+        )
+    }
+
+    @Test
+    fun `연동하지 않은 회원의 브리핑 요청에는 일정을 비우지 않고 뺀다`() {
+        calendarIntegrated = false
+        events += event(1L, "장보기")
+
+        titles()
+
+        assertTrue(requestToAi().path("events").let { it.isMissingNode || it.isNull })
+    }
+
+    /** AI에 보낸 요청 본문. */
+    private fun requestToAi(): JsonNode {
+        var body = ByteArray(0)
+        val client =
+            RestClient
+                .builder()
+                .requestInterceptor { _, bytes, _ ->
+                    body = bytes
+                    throw IOException("sent")
+                }.build()
+        assertFailsWith<ResourceAccessException> { requireNotNull(aiRequest)(client) }
+        return ObjectMapper().readTree(body)
     }
 
     @Test
