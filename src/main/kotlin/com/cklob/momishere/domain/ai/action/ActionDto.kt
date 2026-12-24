@@ -1,6 +1,7 @@
 package com.cklob.momishere.domain.ai.action
 
 import com.cklob.momishere.domain.knowhow.family.FamilyRecipeIngredientDto
+import com.fasterxml.jackson.annotation.JsonInclude
 import io.swagger.v3.oas.annotations.media.Schema
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.Size
@@ -20,6 +21,7 @@ enum class ActionTargetType(
     BILL("고정 지출"),
     QUESTION("질문"),
     POST("소식"),
+    DEVICE("폰이 할 일"),
 }
 
 /**
@@ -66,6 +68,12 @@ enum class ActionKind(
     ADD_POST(ActionTargetType.POST),
     UPDATE_POST(ActionTargetType.POST),
     DELETE_POST(ActionTargetType.POST, undoable = false),
+    SET_ALARM(ActionTargetType.DEVICE),
+    CANCEL_ALARM(ActionTargetType.DEVICE, undoable = false),
+    SEND_SMS(ActionTargetType.DEVICE, undoable = false),
+    CALL_CONTACT(ActionTargetType.DEVICE, undoable = false),
+    OPEN_APP(ActionTargetType.DEVICE, undoable = false),
+    FILL_DELIVERY_CART(ActionTargetType.DEVICE, undoable = false),
     CONFIRM,
     CANCEL,
     UNDO,
@@ -79,6 +87,9 @@ enum class ActionKind(
 enum class ActionStatus {
     DONE,
     NEEDS_CONFIRM,
+
+    /** 폰에 맡겼고 아직 결과를 듣지 못했다. */
+    WAITING_DEVICE,
     AMBIGUOUS,
     NOT_FOUND,
     INVALID,
@@ -118,6 +129,8 @@ data class ActionCommand(
     val dayOfMonth: Int? = null,
     @Schema(description = "여러 개를 뜻하면 true입니다.")
     val all: Boolean? = null,
+    @Schema(description = "폰이 실행하는 명령의 값입니다.")
+    val device: DeviceValues? = null,
 )
 
 data class ActionResult(
@@ -131,6 +144,12 @@ data class ActionResult(
     val undoable: Boolean = false,
     @Schema(description = "AMBIGUOUS일 때 고를 이름들입니다. 최대 5개입니다.")
     val candidates: List<String> = emptyList(),
+    @Schema(description = "WAITING_DEVICE일 때 폰이 할 일입니다. 시간이 지났거나 결과를 알린 뒤에는 없습니다.")
+    @field:JsonInclude(JsonInclude.Include.NON_NULL)
+    val device: DeviceCommand? = null,
+    @Schema(description = "앱에서 켜야 할 수 있는 일이면 설정 화면의 경로입니다.", example = "/my/phone-agent")
+    @field:JsonInclude(JsonInclude.Include.NON_NULL)
+    val deepLink: String? = null,
 )
 
 /** 가족이 쓴 글이 든 결과인지. 이 결과로 한 답변은 동의 철회나 연결 끊기 뒤에 AI에 다시 보내지 않게 표시한다 (ADR 0028). */

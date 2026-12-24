@@ -5,9 +5,12 @@ import com.cklob.momishere.domain.ai.AiStyleResDto
 import com.cklob.momishere.domain.ai.AiStyleService
 import com.cklob.momishere.domain.ai.GetAiStyleReqDto
 import com.cklob.momishere.domain.ai.action.ActionCommand
+import com.cklob.momishere.domain.ai.action.ActionKind
 import com.cklob.momishere.domain.ai.action.ActionResult
 import com.cklob.momishere.domain.ai.action.ActionStatus
 import com.cklob.momishere.domain.ai.action.AiActionService
+import com.cklob.momishere.domain.ai.action.DeviceCapability
+import com.cklob.momishere.domain.ai.action.DeviceCommand
 import com.cklob.momishere.domain.ai.action.TalkState
 import com.cklob.momishere.domain.ai.clone.CloneProfileItem
 import com.cklob.momishere.domain.ai.clone.CloneService
@@ -67,6 +70,7 @@ class ChatActionTest {
         val memberId: Long,
         val requestKey: String,
         val commands: List<ActionCommand>,
+        val capabilities: Set<DeviceCapability>?,
     )
 
     private val styleService = mock(AiStyleService::class.java)
@@ -145,9 +149,9 @@ class ChatActionTest {
         // mock은 목록을 돌려주는 함수에 null이 아니라 빈 목록을 준다.
         given(actionService.findResults(anyLong(), anyArg(""))).willReturn(null)
         given(actionService.findTalkState(anyLong(), anyArg(emptySet()))).willReturn(TalkState(pending = null, canUndo = false))
-        given(actionService.execute(anyLong(), anyArg(""), anyArg(emptyList()))).willAnswer { call ->
+        given(actionService.execute(anyLong(), anyArg(""), anyArg(emptyList()), any())).willAnswer { call ->
             assertFalse(TransactionSynchronizationManager.isActualTransactionActive())
-            executed += Executed(call.getArgument(0), call.getArgument(1), call.getArgument(2))
+            executed += Executed(call.getArgument(0), call.getArgument(1), call.getArgument(2), call.getArgument(3))
             results
         }
         given(actionService.refresh(anyLong(), anyArg(emptyList()))).willAnswer { it.getArgument(1) }
@@ -162,7 +166,8 @@ class ChatActionTest {
         requestId: String? = null,
         cloneId: Long? = null,
         personaId: Long? = null,
-    ) = service.send(SendChatQuestionReqDto(ME, conversationId, question, cloneId, personaId, requestId))
+        deviceCapabilities: Set<DeviceCapability>? = null,
+    ) = service.send(SendChatQuestionReqDto(ME, conversationId, question, cloneId, personaId, requestId, deviceCapabilities))
 
     @Test
     fun `꺼져 있으면 plan을 부르지 않고 지금처럼 답한다`() {
@@ -174,6 +179,38 @@ class ChatActionTest {
         assertTrue(executed.isEmpty())
         assertFalse(chatBodies.single().has("actionResults"))
         assertEquals(emptyList(), answer.actions)
+    }
+
+    @Test
+    fun `앱이 할 수 있는 일을 plan과 실행에 넘기고 폰이 할 일은 저장하지 않는다`() {
+        given(actionService.isDeviceEnabled()).willReturn(true)
+        val device = DeviceCommand(ActionKind.SEND_SMS, name = "민수", body = "십 분 늦어")
+        val waiting = ActionResult("SEND_SMS", ActionStatus.WAITING_DEVICE, "보낼게요.", actionId = 103L, device = device)
+        results = listOf(waiting)
+
+        val answer = say("민수한테 늦는다고 보내줘", deviceCapabilities = setOf(DeviceCapability.SMS))
+
+        assertEquals("[\"SMS\"]", planBodies.single().path("deviceCapabilities").toString())
+        assertEquals(setOf(DeviceCapability.SMS), executed.single().capabilities)
+        // AI는 폰이 할 일을 쓰지 않는다.
+        val told = chatBodies.single().path("actionResults").single()
+        assertEquals("WAITING_DEVICE", told.path("status").asText())
+        assertFalse(told.has("device"))
+        assertEquals(listOf(waiting.copy(device = null)), messages.last().actions)
+        assertEquals(103L, answer.actions.single().actionId)
+    }
+
+    @Test
+    fun `모두 끈 앱은 빈 목록을 넘기고 폰 명령을 모르는 앱과 꺼진 설정은 전과 같다`() {
+        given(actionService.isDeviceEnabled()).willReturn(true)
+        say("7시에 깨워줘", deviceCapabilities = emptySet())
+        say("7시에 깨워줘")
+        given(actionService.isDeviceEnabled()).willReturn(false)
+        say("7시에 깨워줘", deviceCapabilities = setOf(DeviceCapability.ALARM))
+
+        assertEquals("[]", planBodies.first().path("deviceCapabilities").toString())
+        assertTrue(planBodies.drop(1).none { it.has("deviceCapabilities") })
+        assertEquals(listOf(emptySet(), null, null), executed.map { it.capabilities })
     }
 
     @Test

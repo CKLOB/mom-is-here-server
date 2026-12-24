@@ -2,6 +2,7 @@ package com.cklob.momishere.domain.ai.action
 
 import com.cklob.momishere.domain.ai.call.AiCallService
 import com.cklob.momishere.domain.ai.call.CallMemoService
+import com.cklob.momishere.domain.ai.call.OngoingCallDto
 import com.cklob.momishere.domain.auth.MemberRepository
 import com.cklob.momishere.global.exception.ExpectedException
 import com.cklob.momishere.global.security.JwtProvider
@@ -17,9 +18,12 @@ import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
 import org.springframework.test.context.TestPropertySource
 import org.springframework.test.context.bean.override.mockito.MockitoBean
+import org.springframework.test.json.JsonCompareMode
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.ResultActionsDsl
+import org.springframework.test.web.servlet.get
 import org.springframework.test.web.servlet.post
+import java.time.Instant
 import kotlin.test.Test
 
 private const val INTERNAL = "/internal/ai-calls/10/actions"
@@ -78,7 +82,7 @@ class AiActionControllerTest : AiActionWebTest() {
 
     @Test
     fun `가족의 질문이 든 결과면 통화 요약을 AI에 다시 보내지 않게 표시한다`() {
-        given(aiCallService.findOngoingMemberId(10L)).willReturn(1L)
+        given(aiCallService.findOngoingCall(10L)).willReturn(OngoingCallDto(1L))
         val body = """{"requestId":"t1","commands":[{"kind":"ANSWER_PARENT","body":"국간장","person":"민지"}]}"""
         val commands = listOf(ActionCommand("ANSWER_PARENT", body = "국간장", person = "민지"))
         given(aiActionService.execute(1L, "call:10:t1", commands))
@@ -96,7 +100,7 @@ class AiActionControllerTest : AiActionWebTest() {
 
     @Test
     fun `회원은 요청이 아니라 진행 중인 통화에서 찾는다`() {
-        given(aiCallService.findOngoingMemberId(10L)).willReturn(1L)
+        given(aiCallService.findOngoingCall(10L)).willReturn(OngoingCallDto(1L))
         given(aiActionService.execute(1L, "call:10:t1", listOf(ActionCommand("ADD_SHOPPING", title = "우유", quantity = "2개"))))
             .willReturn(listOf(DONE))
 
@@ -113,12 +117,49 @@ class AiActionControllerTest : AiActionWebTest() {
 
     @Test
     fun `끝난 통화는 404이고 요청 키가 없으면 400이다`() {
-        given(aiCallService.findOngoingMemberId(10L)).willThrow(ExpectedException("진행 중인 통화가 아닙니다.", HttpStatus.NOT_FOUND))
+        given(aiCallService.findOngoingCall(10L)).willThrow(ExpectedException("진행 중인 통화가 아닙니다.", HttpStatus.NOT_FOUND))
 
         send(INTERNAL, "internal-token").andExpect { status { isNotFound() } }
         send(INTERNAL, "internal-token", """{"requestId":" ","commands":[]}""").andExpect { status { isBadRequest() } }
         send(INTERNAL, "internal-token", """{"commands":[]}""").andExpect { status { isBadRequest() } }
         verifyNoInteractions(aiActionService)
+    }
+
+    @Test
+    fun `폰의 결과는 로그인한 회원의 것으로 받고 결과가 없거나 틀리면 400이다`() {
+        val path = "/v1/ai-actions/7/device-result"
+        given(aiActionService.reportDevice(1L, 7L, DeviceResultReqDto(DeviceResult.FAILED, "NO_SIM"))).willReturn(DONE)
+
+        send(path, "member-token", """{"result":"FAILED","reason":"NO_SIM"}""").andExpect { status { isOk() } }
+        send(path, "member-token", """{"reason":"NO_SIM"}""").andExpect { status { isBadRequest() } }
+        send(path, "member-token", """{"result":"MAYBE"}""").andExpect { status { isBadRequest() } }
+        send(path, null, """{"result":"SUCCESS"}""").andExpect { status { isUnauthorized() } }
+        send(path, "internal-token", """{"result":"SUCCESS"}""").andExpect { status { isUnauthorized() } }
+    }
+
+    @Test
+    fun `통화 중에 폰이 할 일을 앱이 알린 capability로 주고 결과를 다시 물을 수 있다`() {
+        val capabilities = setOf(DeviceCapability.ALARM)
+        val at = Instant.parse("2026-12-23T22:00:00Z")
+        val device = DeviceCommand(ActionKind.SET_ALARM, expiresAt = Instant.parse("2026-12-23T00:02:00Z"), at = at)
+        val waiting = ActionResult("SET_ALARM", ActionStatus.WAITING_DEVICE, "맞출게요.", actionId = 7, device = device)
+        given(aiCallService.findOngoingCall(10L)).willReturn(OngoingCallDto(1L, capabilities))
+        given(aiActionService.execute(1L, "call:10:t2", listOf(ActionCommand("SET_ALARM", time = "07:00")), capabilities))
+            .willReturn(listOf(waiting))
+        given(aiActionService.findDeviceResult(1L, 7L)).willReturn(waiting)
+        val json =
+            """{"kind":"SET_ALARM","status":"WAITING_DEVICE","text":"맞출게요.","actionId":7,"undoable":false,"candidates":[],""" +
+                """"device":{"kind":"SET_ALARM","expiresAt":"2026-12-23T00:02:00Z","at":"2026-12-23T22:00:00Z"}}"""
+
+        send(INTERNAL, "internal-token", """{"requestId":"t2","commands":[{"kind":"SET_ALARM","time":"07:00"}]}""").andExpect {
+            status { isOk() }
+            content { json("""{"results":[$json]}""", JsonCompareMode.STRICT) }
+        }
+        mockMvc.get("$INTERNAL/7") { header("Authorization", "Bearer internal-token") }.andExpect {
+            status { isOk() }
+            content { json(json, JsonCompareMode.STRICT) }
+        }
+        mockMvc.get("$INTERNAL/7") { header("Authorization", "Bearer member-token") }.andExpect { status { isUnauthorized() } }
     }
 
     @Test

@@ -200,6 +200,7 @@ class ActionText(
         kind: ActionKind,
         detail: ActionDetail,
     ): String {
+        detail.device?.let { return askDevice(it.command) }
         val what = whatToDo(kind, detail)
         val command = ParsedCommand(detail.command)
         return when (kind) {
@@ -257,7 +258,7 @@ class ActionText(
     ): String =
         when (kind) {
             ActionKind.ASK_PARENT, ActionKind.ANSWER_PARENT, ActionKind.ADD_POST -> "${detail.audience}에게 보내지 않기로 했어요."
-            else -> "${what(kind, detail)} ${work(kind)} 하지 않기로 했어요."
+            else -> detail.device?.let { cancelDevice(it.command) } ?: "${what(kind, detail)} ${work(kind)} 하지 않기로 했어요."
         }
 
     fun notUndoable(
