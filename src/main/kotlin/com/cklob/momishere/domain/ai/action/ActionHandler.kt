@@ -40,6 +40,12 @@ interface ActionHandler {
         target: ActionTarget?,
     ): () -> ActionStep
 
+    /** 남에게 보이는 일이면 누가 볼 수 있는지 적은 글. 있으면 먼저 묻는다. */
+    fun audience(
+        memberId: Long,
+        kind: ActionKind,
+    ): String? = null
+
     /** [executedAt]에 한 일 하나를 원래 값으로 되돌린다. */
     fun revert(
         memberId: Long,

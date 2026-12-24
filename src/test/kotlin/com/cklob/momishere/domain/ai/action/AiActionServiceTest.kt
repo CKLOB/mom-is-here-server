@@ -1153,7 +1153,7 @@ private class FakeShopping(
     }
 }
 
-private class FakeActions(
+class FakeActions(
     base: AiActionRepository = mock(AiActionRepository::class.java),
 ) : AiActionRepository by base {
     val rows = mutableListOf<AiAction>()
@@ -1183,6 +1183,16 @@ private class FakeActions(
         ids: Collection<Long>,
     ) = rows.filter { it.memberId == memberId && it.id in ids }
 
+    override fun findAllUnfinishedGuides(limit: Int) =
+        rows.filter {
+            it.kind == ActionKind.ADD_GUIDE &&
+                it.state == AiActionState.DONE &&
+                it.detail
+                    ?.steps
+                    ?.single()
+                    ?.after == null
+        }
+
     override fun findFirstByMemberIdAndExecutedAtLessThanOrderByExecutedAtDesc(
         memberId: Long,
         before: Instant,
@@ -1194,7 +1204,7 @@ private class FakeActions(
     ) = rows.filter { it.memberId == memberId && it.executedAt == executedAt }.sortedByDescending { it.id }
 }
 
-private class FakeRequests(
+class FakeRequests(
     base: AiActionRequestRepository = mock(AiActionRequestRepository::class.java),
 ) : AiActionRequestRepository by base {
     private val rows = mutableListOf<AiActionRequest>()

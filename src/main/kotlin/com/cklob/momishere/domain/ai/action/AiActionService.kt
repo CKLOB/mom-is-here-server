@@ -1,6 +1,7 @@
 package com.cklob.momishere.domain.ai.action
 
 import com.cklob.momishere.domain.ai.context.toKstDate
+import com.cklob.momishere.domain.knowhow.guide.GuideResDto
 import com.cklob.momishere.global.exception.ExpectedException
 import org.slf4j.LoggerFactory
 import org.springframework.boot.context.properties.ConfigurationProperties
@@ -37,6 +38,9 @@ val ACTION_RETENTION: Duration = Duration.ofHours(24)
 val ACTION_CONFIRM_WINDOW: Duration = Duration.ofMinutes(10)
 
 private const val MAX_TARGETS = 50
+
+/** 말한 본문을 여러 글에 똑같이 덮어쓰지 않게 하나만 고친다. 하나만 찾을 수 있는 저장도 이름을 말해야 한다. */
+private val ONE_AT_A_TIME = setOf(ActionKind.UPDATE_TIP, ActionKind.UPDATE_FAMILY_RECIPE, ActionKind.SAVE_TIP)
 
 /**
  * AI가 말에서 뽑은 명령을 회원 본인의 데이터에 실행하고, 확인받고, 되돌린다 (docs/spec/ai-action.md, ADR 0027).
@@ -111,7 +115,7 @@ class AiActionService(
             }
         return TalkState(
             pending = pending.joinToString(" ", transform = ::ask).ifEmpty { null },
-            canUndo = findLatest(memberId, now()).orEmpty().any { it.state == AiActionState.DONE },
+            canUndo = findLatest(memberId, now()).orEmpty().any { it.state == AiActionState.DONE && it.kind.undoable },
         )
     }
 
@@ -145,9 +149,12 @@ class AiActionService(
     ): ActionResult {
         val asked = result.status == ActionStatus.NEEDS_CONFIRM
         return when {
-            asked && action?.state == AiActionState.DONE -> done(result.kind, action)
             asked && action != null && isAnswerable(action) -> result
-            result.undoable && action?.state == AiActionState.DONE -> result
+            (asked || result.undoable) && action?.state == AiActionState.DONE ->
+                done(result.kind, action).let { if (it.undoable) it else it.copy(actionId = null) }
+            // 바로 하는 일이라 취소됐으면 뒤에서 만들다 실패한 것이다.
+            action?.kind == ActionKind.ADD_GUIDE && action.state == AiActionState.CANCELED ->
+                ActionResult(result.kind, ActionStatus.FAILED, "생활 가이드를 만들지 못했어요. 다시 말해 주세요.")
             else -> result.copy(actionId = null, undoable = false)
         }
     }
@@ -278,10 +285,7 @@ class AiActionService(
     private fun isAnswerable(action: AiAction): Boolean =
         action.state == AiActionState.PENDING && action.createdAt > now() - ACTION_CONFIRM_WINDOW
 
-    private fun ask(action: AiAction): String {
-        val detail = requireNotNull(action.detail)
-        return text().ask(action.kind, detail.steps, ParsedCommand(detail.command))
-    }
+    private fun ask(action: AiAction): String = text().ask(action.kind, requireNotNull(action.detail))
 
     /** [before]보다 먼저 온 요청 중 가장 최근 것이 한 일. 이미 되돌린 것도 들어 있다. 24시간이 지났거나 없으면 null이다. */
     private fun findLatest(
@@ -333,20 +337,16 @@ class AiActionService(
                 detail = null,
                 createdAt = request.createdAt,
             )
-        if (kind.name.startsWith("ADD_")) {
-            val add = handler.prepare(memberId, kind, parsed, null)
-            action.complete(ActionDetail(command, listOf(add())), request.createdAt)
-            return done(kind.name, actionRepository.save(action))
-        }
-        val targets = find(memberId, kind, parsed)
+        val audience = handler.audience(memberId, kind)
+        val targets = if (kind.isAdd()) listOf(null) else find(memberId, kind, parsed)
         val changes = targets.map { handler.prepare(memberId, kind, parsed, it) }
-        if (kind.isDelete() || targets.size > 1) {
-            val detail = ActionDetail(command, targets.map { ActionStep(before = it) })
+        val detail = ActionDetail(command, targets.map { ActionStep(before = it) }, audience)
+        if (kind.isDelete() || targets.size > 1 || audience != null) {
             action.detail = detail
             val id = actionRepository.save(action).id
-            return ActionResult(kind.name, ActionStatus.NEEDS_CONFIRM, text().ask(kind, detail.steps, parsed), actionId = id)
+            return ActionResult(kind.name, ActionStatus.NEEDS_CONFIRM, text().ask(kind, detail), actionId = id)
         }
-        action.complete(ActionDetail(command, changes.map { it() }), request.createdAt)
+        action.complete(detail.copy(steps = changes.map { it() }), request.createdAt)
         return done(kind.name, actionRepository.save(action))
     }
 
@@ -354,8 +354,8 @@ class AiActionService(
         kind: String,
         action: AiAction,
     ): ActionResult {
-        val steps = requireNotNull(action.detail).steps
-        return ActionResult(kind, ActionStatus.DONE, text().done(action.kind, steps), actionId = action.id, undoable = true)
+        val text = text().done(action.kind, requireNotNull(action.detail))
+        return ActionResult(kind, ActionStatus.DONE, text, actionId = action.id, undoable = action.kind.undoable)
     }
 
     private fun refused(
@@ -378,25 +378,30 @@ class AiActionService(
         }
         val handler = handlerOf(action.kind)
         val detail = requireNotNull(action.detail)
-        val targets = detail.steps.mapNotNull { it.before }
+        val before = detail.steps.map { it.before }
+        val targets = before.filterNotNull()
         blockedReason(action, targets)?.let { return refused(kind, it) }
+        if (detail.audience != handler.audience(action.memberId, action.kind)) {
+            action.close(AiActionState.CANCELED)
+            return refused(kind, "물어본 뒤에 볼 수 있는 사람이 바뀌어서 하지 않았어요. 다시 말해 주세요.")
+        }
         if (targets.any { it != handler.findCurrent(action.memberId, it) }) {
             action.close(AiActionState.CANCELED)
-            return refused(kind, "물어본 뒤에 ${text().names(targets)} ${action.kind.target?.label}이 바뀌었거나 없어져서 하지 않았어요.")
+            return refused(kind, "물어본 뒤에 ${changed(action, targets)} 바뀌었거나 없어져서 하지 않았어요.")
         }
         val command = ParsedCommand(detail.command)
-        val changes = targets.map { handler.prepare(action.memberId, action.kind, command, it) }
+        val changes = before.map { handler.prepare(action.memberId, action.kind, command, it) }
         action.complete(detail.copy(steps = changes.map { it() }), executedAt)
         return done(kind.name, action)
     }
 
     private fun cancel(action: AiAction): ActionResult {
         val kind = ActionKind.CANCEL
-        val steps = action.detail?.steps
+        val detail = action.detail
         return when (action.state) {
             AiActionState.PENDING -> {
                 action.close(AiActionState.CANCELED)
-                ActionResult(kind.name, ActionStatus.DONE, text().canceled(action.kind, steps.orEmpty()), actionId = action.id)
+                ActionResult(kind.name, ActionStatus.DONE, text().canceled(action.kind, requireNotNull(detail)), actionId = action.id)
             }
             AiActionState.CANCELED -> ActionResult(kind.name, ActionStatus.DONE, "이미 하지 않기로 한 일이에요.", actionId = action.id)
             else -> refused(kind, "이미 한 일이라 취소할 수 없어요.")
@@ -414,16 +419,52 @@ class AiActionService(
         if (action.state == AiActionState.UNDONE) return refused(kind, "이미 되돌린 일이에요.")
         if (action.state != AiActionState.DONE) return refused(kind, "하지 않은 일이라 되돌릴 수 없어요.")
         val handler = handlerOf(action.kind)
-        val steps = requireNotNull(action.detail).steps
+        val detail = requireNotNull(action.detail)
+        if (!action.kind.undoable) return refused(kind, text().notUndoable(action.kind, detail))
+        val steps = detail.steps
         blockedReason(action, steps.mapNotNull { it.before })?.let { return refused(kind, it) }
         val results = steps.mapNotNull { it.after }
         if (results.any { it != handler.findCurrent(action.memberId, it) }) {
-            return refused(kind, "그 뒤에 ${text().names(results)} ${action.kind.target?.label}이 바뀌었거나 없어져서 되돌리지 않았어요.")
+            return refused(kind, "그 뒤에 ${changed(action, results)} 바뀌었거나 없어져서 되돌리지 않았어요.")
         }
         steps.asReversed().forEach { handler.revert(action.memberId, it, requireNotNull(action.executedAt)) }
-        val text = text().undone(action.kind, steps)
+        val text = text().undone(action.kind, detail)
         action.close(AiActionState.UNDONE)
         return ActionResult(kind.name, ActionStatus.DONE, text, actionId = action.id)
+    }
+
+    /**
+     * 뒤에서 만들던 생활 가이드를 끝낸다. 만들지 못했으면 [guide]가 null이다.
+     * 그사이 되돌렸거나 탈퇴해 기록이 없으면 false를 돌려준다. 그때는 부른 쪽이 만든 가이드를 버린다.
+     */
+    fun finishGuide(
+        memberId: Long,
+        actionId: Long,
+        guide: GuideResDto?,
+    ): Boolean =
+        locked(memberId) {
+            val action = actionRepository.findByIdAndMemberId(actionId, memberId)
+            val detail = action?.detail
+            when {
+                detail == null || action.state != AiActionState.DONE -> false
+                else -> {
+                    if (guide == null) {
+                        action.close(AiActionState.CANCELED)
+                    } else {
+                        action.detail = detail.copy(steps = listOf(ActionStep(after = guide.toTarget())))
+                    }
+                    true
+                }
+            }
+        }
+
+    /** "'우유' 장보기 항목이". */
+    private fun changed(
+        action: AiAction,
+        targets: List<ActionTarget>,
+    ): String {
+        val label = requireNotNull(action.kind.target).label
+        return "${text().names(targets)} $label${subjectParticle(label)}"
     }
 
     /** 이미 있던 것을 다루는 일은 연동과 동의가 있을 때만 한다. */
@@ -441,12 +482,15 @@ class AiActionService(
     ): List<ActionTarget> {
         val handler = handlerOf(kind)
         val label = handler.type.label
-        if (!handler.isNamed(command)) throw ActionStop(ActionStatus.INVALID, "어떤 ${label}인지 이름을 알려 주세요.")
+        val all = command.all && kind !in ONE_AT_A_TIME
+        if (!handler.isNamed(command) || (kind in ONE_AT_A_TIME && command.title == null)) {
+            throw ActionStop(ActionStatus.INVALID, "어떤 ${label}인지 이름을 알려 주세요.")
+        }
         val found = handler.find(memberId, kind, command)
         val asked = handler.nameOf(command)?.let { "'$it' " }.orEmpty()
-        if (found.isEmpty()) throw ActionStop(ActionStatus.NOT_FOUND, "$asked${label}을 찾지 못했어요.")
-        if (found.size > 1 && !command.all) {
-            val text = "$asked${label}이 ${found.size}개 있어요. 어느 것인지 알려 주세요."
+        if (found.isEmpty()) throw ActionStop(ActionStatus.NOT_FOUND, "$asked$label${objectParticle(label)} 찾지 못했어요.")
+        if (found.size > 1 && !all) {
+            val text = "$asked$label${subjectParticle(label)} ${found.size}개 있어요. 어느 것인지 알려 주세요."
             throw ActionStop(ActionStatus.AMBIGUOUS, text, text().candidates(found))
         }
         if (found.size > MAX_TARGETS) throw ActionStop(ActionStatus.NOT_ALLOWED, "한 번에 ${MAX_TARGETS}개까지만 바꿀 수 있어요.")
