@@ -137,14 +137,19 @@
 
 `GET /v1/ai-voice/defaults?relationLabel=할머니`
 
-- 인증 필수. `relationLabel`(선택)을 주면 그 관계에 어울리는 목소리만 돌려준다. 아빠·할아버지·오빠처럼 남성 호칭이면 `DAD`, 나머지는 `MOM`이다. 생략하면 모두 돌려준다.
+- 인증 필수. `relationLabel`(선택)을 주면 그 관계에 어울리는 목소리만 돌려준다.
+- `relationLabel`을 엄마·아빠·형오빠·누나언니·할머니·할아버지 여섯 갈래로 가른다(이슈 #303). "할아버지"가 "아버"를 품고 있어도 조부모로 먼저 본다. 어디에도 안 맞으면 `MOM`이다.
+- 그 갈래로 나눠 둔 목소리(`relation`)가 있으면 그것만 돌려준다. 없으면 지금처럼 `persona`(엄마는 `MOM`, 아빠·할아버지·형오빠는 `DAD`, 누나언니·할머니는 `MOM`)로만 거른다. 생략하면 모두 돌려준다.
 - 응답: `200 OK`
 
 ```json
 [
-  { "key": "mom-warm", "persona": "MOM", "name": "포근한 목소리", "previewUrl": "https://cdn.example.com/mom-warm.mp3" }
+  { "key": "mom-warm", "persona": "MOM", "relation": null, "name": "포근한 목소리", "previewUrl": "https://cdn.example.com/mom-warm.mp3" },
+  { "key": "grandma-warm", "persona": "MOM", "relation": "GRANDMA", "name": "포근한 할머니 목소리", "previewUrl": null }
 ]
 ```
+
+- `relation`은 형오빠·누나언니·할머니·할아버지로 나눠 두지 않은 목소리면 `null`이다.
 
 - 목소리는 서버 설정으로 더한다 ([ai-service.md](../setup/ai-service.md)). 설정이 없으면 빈 배열이고, 앱은 고르는 화면을 숨긴다.
 - `previewUrl`은 인증 없이 바로 재생하는 파일 주소다. 준비되지 않았으면 `null`이다.
@@ -177,17 +182,19 @@
 - 요청 본문(`StartAiCallBodyReqDto`)에 선택 필드 `personaId: Long?`을 추가한다.
 - `personaId`가 주어졌는데 본인 소유가 아니거나 존재하지 않으면 `404 Not Found`를 반환한다.
 - 페르소나에 `tonePreset`이 설정되어 있으면 `CallContext.style`로 사용한다.
-- 기본 음성은 `relationLabel`로 고른다. 아빠·할아버지·오빠처럼 남성 호칭이면 요청의 `persona`와 상관없이 아빠 음성을 쓰고, 나머지는 요청의 `persona`를 따른다.
-- 통화 음성은 다음 순서로 고른다 (이슈 #230).
+- 기본 음성은 `relationLabel`로 고른다. 엄마·아빠·형오빠·누나언니·할머니·할아버지 여섯 갈래로 가르고(2-9절과 같은 분류), 요청의 `persona`와 다른 쪽(예: 아빠·할아버지·형오빠)이면 그 쪽 `persona`를 쓴다.
+- 통화 음성은 다음 순서로 고른다 (이슈 #230, #303).
 
 | 순서 | 음성 | 티켓 `voiceId` | 티켓 `voiceSource` | 응답 `voiceSource` | "합성 음성" 안내 |
 | --- | --- | --- | --- | --- | --- |
 | 1 | `voiceOwnerId`가 등록하고 동의한 음색 | 있음 | `cloned` | `CLONED` | 한다 |
 | 2 | 페르소나에 고른 `voiceKey` | 있음 | `default` | `DEFAULT` | 하지 않는다 |
-| 3 | 위의 기본 음성 | 없음 | 없음 | `DEFAULT` | 하지 않는다 |
+| 3 | 그 관계(`relation`)로 나눠 둔 첫 번째 기본 목소리 | 있음 | `default` | `DEFAULT` | 하지 않는다 |
+| 4 | 위의 기본 음성(`CALL_MOM_VOICE_ID`·`CALL_DAD_VOICE_ID`) | 없음 | 없음 | `DEFAULT` | 하지 않는다 |
 
 - 부모가 동의를 철회했거나 음색을 지웠으면 1을 건너뛴다. AI 통화임을 밝히는 안내는 언제나 한다.
+- 3은 페르소나가 있을 때만 본다. 그 관계로 나눠 둔 목소리가 없으면 4로 간다.
 - AI 서비스는 `voiceId`가 있는데 `voiceSource`가 없으면 등록한 음색으로 보고 안내한다. 옛 서버가 만든 티켓이 그렇다.
-- 2의 음성 ID가 회원이 등록했거나 삭제를 기다리는 음색이면 설정 실수다. 서버는 그 음성을 쓰지 않고 3으로 말하며 오류 로그를 남긴다.
+- 2·3의 음성 ID가 회원이 등록했거나 삭제를 기다리는 음색이면 설정 실수다. 서버는 그 음성을 쓰지 않고 다음 순서로 말하며 오류 로그를 남긴다.
 - 통화 시작 응답의 `voiceSource`가 `CLONED`면 앱은 통화 화면에 합성 음성임을 표시한다.
 - 통화 맥락 JSON(`CallContext`, `parentProfile`과 같은 레벨)에 동일한 `customPersona` 객체를 포함한다. `CallTicketIssuer`가 직렬화한 `context` 문자열의 SHA-256이 티켓 `ctxHash`에 자동으로 반영된다.

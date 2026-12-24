@@ -52,18 +52,61 @@ fun CallPersona.toTicketPersona(): CallTicket.Persona =
         CallPersona.DAD -> CallTicket.Persona.DAD
     }
 
+/** 관계 호칭을 여섯 갈래로 가른다. persona는 그 갈래가 엄마·아빠 어느 쪽 음성·프로필에 속하는지다. */
+enum class RelationGroup(
+    val persona: CallPersona,
+) {
+    MOM(CallPersona.MOM),
+    DAD(CallPersona.DAD),
+    OLDER_BROTHER(CallPersona.DAD),
+    OLDER_SISTER(CallPersona.MOM),
+    GRANDMA(CallPersona.MOM),
+    GRANDPA(CallPersona.DAD),
+}
+
+// "할아버지"·"할머니"는 "아버"·"어머니" 계열 낱말을 품고 있어 아빠·엄마보다 먼저 봐야 한다
+private val GRANDPA_RELATION =
+    Regex("할아버|조부|\\bgrandpa\\b|\\bgrandfather\\b|\\bgranddad\\b|祖父|おじい", RegexOption.IGNORE_CASE)
+private val GRANDMA_RELATION =
+    Regex("할머|조모|\\bgrandma\\b|\\bgrandmother\\b|\\bgranny\\b|祖母|おばあ", RegexOption.IGNORE_CASE)
+
+// "형부"(누나·언니의 남편)·"형수"(형·오빠의 아내)는 "형"을 품고 있지만 형·오빠가 아니다
+private val OLDER_BROTHER_RELATION =
+    Regex("형(?!부|수)|오빠|\\bbrother\\b|\\bbro\\b|兄|お兄", RegexOption.IGNORE_CASE)
+private val OLDER_SISTER_RELATION =
+    Regex("누나|언니|\\bsister\\b|姉|お姉", RegexOption.IGNORE_CASE)
 private val MALE_RELATION =
-    Regex("아빠|아버|오빠|삼촌|이모부|고모부|형님?$|\\b(grand)?(dad|father|pa)(dy)?\\b|\\b(grandpa|brother|uncle)\\b|父|兄|おじ", RegexOption.IGNORE_CASE)
+    Regex("아빠|아버|삼촌|이모부|고모부|\\b(dad|father|papa|daddy)\\b|\\buncle\\b|父|おじ", RegexOption.IGNORE_CASE)
+
+/**
+ * 관계 호칭을 엄마·아빠·형오빠·누나언니·할머니·할아버지 여섯 갈래로 가른다. 조부모 호칭을 먼저 봐서
+ * "할아버지"가 "아버" 때문에 아빠로, "할머니"가 엄마로 잘못 갈리지 않는다. 어디에도 안 맞으면
+ * 요청한 페르소나 쪽(엄마나 아빠)으로 둔다 - 앱은 페르소나 통화에 늘 MOM을 보낸다.
+ */
+fun relationGroupFor(
+    relationLabel: String,
+    requested: CallPersona,
+): RelationGroup {
+    val label = relationLabel.trim()
+    return when {
+        GRANDPA_RELATION.containsMatchIn(label) -> RelationGroup.GRANDPA
+        GRANDMA_RELATION.containsMatchIn(label) -> RelationGroup.GRANDMA
+        OLDER_BROTHER_RELATION.containsMatchIn(label) -> RelationGroup.OLDER_BROTHER
+        OLDER_SISTER_RELATION.containsMatchIn(label) -> RelationGroup.OLDER_SISTER
+        MALE_RELATION.containsMatchIn(label) -> RelationGroup.DAD
+        else -> if (requested == CallPersona.DAD) RelationGroup.DAD else RelationGroup.MOM
+    }
+}
 
 /**
  * 사용자 지정 페르소나의 기본 음성을 관계 호칭으로 고른다. 앱은 페르소나 통화에 늘 MOM을 보내서 아빠나 할아버지도 엄마 음성으로 말했다.
  * 고를 수 있는 기본 목소리도 이 구분으로 나눈다. 페르소나에 고른 목소리가 있으면 통화는 그 목소리를 먼저 쓴다.
- * ponytail: 호칭의 성별만 본다. 할머니·할아버지 목소리를 따로 두려면 구분을 늘린다.
+ * 형오빠·누나언니·할머니·할아버지까지 가르려면 [relationGroupFor]를 쓴다.
  */
 fun callPersonaFor(
     relationLabel: String,
     requested: CallPersona,
-): CallPersona = if (MALE_RELATION.containsMatchIn(relationLabel.trim())) CallPersona.DAD else requested
+): CallPersona = relationGroupFor(relationLabel, requested).persona
 
 fun AiStyle.toCallStyle(): CallContext.Style =
     when (this) {

@@ -12,6 +12,7 @@ import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 
 class CallSessionTest {
@@ -23,6 +24,75 @@ class CallSessionTest {
         listOf("엄마", "할머니", "언니", "이모", "형수", "Mom", "Grandma", "お母さん", "おばあちゃん").forEach {
             assertEquals(CallPersona.MOM, callPersonaFor(it, CallPersona.MOM), it)
         }
+    }
+
+    @Test
+    fun `관계 호칭을 엄마·아빠·형오빠·누나언니·할머니·할아버지 여섯 갈래로 가른다`() {
+        val cases =
+            mapOf(
+                "엄마" to RelationGroup.MOM,
+                "아빠" to RelationGroup.DAD,
+                "형" to RelationGroup.OLDER_BROTHER,
+                "오빠" to RelationGroup.OLDER_BROTHER,
+                "큰형" to RelationGroup.OLDER_BROTHER,
+                "형님" to RelationGroup.OLDER_BROTHER,
+                "누나" to RelationGroup.OLDER_SISTER,
+                "언니" to RelationGroup.OLDER_SISTER,
+                "할머니" to RelationGroup.GRANDMA,
+                "외할머니" to RelationGroup.GRANDMA,
+                "친할머니" to RelationGroup.GRANDMA,
+                "할아버지" to RelationGroup.GRANDPA,
+                "외할아버지" to RelationGroup.GRANDPA,
+                "친할아버지" to RelationGroup.GRANDPA,
+                // 영어
+                "Mom" to RelationGroup.MOM,
+                "Dad" to RelationGroup.DAD,
+                "Brother" to RelationGroup.OLDER_BROTHER,
+                "bro" to RelationGroup.OLDER_BROTHER,
+                "Sister" to RelationGroup.OLDER_SISTER,
+                "Grandma" to RelationGroup.GRANDMA,
+                "Grandmother" to RelationGroup.GRANDMA,
+                "Granny" to RelationGroup.GRANDMA,
+                "Grandpa" to RelationGroup.GRANDPA,
+                "Grandfather" to RelationGroup.GRANDPA,
+                // 일본어
+                "お母さん" to RelationGroup.MOM,
+                "お父さん" to RelationGroup.DAD,
+                "お兄さん" to RelationGroup.OLDER_BROTHER,
+                "兄" to RelationGroup.OLDER_BROTHER,
+                "お姉さん" to RelationGroup.OLDER_SISTER,
+                "姉" to RelationGroup.OLDER_SISTER,
+                "おばあちゃん" to RelationGroup.GRANDMA,
+                "祖母" to RelationGroup.GRANDMA,
+                "おじいちゃん" to RelationGroup.GRANDPA,
+                "祖父" to RelationGroup.GRANDPA,
+            )
+        cases.forEach { (label, expected) -> assertEquals(expected, relationGroupFor(label, CallPersona.MOM), label) }
+    }
+
+    @Test
+    fun `할아버지·할머니는 아버지·어머니 낱말을 품고 있어도 조부모로 먼저 본다`() {
+        assertEquals(RelationGroup.GRANDPA, relationGroupFor("할아버지", CallPersona.MOM))
+        assertEquals(RelationGroup.GRANDMA, relationGroupFor("할머니", CallPersona.MOM))
+        // 아빠·엄마로 잘못 가르지 않는다
+        assertNotEquals(RelationGroup.DAD, relationGroupFor("할아버지", CallPersona.MOM))
+        assertNotEquals(RelationGroup.MOM, relationGroupFor("할머니", CallPersona.DAD))
+    }
+
+    @Test
+    fun `형수·형부는 형오빠로 잘못 가르지 않는다`() {
+        assertEquals(RelationGroup.MOM, relationGroupFor("형수", CallPersona.MOM))
+        assertEquals(RelationGroup.MOM, relationGroupFor("형부", CallPersona.MOM))
+    }
+
+    @Test
+    fun `여섯 갈래는 CallPersona로 바르게 접힌다`() {
+        assertEquals(CallPersona.MOM, RelationGroup.MOM.persona)
+        assertEquals(CallPersona.MOM, RelationGroup.OLDER_SISTER.persona)
+        assertEquals(CallPersona.MOM, RelationGroup.GRANDMA.persona)
+        assertEquals(CallPersona.DAD, RelationGroup.DAD.persona)
+        assertEquals(CallPersona.DAD, RelationGroup.OLDER_BROTHER.persona)
+        assertEquals(CallPersona.DAD, RelationGroup.GRANDPA.persona)
     }
 
     @Test

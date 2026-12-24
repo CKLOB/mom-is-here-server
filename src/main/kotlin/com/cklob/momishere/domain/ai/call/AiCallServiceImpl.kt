@@ -16,6 +16,7 @@ import com.cklob.momishere.domain.ai.context.LifeContextService
 import com.cklob.momishere.domain.ai.memory.MemoryService
 import com.cklob.momishere.domain.ai.persona.AiPersonaIdReqDto
 import com.cklob.momishere.domain.ai.persona.AiPersonaService
+import com.cklob.momishere.domain.ai.voice.DefaultVoiceOption
 import com.cklob.momishere.domain.ai.voice.DefaultVoiceProperties
 import com.cklob.momishere.domain.ai.voiceclone.VoiceCloneService
 import com.cklob.momishere.domain.ai.voiceclone.VoiceSource
@@ -110,6 +111,7 @@ class AiCallServiceImpl(
                 ?.let { voiceCloneService.findCallVoiceId(reqDto.memberId, it) }
                 ?.let { CallVoice(it, VoiceSource.CLONED) }
                 ?: customPersona?.voiceKey?.let(::findDefaultVoice)
+                ?: customPersona?.let { findFirstDefaultVoice(relationGroupFor(it.relationLabel, persona)) }
         val language = memberService.findLanguage(reqDto.memberId)
         val capabilities = reqDto.deviceCapabilities.takeIf { actionProperties.usableInCalls && actionProperties.deviceUsable }
         // 통화에서 들은 사실은 통화 요약과 함께 가져오므로 요약을 남기는 통화에서만 기억한다.
@@ -178,11 +180,16 @@ class AiCallServiceImpl(
         )
     }
 
+    private fun findDefaultVoice(key: String): CallVoice? = defaultVoices.find(key)?.let(::toCallVoiceIfNotRegistered)
+
+    /** 회원이 목소리를 따로 안 골랐으면, 그 관계로 나눠 둔 첫 번째 기본 목소리를 쓴다. 없으면 null이라 엄마·아빠 기본 음성으로 이어진다. */
+    private fun findFirstDefaultVoice(group: RelationGroup): CallVoice? =
+        defaultVoices.options.firstOrNull { it.relation == group }?.let(::toCallVoiceIfNotRegistered)
+
     // 설정에 회원이 등록한 음색이 섞이면 합성 음성 안내 없이 그 목소리로 말하게 된다. 그 음성은 쓰지 않는다.
-    private fun findDefaultVoice(key: String): CallVoice? {
-        val option = defaultVoices.find(key) ?: return null
+    private fun toCallVoiceIfNotRegistered(option: DefaultVoiceOption): CallVoice? {
         if (voiceCloneService.isRegisteredVoice(option.voiceId)) {
-            log.error("Default voice is a registered voice, ignoring key={}", key)
+            log.error("Default voice is a registered voice, ignoring key={}", option.key)
             return null
         }
         return CallVoice(option.voiceId, VoiceSource.DEFAULT)
