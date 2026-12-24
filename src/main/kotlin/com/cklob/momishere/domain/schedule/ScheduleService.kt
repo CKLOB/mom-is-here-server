@@ -22,6 +22,20 @@ interface ScheduleService {
         reqDto: SaveScheduleReqDto,
     ): ScheduleResDto
 
+    /** 일정을 지금 완료한다. 이미 완료했으면 그대로 돌려준다. REPEAT은 루틴 API로 완료하므로 400을 던진다. */
+    fun completeSchedule(
+        memberId: Long,
+        kind: ScheduleKind,
+        id: Long,
+    ): ScheduleResDto
+
+    /** 일정의 완료를 취소한다. 완료하지 않았으면 그대로 돌려준다. */
+    fun cancelCompletion(
+        memberId: Long,
+        kind: ScheduleKind,
+        id: Long,
+    ): ScheduleResDto
+
     /** 없거나 다른 회원의 것이면 404를 던진다. */
     fun deleteSchedule(
         memberId: Long,

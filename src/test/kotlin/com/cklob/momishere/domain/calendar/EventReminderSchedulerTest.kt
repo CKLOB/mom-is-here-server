@@ -162,6 +162,24 @@ class EventReminderSchedulerTest {
     }
 
     @Test
+    fun `완료한 일정은 알리지 않고 알림을 만드는 사이 완료해도 보내지 않는다`() {
+        events += event(1L).apply { completedAt = now }
+        scheduler.sendDue()
+        events += event(2L, location = "강남역")
+        weather = {
+            events.last().completedAt = now
+            null
+        }
+        scheduler.sendDue()
+        assertEquals(emptyList(), sent)
+
+        events.last().completedAt = null
+        weather = { null }
+        scheduler.sendDue()
+        assertEquals(1, sent.size)
+    }
+
+    @Test
     fun `한 일정이 실패해도 다음 일정은 알린다`() {
         events += event(1L, memberId = 9L, source = CalendarEventSource.DEVICE)
         events += event(2L)
@@ -181,7 +199,19 @@ class EventReminderSchedulerTest {
     ) = CalendarEvent(memberId, "치과", at(start), at(start).plusSeconds(3600), location = location, source = source, id = id)
 
     private fun copy(e: CalendarEvent) =
-        CalendarEvent(e.memberId, e.title, e.startAt, e.endAt, e.externalId, e.allDay, e.location, e.source, e.createdAt, e.id)
+        CalendarEvent(
+            e.memberId,
+            e.title,
+            e.startAt,
+            e.endAt,
+            e.externalId,
+            e.allDay,
+            e.location,
+            e.source,
+            e.createdAt,
+            e.completedAt,
+            e.id,
+        )
 
     private fun at(local: String): Instant = LocalDateTime.parse(local).atZone(ZoneId.of("Asia/Seoul")).toInstant()
 }

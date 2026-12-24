@@ -3,6 +3,7 @@ package com.cklob.momishere.domain.calendar
 import com.cklob.momishere.domain.routine.RoutineCategory
 import com.cklob.momishere.global.exception.ExpectedException
 import com.cklob.momishere.global.exception.GlobalExceptionHandler
+import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.databind.SerializationFeature
 import org.mockito.BDDMockito.given
@@ -28,6 +29,7 @@ import org.springframework.web.method.support.ModelAndViewContainer
 import java.time.Instant
 import java.time.LocalDate
 import kotlin.test.Test
+import kotlin.test.assertEquals
 
 class CalendarControllerTest {
     private val calendarService = mock(CalendarService::class.java)
@@ -145,6 +147,19 @@ class CalendarControllerTest {
             .andExpect(jsonPath("$.id").value(10))
             .andExpect(jsonPath("$.title").value("치과 예약"))
             .andExpect(jsonPath("$.externalId").value("device-event-10"))
+    }
+
+    @Test
+    fun `완료한 일정도 예전 응답의 모양은 그대로다`() {
+        val event = CalendarEventResDto(10L, "치과", Instant.EPOCH, Instant.EPOCH, completedAt = Instant.EPOCH)
+
+        val json = objectMapper.valueToTree<JsonNode>(event)
+
+        assertEquals(
+            setOf("id", "title", "startAt", "endAt", "externalId", "allDay", "location", "source"),
+            json.fieldNames().asSequence().toSet(),
+        )
+        assertEquals(event.copy(completedAt = null), objectMapper.treeToValue(json, CalendarEventResDto::class.java))
     }
 
     @Test
