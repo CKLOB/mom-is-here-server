@@ -17,6 +17,7 @@ import com.cklob.momishere.domain.ai.persona.AiPersonaIdReqDto
 import com.cklob.momishere.domain.ai.persona.AiPersonaPromptData
 import com.cklob.momishere.domain.ai.persona.AiPersonaResDto
 import com.cklob.momishere.domain.ai.persona.AiPersonaService
+import com.cklob.momishere.domain.ai.wakeup.WakeUpProposalService
 import com.cklob.momishere.domain.auth.MemberLanguage
 import com.cklob.momishere.domain.auth.MemberService
 import com.cklob.momishere.domain.connect.ConnectService
@@ -95,6 +96,7 @@ class ChatServiceImplTest {
             consentService = consentService,
             familyRecipeService = familyRecipeService,
             aiActionService = aiActionService,
+            wakeUpProposalService = mock(WakeUpProposalService::class.java),
             aiServiceClient = AiServiceClient(RestClient.builder(), AiServiceProperties()),
             transactionTemplate = transactionTemplate,
             chatProperties = chatProperties,
@@ -1160,6 +1162,7 @@ class ChatServiceImplTest {
             consentService = consentService,
             familyRecipeService = familyRecipeService,
             aiActionService = aiActionService,
+            wakeUpProposalService = mock(WakeUpProposalService::class.java),
             aiServiceClient =
                 AiServiceClient(
                     RestClient.builder(),

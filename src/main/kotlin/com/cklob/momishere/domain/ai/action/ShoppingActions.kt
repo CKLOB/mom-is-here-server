@@ -3,6 +3,7 @@ package com.cklob.momishere.domain.ai.action
 import com.cklob.momishere.domain.shopping.CreateOwnedItemReqDto
 import com.cklob.momishere.domain.shopping.CreateShoppingItemReqDto
 import com.cklob.momishere.domain.shopping.ShoppingService
+import com.cklob.momishere.domain.shopping.UpdateShoppingItemReqDto
 import jakarta.validation.Validator
 import org.springframework.stereotype.Component
 import java.time.Instant
@@ -40,6 +41,12 @@ class ShoppingActions(
                 val reqDto = validator.requireValid(CreateShoppingItemReqDto(name = command.requireTitle(), quantity = command.quantity))
                 ({ ActionStep(after = shoppingService.addItem(memberId, reqDto).toTarget()) })
             }
+            kind == ActionKind.UPDATE_SHOPPING -> {
+                if (command.newTitle == null && command.quantity == null) throw nothingToChange()
+                val reqDto =
+                    validator.requireValid(UpdateShoppingItemReqDto(command.newTitle ?: item.name, command.quantity ?: item.quantity))
+                ({ ActionStep(target, shoppingService.updateItem(memberId, item.id, reqDto).toTarget()) })
+            }
             kind == ActionKind.CHECK_SHOPPING -> ({ ActionStep(target, shoppingService.setChecked(memberId, item.id, true).toTarget()) })
             else -> (
                 {
@@ -60,7 +67,8 @@ class ShoppingActions(
         when {
             before == null -> shoppingService.deleteItem(memberId, requireNotNull(after).id)
             after == null -> shoppingService.restoreItem(memberId, before)
-            else -> shoppingService.setChecked(memberId, after.id, before.checked)
+            before.checked != after.checked -> shoppingService.setChecked(memberId, after.id, before.checked)
+            else -> shoppingService.updateItem(memberId, after.id, UpdateShoppingItemReqDto(before.name, before.quantity))
         }
     }
 }
@@ -93,6 +101,11 @@ class PantryActions(
         target: ActionTarget?,
     ): () -> ActionStep {
         val item = target?.pantry
+        if (item != null && kind == ActionKind.UPDATE_PANTRY) {
+            if (command.newTitle == null && command.quantity == null) throw nothingToChange()
+            val reqDto = validator.requireValid(CreateOwnedItemReqDto(command.newTitle ?: item.name, quantity = command.quantity))
+            return { ActionStep(target, shoppingService.updateOwnedItem(memberId, item.id, reqDto).toTarget()) }
+        }
         if (item != null) {
             return {
                 shoppingService.deleteOwnedItem(memberId, item.id)

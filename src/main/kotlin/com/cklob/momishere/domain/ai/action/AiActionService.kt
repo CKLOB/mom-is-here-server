@@ -17,9 +17,13 @@ import java.time.Instant
 data class AiActionProperties(
     val enabled: Boolean = false,
     val token: String = "",
+    /** 폰이 실행하는 명령(#290)을 쓸지. [enabled]도 켜야 한다. */
+    val device: Boolean = false,
 ) {
     /** 통화에서도 쓸 수 있는지. 비밀값이 없으면 통화에서 온 요청을 모두 거절하므로 켜지 않은 것과 같다. */
     val usableInCalls: Boolean get() = enabled && token.isNotBlank()
+
+    val deviceUsable: Boolean get() = enabled && device
 }
 
 /** AI가 "응"과 "취소해 줘"를 명령으로 볼지 정하는 데 쓰는 지금 상태. */
@@ -39,8 +43,25 @@ val ACTION_CONFIRM_WINDOW: Duration = Duration.ofMinutes(10)
 
 private const val MAX_TARGETS = 50
 
+/** AI 서비스가 확인할 글을 읽는 길이. 넘으면 회원이 듣지 못한 내용을 확인하게 되고 결과를 보내는 요청도 거절된다. */
+private const val MAX_CONFIRM_LENGTH = 2000
+
+/** 가족의 질문을 다시 적을 수 없을 때 대신 쓰는 물음. */
+private const val ASK_ANSWER = "받은 질문에 답을 보낼까요?"
+
 /** 말한 본문을 여러 글에 똑같이 덮어쓰지 않게 하나만 고친다. 하나만 찾을 수 있는 저장도 이름을 말해야 한다. */
-private val ONE_AT_A_TIME = setOf(ActionKind.UPDATE_TIP, ActionKind.UPDATE_FAMILY_RECIPE, ActionKind.SAVE_TIP)
+private val ONE_AT_A_TIME =
+    setOf(
+        ActionKind.UPDATE_TIP,
+        ActionKind.UPDATE_FAMILY_RECIPE,
+        ActionKind.SAVE_TIP,
+        ActionKind.UPDATE_TASK,
+        ActionKind.UPDATE_SHOPPING,
+        ActionKind.UPDATE_PANTRY,
+        ActionKind.UPDATE_BILL,
+        ActionKind.ANSWER_PARENT,
+        ActionKind.UPDATE_POST,
+    )
 
 /**
  * AI가 말에서 뽑은 명령을 회원 본인의 데이터에 실행하고, 확인받고, 되돌린다 (docs/spec/ai-action.md, ADR 0027).
@@ -58,16 +79,19 @@ class AiActionService(
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
     private val handlers = handlers.associateBy { it.type }
+    private val devices = DeviceActions(actionRepository, properties, clock)
 
     /**
      * 명령을 순서대로 실행하고 결과를 돌려준다. 설정이 꺼져 있으면 아무것도 하지 않고 빈 목록이다.
      * 같은 [requestKey]가 다시 오면 실행하지 않고 처음 결과를 준다. 처리하다 멈춘 요청이면 남은 명령만 이어서 한다.
      * CONFIRM, CANCEL, UNDO 하나의 결과는 여러 개일 수 있다.
+     * [capabilities]는 이 말을 보낸 앱이 할 수 있는 일이다. 폰 명령의 결과는 다시 온 요청에도 지금 상태로 준다.
      */
     fun execute(
         memberId: Long,
         requestKey: String,
         commands: List<ActionCommand>,
+        capabilities: Set<DeviceCapability>? = null,
     ): List<ActionResult> {
         if (!properties.enabled) return emptyList()
         if (commands.size > MAX_ACTION_COMMANDS) {
@@ -75,19 +99,23 @@ class AiActionService(
         }
         val opened = locked(memberId) { findOrCreateRequest(memberId, requestKey, commands) }
         // AI가 같은 말을 다시 풀면 명령이 달라질 수 있다. 처음 것만 실행한다.
-        if (opened.commandsHash != commands.hashCode()) return opened.results.flatten()
+        if (opened.commandsHash != commands.hashCode()) return withDevice(memberId, withoutRevoked(memberId, opened.results.flatten()))
         val answersPending = commands.any { it.kind == ActionKind.CONFIRM.name || it.kind == ActionKind.CANCEL.name }
-        return commands.flatMapIndexed { index, command ->
-            val slot = CommandSlot(memberId, requestKey, index)
-            timed(command.kind) {
-                attempt(command.kind, { once(slot, !answersPending) { run(it, command) } }) { failed ->
-                    once(slot, !answersPending) { listOf(failed) }
+        val results =
+            commands.flatMapIndexed { index, command ->
+                val slot = CommandSlot(memberId, requestKey, index)
+                timed(command.kind) {
+                    attempt(command.kind, { once(slot, !answersPending) { run(it, command, capabilities) } }) { failed ->
+                        once(slot, !answersPending) { listOf(failed) }
+                    }
                 }
             }
-        }
+        return withDevice(memberId, results)
     }
 
     fun isEnabled(): Boolean = properties.enabled
+
+    fun isDeviceEnabled(): Boolean = properties.deviceUsable
 
     /** [requestKey]로 이미 실행한 결과. 처음 보는 요청이면 null이다. */
     fun findResults(
@@ -99,6 +127,7 @@ class AiActionService(
             ?.results
             ?.flatten()
             ?.ifEmpty { null }
+            ?.let { withDevice(memberId, withoutRevoked(memberId, it)) }
 
     /**
      * [askedIds]는 바로 앞 답변이 물어본 일이다. 10분 안이라도 그 뒤에 다른 이야기를 했으면 "응"이 그 일의 답이 아닐 수 있어 넣지 않는다.
@@ -114,7 +143,7 @@ class AiActionService(
                     isAnswerable(it)
             }
         return TalkState(
-            pending = pending.joinToString(" ", transform = ::ask).ifEmpty { null },
+            pending = pending.joinToString(" ") { if (isRevoked(it)) ASK_ANSWER else ask(it) }.ifEmpty { null },
             canUndo = findLatest(memberId, now()).orEmpty().any { it.state == AiActionState.DONE && it.kind.undoable },
         )
     }
@@ -149,6 +178,12 @@ class AiActionService(
     ): ActionResult {
         val asked = result.status == ActionStatus.NEEDS_CONFIRM
         return when {
+            action?.isGiven() == true -> devices.result(action, result.kind)
+            result.status == ActionStatus.WAITING_DEVICE && action?.state == AiActionState.UNDONE ->
+                ActionResult(result.kind, ActionStatus.DONE, "알람을 맞췄다가 되돌렸어요.")
+            // 기록을 지운 뒤라 폰이 했는지 모른다.
+            result.status == ActionStatus.WAITING_DEVICE ->
+                result.copy(text = "${result.text} 결과는 이제 볼 수 없어요.", actionId = null, device = null)
             asked && action != null && isAnswerable(action) -> result
             (asked || result.undoable) && action?.state == AiActionState.DONE ->
                 done(result.kind, action).let { if (it.undoable) it else it.copy(actionId = null) }
@@ -202,9 +237,10 @@ class AiActionService(
     ): List<ActionResult> =
         locked(slot.memberId) {
             val request = requireNotNull(requestRepository.findByMemberIdAndRequestKey(slot.memberId, slot.requestKey))
-            request.results.getOrNull(slot.index) ?: run {
+            request.results.getOrNull(slot.index)?.let { withoutRevoked(slot.memberId, it) } ?: run {
                 if (dropPending) findPending(request).forEach { it.close(AiActionState.CANCELED) }
-                block(request).also { request.results += listOf(it) }
+                // 폰이 할 일에는 문자 내용이 있고 곧 만료된다. 돌려줄 때마다 기록에서 다시 붙인다.
+                block(request).also { results -> request.results += listOf(results.map { it.copy(device = null) }) }
             }
         }
 
@@ -300,19 +336,26 @@ class AiActionService(
     private fun run(
         request: AiActionRequest,
         command: ActionCommand,
+        capabilities: Set<DeviceCapability>?,
     ): List<ActionResult> =
         when (val kind = ActionKind.entries.find { it.name == command.kind }) {
             null -> throw ActionStop(ActionStatus.INVALID, "할 수 없는 일이라 하지 않았어요.")
             ActionKind.CONFIRM ->
                 findPending(request)
                     .ifEmpty { throw ActionStop(ActionStatus.NOT_FOUND, "확인을 기다리는 일이 없어요.") }
-                    .map { confirm(it, request.createdAt) }
+                    .map { devices.blocked(kind, it.kind, capabilities) ?: confirm(it, request.createdAt) }
             ActionKind.CANCEL ->
                 findPending(request)
                     .ifEmpty { throw ActionStop(ActionStatus.NOT_FOUND, "취소할 일이 없어요.") }
                     .map(::cancel)
-            ActionKind.UNDO -> undoLatest(request)
-            else -> listOf(start(request, kind, command))
+            ActionKind.UNDO -> undoLatest(request, capabilities)
+            else ->
+                listOf(
+                    when (kind.capability) {
+                        null -> start(request, kind, command)
+                        else -> devices.blocked(kind, kind, capabilities) ?: devices.start(request, kind, command)
+                    },
+                )
         }
 
     /** 앞선 요청이 물어보고 아직 답을 듣지 못한 일. 같은 요청에 든 확인은 회원이 답한 것이 아니라서 이번 요청의 것은 뺀다. */
@@ -337,14 +380,18 @@ class AiActionService(
                 detail = null,
                 createdAt = request.createdAt,
             )
-        val audience = handler.audience(memberId, kind)
         val targets = if (kind.isAdd()) listOf(null) else find(memberId, kind, parsed)
+        val audience = handler.audience(memberId, kind, parsed, targets.first())
         val changes = targets.map { handler.prepare(memberId, kind, parsed, it) }
-        val detail = ActionDetail(command, targets.map { ActionStep(before = it) }, audience)
+        val detail = ActionDetail(command, targets.map { ActionStep(before = it) }, audience?.text, audience?.memberIds.orEmpty())
         if (kind.isDelete() || targets.size > 1 || audience != null) {
+            val text = text().ask(kind, detail)
+            if (text.length > MAX_CONFIRM_LENGTH) {
+                throw ActionStop(ActionStatus.INVALID, "글이 너무 길어서 말로는 보내거나 올릴 수 없어요. 앱에서 직접 써 주세요.")
+            }
             action.detail = detail
             val id = actionRepository.save(action).id
-            return ActionResult(kind.name, ActionStatus.NEEDS_CONFIRM, text().ask(kind, detail), actionId = id)
+            return ActionResult(kind.name, ActionStatus.NEEDS_CONFIRM, text, actionId = id)
         }
         action.complete(detail.copy(steps = changes.map { it() }), request.createdAt)
         return done(kind.name, actionRepository.save(action))
@@ -369,6 +416,7 @@ class AiActionService(
         executedAt: Instant,
     ): ActionResult {
         val kind = ActionKind.CONFIRM
+        if (action.isGiven()) return devices.result(action, kind.name)
         // 앱이 응답을 받지 못해 다시 보낼 수 있다.
         if (action.state == AiActionState.DONE) return done(kind.name, action)
         if (action.state != AiActionState.PENDING) return refused(kind, "이미 취소한 일이라 하지 않았어요.")
@@ -376,12 +424,14 @@ class AiActionService(
             action.close(AiActionState.CANCELED)
             return refused(kind, "확인할 시간이 지나서 하지 않았어요.", ActionStatus.NOT_FOUND)
         }
+        if (action.kind.capability != null) return devices.confirm(action, executedAt)
         val handler = handlerOf(action.kind)
         val detail = requireNotNull(action.detail)
         val before = detail.steps.map { it.before }
         val targets = before.filterNotNull()
         blockedReason(action, targets)?.let { return refused(kind, it) }
-        if (detail.audience != handler.audience(action.memberId, action.kind)) {
+        val command = ParsedCommand(detail.command)
+        if (detail.audience != null && !hasSameAudience(action.memberId, handler, action.kind, command, detail)) {
             action.close(AiActionState.CANCELED)
             return refused(kind, "물어본 뒤에 볼 수 있는 사람이 바뀌어서 하지 않았어요. 다시 말해 주세요.")
         }
@@ -389,15 +439,58 @@ class AiActionService(
             action.close(AiActionState.CANCELED)
             return refused(kind, "물어본 뒤에 ${changed(action, targets)} 바뀌었거나 없어져서 하지 않았어요.")
         }
-        val command = ParsedCommand(detail.command)
         val changes = before.map { handler.prepare(action.memberId, action.kind, command, it) }
         action.complete(detail.copy(steps = changes.map { it() }), executedAt)
         return done(kind.name, action)
     }
 
+    /** 물어본 글에 든 가족의 질문을 이제 AI에 보낼 수 없는지. 동의를 철회했거나 연결을 끊었을 때다 (ADR 0028). */
+    private fun isRevoked(action: AiAction): Boolean {
+        if (action.kind != ActionKind.ANSWER_PARENT) return false
+        val detail = action.detail ?: return true
+        return !hasSameAudience(action.memberId, handlerOf(action.kind), action.kind, ParsedCommand(detail.command), detail)
+    }
+
+    /** 저장해 둔 결과를 다시 줄 때 쓴다. 후보로 준 질문은 누구의 것인지 남기지 않아 늘 뺀다. */
+    private fun withoutRevoked(
+        memberId: Long,
+        results: List<ActionResult>,
+    ): List<ActionResult> =
+        results.map { result ->
+            val asked =
+                result.actionId.takeIf {
+                    result.kind == ActionKind.ANSWER_PARENT.name && result.status == ActionStatus.NEEDS_CONFIRM
+                }
+            when {
+                result.kind == ActionKind.ANSWER_PARENT.name && result.candidates.isNotEmpty() -> result.copy(candidates = emptyList())
+                asked != null &&
+                    actionRepository
+                        .findByIdAndMemberId(
+                            asked,
+                            memberId,
+                        )?.let(::isRevoked) != false -> result.copy(text = ASK_ANSWER)
+                else -> result
+            }
+        }
+
+    private fun hasSameAudience(
+        memberId: Long,
+        handler: ActionHandler,
+        kind: ActionKind,
+        command: ParsedCommand,
+        asked: ActionDetail,
+    ): Boolean =
+        try {
+            handler.audience(memberId, kind, command, asked.steps.first().before) ==
+                ActionAudience(asked.audience.orEmpty(), asked.audienceIds)
+        } catch (e: ActionStop) {
+            false
+        }
+
     private fun cancel(action: AiAction): ActionResult {
         val kind = ActionKind.CANCEL
         val detail = action.detail
+        if (action.isGiven()) return refused(kind, "이미 폰에 맡긴 일이라 여기서는 취소할 수 없어요. 폰에서 확인해 주세요.")
         return when (action.state) {
             AiActionState.PENDING -> {
                 action.close(AiActionState.CANCELED)
@@ -408,15 +501,23 @@ class AiActionService(
         }
     }
 
-    private fun undoLatest(request: AiActionRequest): List<ActionResult> =
-        (findLatest(request.memberId, request.createdAt) ?: throw ActionStop(ActionStatus.NOT_FOUND, "되돌릴 일이 없어요."))
+    private fun undoLatest(
+        request: AiActionRequest,
+        capabilities: Set<DeviceCapability>?,
+    ): List<ActionResult> {
+        val latest = findLatest(request.memberId, request.createdAt)
+        // "방금 거"가 폰이 하고 있는 일이면 그 앞에 한 일을 대신 되돌리지 않는다.
+        devices.requireNoneWaiting(request, latest?.first()?.executedAt)
+        return (latest ?: throw ActionStop(ActionStatus.NOT_FOUND, "되돌릴 일이 없어요."))
             .filter { it.state == AiActionState.DONE }
             .ifEmpty { throw ActionStop(ActionStatus.NOT_ALLOWED, "이미 되돌린 일이에요.") }
-            .map(::undo)
+            .map { devices.blocked(ActionKind.UNDO, it.kind, capabilities) ?: undo(it) }
+    }
 
     private fun undo(action: AiAction): ActionResult {
         val kind = ActionKind.UNDO
         if (action.state == AiActionState.UNDONE) return refused(kind, "이미 되돌린 일이에요.")
+        if (action.isGiven()) return devices.undo(action)
         if (action.state != AiActionState.DONE) return refused(kind, "하지 않은 일이라 되돌릴 수 없어요.")
         val handler = handlerOf(action.kind)
         val detail = requireNotNull(action.detail)
@@ -431,6 +532,38 @@ class AiActionService(
         val text = text().undone(action.kind, detail)
         action.close(AiActionState.UNDONE)
         return ActionResult(kind.name, ActionStatus.DONE, text, actionId = action.id)
+    }
+
+    /**
+     * 폰이 알린 결과를 기록한다. 처음 알린 것만 남고, 다시 알리면 그 결과를 준다.
+     * 폰은 시간이 지나면 시작하지 않으므로 늦게 온 성공도 제때 한 일로 보고 받는다.
+     */
+    fun reportDevice(
+        memberId: Long,
+        actionId: Long,
+        reqDto: DeviceResultReqDto,
+    ): ActionResult = locked(memberId) { devices.report(findGiven(memberId, actionId), reqDto) }
+
+    /** 폰에 준 일의 지금 결과. */
+    fun findDeviceResult(
+        memberId: Long,
+        actionId: Long,
+    ): ActionResult = devices.result(findGiven(memberId, actionId))
+
+    private fun findGiven(
+        memberId: Long,
+        actionId: Long,
+    ): AiAction =
+        actionRepository.findByIdAndMemberId(actionId, memberId)?.takeIf { isKept(it) && it.isGiven() }
+            ?: throw ExpectedException("폰에 맡긴 일을 찾을 수 없습니다.", HttpStatus.NOT_FOUND)
+
+    /** 저장한 결과에는 폰이 할 일이 없다. 폰에 맡긴 결과를 지금 상태로 바꾼다. */
+    private fun withDevice(
+        memberId: Long,
+        results: List<ActionResult>,
+    ): List<ActionResult> {
+        val current = refresh(memberId, listOf(results.filter { it.status == ActionStatus.WAITING_DEVICE })).single().iterator()
+        return results.map { if (it.status == ActionStatus.WAITING_DEVICE) current.next() else it }
     }
 
     /**
@@ -458,13 +591,14 @@ class AiActionService(
             }
         }
 
-    /** "'우유' 장보기 항목이". */
+    /** "'우유' 장보기 항목이". 질문은 남의 글이라 다시 적지 않는다. */
     private fun changed(
         action: AiAction,
         targets: List<ActionTarget>,
     ): String {
         val label = requireNotNull(action.kind.target).label
-        return "${text().names(targets)} $label${subjectParticle(label)}"
+        val names = if (action.kind.target == ActionTargetType.QUESTION) "" else "${text().names(targets)} "
+        return "$names$label${subjectParticle(label)}"
     }
 
     /** 이미 있던 것을 다루는 일은 연동과 동의가 있을 때만 한다. */
@@ -483,7 +617,7 @@ class AiActionService(
         val handler = handlerOf(kind)
         val label = handler.type.label
         val all = command.all && kind !in ONE_AT_A_TIME
-        if (!handler.isNamed(command) || (kind in ONE_AT_A_TIME && command.title == null)) {
+        if (!handler.isNamed(command) || (kind in ONE_AT_A_TIME && command.title == null && command.all)) {
             throw ActionStop(ActionStatus.INVALID, "어떤 ${label}인지 이름을 알려 주세요.")
         }
         val found = handler.find(memberId, kind, command)

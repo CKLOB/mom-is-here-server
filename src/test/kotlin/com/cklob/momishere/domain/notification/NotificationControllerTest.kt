@@ -85,6 +85,7 @@ class NotificationControllerTest {
                 careEnabled = false,
                 familyEnabled = true,
                 eventReminderEnabled = true,
+                wakeUpProposalEnabled = false,
             ),
         )
 
@@ -95,6 +96,7 @@ class NotificationControllerTest {
             .andExpect(jsonPath("$.careEnabled").value(false))
             .andExpect(jsonPath("$.familyEnabled").value(true))
             .andExpect(jsonPath("$.eventReminderEnabled").value(true))
+            .andExpect(jsonPath("$.wakeUpProposalEnabled").value(false))
     }
 
     @Test
@@ -118,6 +120,7 @@ class NotificationControllerTest {
                 careEnabled = false,
                 familyEnabled = true,
                 eventReminderEnabled = true,
+                wakeUpProposalEnabled = false,
             ),
         )
 

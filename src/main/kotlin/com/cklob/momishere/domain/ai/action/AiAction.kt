@@ -17,14 +17,18 @@ import jakarta.persistence.Table
 import org.hibernate.annotations.JdbcTypeCode
 import org.hibernate.type.SqlTypes
 import java.time.Instant
+import java.time.LocalDate
 
 enum class AiActionState {
     /** 회원이 확인하기를 기다린다. */
     PENDING,
+
+    /** 폰에 맡기고 결과를 기다린다. */
+    WAITING,
     DONE,
     UNDONE,
 
-    /** 회원이 취소했거나, 새 명령이 왔거나, 시간이 지났거나, 대상이 바뀌어 하지 않았다. */
+    /** 회원이 취소했거나, 새 명령이 왔거나, 시간이 지났거나, 대상이 바뀌었거나, 폰이 하지 못했다. */
     CANCELED,
 }
 
@@ -45,6 +49,30 @@ data class ActionGuideItem(
     val checked: Boolean,
 )
 
+data class ActionBill(
+    val id: Long,
+    val name: String,
+    val amount: Long?,
+    val dayOfMonth: Int,
+    val remindDaysBefore: Int,
+    val paidThrough: LocalDate?,
+)
+
+/** 부모님께 한 질문. 물어본 사람의 이름([asker])은 받은 질문에만 있고, 남의 글이라 질문은 앞부분만 남긴다. */
+data class ActionQuestion(
+    val id: Long,
+    val question: String,
+    val asker: String?,
+    val answered: Boolean,
+)
+
+data class ActionPost(
+    val id: Long,
+    val caption: String,
+    val hasImage: Boolean,
+    val postedOn: LocalDate,
+)
+
 /** 명령이 바꾸는 것 하나의 값. 하나만 있다. */
 data class ActionTarget(
     val event: CalendarEventResDto? = null,
@@ -55,6 +83,9 @@ data class ActionTarget(
     val familyRecipe: FamilyRecipeResDto? = null,
     val guide: GuideResDto? = null,
     val guideItem: ActionGuideItem? = null,
+    val bill: ActionBill? = null,
+    val question: ActionQuestion? = null,
+    val post: ActionPost? = null,
 )
 
 /** 대상 하나의 바꾸기 전과 바꾼 뒤. 새로 만들면 [before]가, 지웠거나 아직 하지 않았으면 [after]가 null이다. 만드는 중인 가이드는 둘 다 null이다. */
@@ -68,6 +99,10 @@ data class ActionDetail(
     val steps: List<ActionStep>,
     /** 남에게 보이는 일이면 누가 볼 수 있는지 적은 글. 물어볼 때와 달라지면 하지 않는다. */
     val audience: String? = null,
+    /** [audience]에 든 사람. 특정한 사람에게 보이는 일이 아니면 비어 있다. */
+    val audienceIds: Set<Long> = emptySet(),
+    /** 폰이 실행하는 명령이면 있다. 그때 [command]에는 폰에 줄 값이 없고 [steps]는 비어 있다. */
+    val device: DeviceState? = null,
 )
 
 /** 실행했거나 확인을 기다리는 명령 하나. 되돌리는 데 쓰고 24시간 뒤 지운다 (docs/spec/ai-action.md). */

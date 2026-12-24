@@ -2,17 +2,24 @@ package com.cklob.momishere.domain.ai.chat
 
 import com.cklob.momishere.domain.ai.AiStyleService
 import com.cklob.momishere.domain.ai.GetAiStyleReqDto
+import com.cklob.momishere.domain.ai.action.ActionCommand
+import com.cklob.momishere.domain.ai.action.ActionResult
 import com.cklob.momishere.domain.ai.action.ActionStatus
 import com.cklob.momishere.domain.ai.action.AiActionService
+import com.cklob.momishere.domain.ai.action.DeviceCapability
 import com.cklob.momishere.domain.ai.action.MAX_ACTION_COMMANDS
+import com.cklob.momishere.domain.ai.action.quotesFamily
 import com.cklob.momishere.domain.ai.clone.CloneService
 import com.cklob.momishere.domain.ai.clone.FindUsableProfileReqDto
 import com.cklob.momishere.domain.ai.context.KST
 import com.cklob.momishere.domain.ai.context.LifeContextService
+import com.cklob.momishere.domain.ai.context.UNTRACKED_FAMILY_ITEM_ID
 import com.cklob.momishere.domain.ai.context.isPersonal
+import com.cklob.momishere.domain.ai.context.toLifeText
 import com.cklob.momishere.domain.ai.memory.MemoryService
 import com.cklob.momishere.domain.ai.persona.AiPersonaIdReqDto
 import com.cklob.momishere.domain.ai.persona.AiPersonaService
+import com.cklob.momishere.domain.ai.wakeup.WakeUpProposalService
 import com.cklob.momishere.domain.auth.MemberLanguage
 import com.cklob.momishere.domain.auth.MemberService
 import com.cklob.momishere.domain.connect.ConnectService
@@ -94,6 +101,7 @@ class ChatServiceImpl(
     private val consentService: ConsentService,
     private val familyRecipeService: FamilyRecipeService,
     private val aiActionService: AiActionService,
+    private val wakeUpProposalService: WakeUpProposalService,
     private val aiServiceClient: AiServiceClient,
     private val transactionTemplate: TransactionTemplate,
     private val chatProperties: ChatProperties,
@@ -146,6 +154,7 @@ class ChatServiceImpl(
             familyItemIds.clear()
             lifeContext = buildLifeContext()
         }
+        if (actions.quotesFamily()) familyItemIds += UNTRACKED_FAMILY_ITEM_ID
         val request = buildChatRequest(reqDto.question, history, style, parent, persona?.toCustomPersona(), lifeContext, remember, acted)
         val result = answer(reqDto.memberId, request, language, acted)
         val family = parent?.profile.orEmpty()
@@ -203,7 +212,8 @@ class ChatServiceImpl(
                             // 이어받은 답변의 말도 다시 할 수 있어 그 근거도 함께 남긴다.
                             familyItemIds =
                                 (toFamilyItemIds(result.done) + familyItemIds + history.flatMap { it.familyItemIds.orEmpty() }).distinct(),
-                            actions = actions,
+                            // 폰이 할 일에는 문자 내용이 있고 곧 만료된다. 읽을 때마다 실행 기록에서 붙인다.
+                            actions = actions.map { it.copy(device = null) },
                             createdAt = now,
                         ),
                     ).toResDto(setOfNotNull(usedCloneId), personaId, aiActionService.refresh(reqDto.memberId, listOf(actions)).single())
@@ -225,29 +235,40 @@ class ChatServiceImpl(
         val memberId = reqDto.memberId
         val requestKey = toActionRequestKey(reqDto, history.firstOrNull()?.id)
         aiActionService.findResults(memberId, requestKey)?.let { done -> return CompletableFuture.completedFuture { ActionOutcome(done) } }
+        // 가족의 글이 든 답변은 history에서 빠지지만 그 답변이 물어본 일에도 답할 수 있어야 한다.
         val asked =
-            history
-                .firstOrNull()
+            reqDto.conversationId
+                ?.let(aiMessageRepository::findFirstByConversationIdOrderByIdDesc)
                 ?.actions
                 .orEmpty()
                 .filter { it.status == ActionStatus.NEEDS_CONFIRM }
         val state = aiActionService.findTalkState(memberId, asked.mapNotNull { it.actionId }.toSet())
+        // 깨워줄지 묻는 제안을 보고 한 말이면 "응"은 그 제안의 답이다.
+        val proposalAsk = reqDto.wakeUpProposalId?.let { wakeUpProposalService.findAsk(memberId, it) }
         val request =
             PlanRequest(
                 message = reqDto.question,
                 now = OffsetDateTime.now(KST),
                 history = toChatTurns(history),
-                pending = state.pending?.take(MAX_PENDING_LENGTH),
+                pending = (proposalAsk ?: state.pending)?.let { toLifeText(it, MAX_PENDING_LENGTH) },
                 canUndo = state.canUndo,
             )
+        val capabilities = reqDto.deviceCapabilities.takeIf { aiActionService.isDeviceEnabled() }
+
+        fun run(commands: List<ActionCommand>): List<ActionResult> =
+            if (reqDto.wakeUpProposalId == null || proposalAsk == null) {
+                aiActionService.execute(memberId, requestKey, commands, capabilities)
+            } else {
+                wakeUpProposalService.answer(memberId, reqDto.wakeUpProposalId, requestKey, commands, capabilities)
+            }
         return CompletableFuture.supplyAsync({
-            val plan = plan(memberId, request, language)
+            val plan = plan(memberId, request, language, capabilities)
             val commands = plan?.commands?.take(MAX_ACTION_COMMANDS)
             val truncated = plan != null && (plan.truncated || plan.commands.size > MAX_ACTION_COMMANDS)
             when {
                 commands == null -> ({ ActionOutcome(listOf(PLAN_FAILED)) })
                 commands.isEmpty() -> ({ ActionOutcome() })
-                else -> ({ ActionOutcome(aiActionService.execute(memberId, requestKey, commands), truncated) })
+                else -> ({ ActionOutcome(run(commands), truncated) })
             }
         }, planExecutor)
     }
@@ -261,6 +282,7 @@ class ChatServiceImpl(
         memberId: Long,
         request: PlanRequest,
         language: MemberLanguage,
+        capabilities: Set<DeviceCapability>?,
     ): ActionPlan? =
         try {
             aiServiceClient
@@ -269,7 +291,7 @@ class ChatServiceImpl(
                         .post()
                         .uri("/v1/actions/plan")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .body(withLanguage(request, language))
+                        .body(toPlanBody(request, language, capabilities))
                         .retrieve()
                         .body(ActionPlan::class.java)
                 } ?: ActionPlan(emptyList())

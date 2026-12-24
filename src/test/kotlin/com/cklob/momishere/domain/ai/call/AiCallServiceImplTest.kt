@@ -5,6 +5,7 @@ import com.cklob.momishere.domain.ai.AiStyleResDto
 import com.cklob.momishere.domain.ai.AiStyleService
 import com.cklob.momishere.domain.ai.GetAiStyleReqDto
 import com.cklob.momishere.domain.ai.action.AiActionProperties
+import com.cklob.momishere.domain.ai.action.DeviceCapability
 import com.cklob.momishere.domain.ai.chat.ChatService
 import com.cklob.momishere.domain.ai.chat.FindCallHistoryReqDto
 import com.cklob.momishere.domain.ai.clone.CloneProfileItem
@@ -21,6 +22,8 @@ import com.cklob.momishere.domain.ai.voice.DefaultVoiceOption
 import com.cklob.momishere.domain.ai.voice.DefaultVoiceProperties
 import com.cklob.momishere.domain.ai.voiceclone.VoiceCloneService
 import com.cklob.momishere.domain.ai.voiceclone.VoiceSource
+import com.cklob.momishere.domain.ai.wakeup.CallWakeUpProposal
+import com.cklob.momishere.domain.ai.wakeup.WakeUpProposalService
 import com.cklob.momishere.domain.auth.MemberLanguage
 import com.cklob.momishere.domain.auth.MemberService
 import com.cklob.momishere.domain.checkincall.CheckInCallService
@@ -47,6 +50,7 @@ import org.springframework.transaction.support.TransactionTemplate
 import java.security.MessageDigest
 import java.time.Duration
 import java.time.Instant
+import java.time.OffsetDateTime
 import java.util.Base64
 import java.util.HexFormat
 import java.util.Optional
@@ -54,6 +58,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class AiCallServiceImplTest {
@@ -78,6 +83,7 @@ class AiCallServiceImplTest {
     private val lifeContextService = mock(LifeContextService::class.java)
     private val callMemoService = mock(CallMemoService::class.java)
     private val memoryService = mock(MemoryService::class.java)
+    private val wakeUpProposalService = mock(WakeUpProposalService::class.java)
     private val callTicketIssuer = CallTicketIssuer(properties)
     private val transactionTemplate =
         object : TransactionTemplate() {
@@ -102,6 +108,7 @@ class AiCallServiceImplTest {
         lifeContextService = lifeContextService,
         callMemoService = callMemoService,
         memoryService = memoryService,
+        wakeUpProposalService = wakeUpProposalService,
         callTicketIssuer = callTicketIssuer,
         properties = properties,
         actionProperties = actionProperties,
@@ -145,6 +152,65 @@ class AiCallServiceImplTest {
         assertTrue(canAct(AiActionProperties(enabled = true, token = "secret")))
         assertFalse(canAct(AiActionProperties(enabled = true, token = " ")))
         assertFalse(canAct(AiActionProperties(enabled = false, token = "secret")))
+    }
+
+    @Test
+    fun `폰 명령을 켜고 앱이 알렸을 때만 할 수 있는 일을 통화와 티켓에 남긴다`() {
+        givenBasicCall()
+        val saved = mutableListOf<AiCall>()
+        given(aiCallRepository.save(anyCall())).willAnswer { invocation ->
+            val call = invocation.getArgument<AiCall>(0).also { saved += it }
+            AiCall(memberId = call.memberId, persona = call.persona, model = call.model, setupLatencyMs = 1, id = 42L)
+        }
+
+        fun claim(
+            device: Boolean,
+            capabilities: Set<DeviceCapability>?,
+        ): String? {
+            val ticket =
+                service(AiActionProperties(enabled = true, token = "secret", device = device))
+                    .start(StartAiCallReqDto(memberId = 1L, persona = CallPersona.MOM, deviceCapabilities = capabilities))
+                    .ticket
+            return Serializer.jacksonObjectMapper
+                .readTree(Base64.getUrlDecoder().decode(ticket.split(".")[1]))
+                .get("deviceCapabilities")
+                ?.toString()
+        }
+
+        assertEquals("[\"SMS\"]", claim(true, setOf(DeviceCapability.SMS)))
+        assertEquals("[]", claim(true, emptySet()))
+        assertNull(claim(true, null))
+        assertNull(claim(false, setOf(DeviceCapability.SMS)))
+        assertEquals(listOf(listOf("SMS"), emptyList(), null, null), saved.map { it.deviceCapabilities })
+        given(aiCallRepository.findById(1L)).willReturn(Optional.of(saved.first()))
+        assertEquals(OngoingCallDto(1L, setOf(DeviceCapability.SMS)), service.findOngoingCall(1L))
+    }
+
+    @Test
+    fun `알람을 맞출 수 있는 앱의 통화에만 깨워주기 제안을 티켓에 넣는다`() {
+        givenBasicCall()
+        val at = OffsetDateTime.parse("2026-12-25T09:00:00+09:00")
+        given(wakeUpProposalService.takeForCall(1L)).willReturn(CallWakeUpProposal("면접", at, at.minusHours(2)), null)
+
+        fun claim(capabilities: Set<DeviceCapability>?): String? {
+            val ticket =
+                service(AiActionProperties(enabled = true, token = "secret", device = true))
+                    .start(StartAiCallReqDto(memberId = 1L, persona = CallPersona.MOM, deviceCapabilities = capabilities))
+                    .ticket
+            return Serializer.jacksonObjectMapper
+                .readTree(Base64.getUrlDecoder().decode(ticket.split(".")[1]))
+                .get("wakeUpProposal")
+                ?.toString()
+        }
+
+        assertNull(claim(null))
+        assertNull(claim(setOf(DeviceCapability.SMS)))
+        verify(wakeUpProposalService, never()).takeForCall(anyLong())
+        assertEquals(
+            """{"title":"면접","eventAt":"2026-12-25T09:00:00+09:00","wakeAt":"2026-12-25T07:00:00+09:00"}""",
+            claim(setOf(DeviceCapability.ALARM)),
+        )
+        assertNull(claim(setOf(DeviceCapability.ALARM)))
     }
 
     @Test

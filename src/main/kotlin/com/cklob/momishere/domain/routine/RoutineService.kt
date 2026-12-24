@@ -86,6 +86,12 @@ interface RoutineService {
         changedAt: Instant,
     ): RoutineResDto
 
+    /** 이름과 반복을 [before]의 값으로 되돌린다. 마지막 완료와 예정일도 되돌린다. */
+    fun restoreRepeat(
+        memberId: Long,
+        before: RoutineResDto,
+    ): RoutineResDto
+
     /** 두 시각 사이에 완료한 루틴을 이름별 횟수로, 많이 한 순서로 돌려준다. 지운 루틴과 '마지막으로 한 날'은 뺀다. */
     fun countCompletions(
         memberId: Long,

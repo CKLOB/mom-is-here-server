@@ -5,9 +5,12 @@ import com.cklob.momishere.domain.ai.AiStyleResDto
 import com.cklob.momishere.domain.ai.AiStyleService
 import com.cklob.momishere.domain.ai.GetAiStyleReqDto
 import com.cklob.momishere.domain.ai.action.ActionCommand
+import com.cklob.momishere.domain.ai.action.ActionKind
 import com.cklob.momishere.domain.ai.action.ActionResult
 import com.cklob.momishere.domain.ai.action.ActionStatus
 import com.cklob.momishere.domain.ai.action.AiActionService
+import com.cklob.momishere.domain.ai.action.DeviceCapability
+import com.cklob.momishere.domain.ai.action.DeviceCommand
 import com.cklob.momishere.domain.ai.action.TalkState
 import com.cklob.momishere.domain.ai.clone.CloneProfileItem
 import com.cklob.momishere.domain.ai.clone.CloneService
@@ -20,6 +23,7 @@ import com.cklob.momishere.domain.ai.memory.MemoryService
 import com.cklob.momishere.domain.ai.persona.AiPersonaIdReqDto
 import com.cklob.momishere.domain.ai.persona.AiPersonaPromptData
 import com.cklob.momishere.domain.ai.persona.AiPersonaService
+import com.cklob.momishere.domain.ai.wakeup.WakeUpProposalService
 import com.cklob.momishere.domain.auth.MemberLanguage
 import com.cklob.momishere.domain.auth.MemberService
 import com.cklob.momishere.domain.connect.ConnectService
@@ -67,6 +71,7 @@ class ChatActionTest {
         val memberId: Long,
         val requestKey: String,
         val commands: List<ActionCommand>,
+        val capabilities: Set<DeviceCapability>?,
     )
 
     private val styleService = mock(AiStyleService::class.java)
@@ -74,6 +79,7 @@ class ChatActionTest {
     private val personaService = mock(AiPersonaService::class.java)
     private val lifeContextService = mock(LifeContextService::class.java)
     private val actionService = mock(AiActionService::class.java)
+    private val proposalService = mock(WakeUpProposalService::class.java)
     private val conversations = mock(AiConversationRepository::class.java)
     private val messageRepository = mock(AiMessageRepository::class.java)
 
@@ -114,6 +120,7 @@ class ChatActionTest {
             consentService = mock(ConsentService::class.java),
             familyRecipeService = mock(FamilyRecipeService::class.java),
             aiActionService = actionService,
+            wakeUpProposalService = proposalService,
             aiServiceClient =
                 AiServiceClient(
                     RestClient.builder(),
@@ -129,6 +136,7 @@ class ChatActionTest {
         given(conversations.findByIdAndMemberId(30L, ME)).willReturn(AiConversation(memberId = ME, id = 30L))
         given(conversations.save(anyArg(AiConversation(memberId = ME)))).willReturn(AiConversation(memberId = ME, id = 30L))
         given(messageRepository.findTop20ByConversationIdOrderByIdDesc(30L)).willAnswer { messages.reversed().take(20) }
+        given(messageRepository.findFirstByConversationIdOrderByIdDesc(30L)).willAnswer { messages.lastOrNull() }
         given(messageRepository.findAllByConversationIdOrderByIdAsc(30L)).willAnswer { messages.toList() }
         given(messageRepository.save(any(AiMessage::class.java))).willAnswer { call ->
             call.getArgument<AiMessage>(0).also {
@@ -144,9 +152,9 @@ class ChatActionTest {
         // mock은 목록을 돌려주는 함수에 null이 아니라 빈 목록을 준다.
         given(actionService.findResults(anyLong(), anyArg(""))).willReturn(null)
         given(actionService.findTalkState(anyLong(), anyArg(emptySet()))).willReturn(TalkState(pending = null, canUndo = false))
-        given(actionService.execute(anyLong(), anyArg(""), anyArg(emptyList()))).willAnswer { call ->
+        given(actionService.execute(anyLong(), anyArg(""), anyArg(emptyList()), any())).willAnswer { call ->
             assertFalse(TransactionSynchronizationManager.isActualTransactionActive())
-            executed += Executed(call.getArgument(0), call.getArgument(1), call.getArgument(2))
+            executed += Executed(call.getArgument(0), call.getArgument(1), call.getArgument(2), call.getArgument(3))
             results
         }
         given(actionService.refresh(anyLong(), anyArg(emptyList()))).willAnswer { it.getArgument(1) }
@@ -161,7 +169,11 @@ class ChatActionTest {
         requestId: String? = null,
         cloneId: Long? = null,
         personaId: Long? = null,
-    ) = service.send(SendChatQuestionReqDto(ME, conversationId, question, cloneId, personaId, requestId))
+        deviceCapabilities: Set<DeviceCapability>? = null,
+        wakeUpProposalId: Long? = null,
+    ) = service.send(
+        SendChatQuestionReqDto(ME, conversationId, question, cloneId, personaId, requestId, deviceCapabilities, wakeUpProposalId),
+    )
 
     @Test
     fun `꺼져 있으면 plan을 부르지 않고 지금처럼 답한다`() {
@@ -173,6 +185,65 @@ class ChatActionTest {
         assertTrue(executed.isEmpty())
         assertFalse(chatBodies.single().has("actionResults"))
         assertEquals(emptyList(), answer.actions)
+    }
+
+    @Test
+    fun `앱이 할 수 있는 일을 plan과 실행에 넘기고 폰이 할 일은 저장하지 않는다`() {
+        given(actionService.isDeviceEnabled()).willReturn(true)
+        val device = DeviceCommand(ActionKind.SEND_SMS, name = "민수", body = "십 분 늦어")
+        val waiting = ActionResult("SEND_SMS", ActionStatus.WAITING_DEVICE, "보낼게요.", actionId = 103L, device = device)
+        results = listOf(waiting)
+
+        val answer = say("민수한테 늦는다고 보내줘", deviceCapabilities = setOf(DeviceCapability.SMS))
+
+        assertEquals("[\"SMS\"]", planBodies.single().path("deviceCapabilities").toString())
+        assertEquals(setOf(DeviceCapability.SMS), executed.single().capabilities)
+        // AI는 폰이 할 일을 쓰지 않는다.
+        val told = chatBodies.single().path("actionResults").single()
+        assertEquals("WAITING_DEVICE", told.path("status").asText())
+        assertFalse(told.has("device"))
+        assertEquals(listOf(waiting.copy(device = null)), messages.last().actions)
+        assertEquals(103L, answer.actions.single().actionId)
+    }
+
+    @Test
+    fun `깨워주기 제안을 보고 한 말은 물어본 글을 plan에 넘기고 제안의 답으로 실행한다`() {
+        given(actionService.isDeviceEnabled()).willReturn(true)
+        given(actionService.findTalkState(anyLong(), anyArg(emptySet()))).willReturn(TalkState(pending = "우유를 지울까요?", canUndo = false))
+        given(proposalService.findAsk(ME, 5L)).willReturn("07:00에 깨워 줄까요?")
+        planReply = 200 to """{"commands":[{"kind":"CONFIRM"}]}"""
+        val alarm = setOf(DeviceCapability.ALARM)
+        val waiting = ActionResult("SET_ALARM", ActionStatus.WAITING_DEVICE, "맞출게요.", actionId = 201L)
+        given(proposalService.answer(ME, 5L, "chat:r1", listOf(ActionCommand("CONFIRM")), alarm)).willReturn(listOf(waiting))
+
+        val answer = say("응", requestId = "r1", deviceCapabilities = alarm, wakeUpProposalId = 5L)
+
+        assertEquals("07:00에 깨워 줄까요?", planBodies.single().path("pending").asText())
+        assertEquals(listOf(waiting), answer.actions)
+        assertTrue(executed.isEmpty())
+    }
+
+    @Test
+    fun `지났거나 본인 것이 아닌 제안이면 없는 것처럼 답한다`() {
+        given(proposalService.findAsk(ME, 5L)).willReturn(null)
+
+        say("우유 추가해줘", wakeUpProposalId = 5L)
+
+        assertFalse(planBodies.single().has("pending"))
+        assertEquals(ME, executed.single().memberId)
+    }
+
+    @Test
+    fun `모두 끈 앱은 빈 목록을 넘기고 폰 명령을 모르는 앱과 꺼진 설정은 전과 같다`() {
+        given(actionService.isDeviceEnabled()).willReturn(true)
+        say("7시에 깨워줘", deviceCapabilities = emptySet())
+        say("7시에 깨워줘")
+        given(actionService.isDeviceEnabled()).willReturn(false)
+        say("7시에 깨워줘", deviceCapabilities = setOf(DeviceCapability.ALARM))
+
+        assertEquals("[]", planBodies.first().path("deviceCapabilities").toString())
+        assertTrue(planBodies.drop(1).none { it.has("deviceCapabilities") })
+        assertEquals(listOf(emptySet(), null, null), executed.map { it.capabilities })
     }
 
     @Test
@@ -352,6 +423,38 @@ class ChatActionTest {
         assertEquals(results, say("빨래 완료해줘").actions)
         results = listOf(missing, completed, postponed)
         assertEquals(listOf(completed, postponed), say("빨래 했어").actions)
+    }
+
+    @Test
+    fun `확인을 기다리는 긴 글은 이모지를 반으로 자르지 않고 1000자까지만 보낸다`() {
+        results = listOf(ActionResult("ADD_TIP", ActionStatus.NEEDS_CONFIRM, "노하우를 올릴까요?", actionId = 103L))
+        say("노하우 올려줘")
+        given(
+            actionService.findTalkState(ME, setOf(103L)),
+        ).willReturn(TalkState(pending = "가".repeat(999) + "🍲".repeat(500), canUndo = false))
+        results = listOf(ActionResult("CONFIRM", ActionStatus.DONE, "노하우를 올렸어요.", actionId = 103L))
+
+        assertEquals(results, say("응").actions)
+        assertEquals("가".repeat(999) + "🍲", planBodies.last().path("pending").asText())
+    }
+
+    @Test
+    fun `가족의 질문이 든 답변은 AI에 다시 보내지 않지만 그 답변이 물어본 일에는 답할 수 있다`() {
+        val asked =
+            ActionResult("ANSWER_PARENT", ActionStatus.NEEDS_CONFIRM, "'민지'의 질문 '된장찌개 간은?'에 답을 보낼까요?", actionId = 103L)
+        results = listOf(asked)
+        say("민지 질문에 국간장 넣으라고 답해 줘")
+        assertEquals(listOf(0L), messages.last().familyItemIds)
+        given(actionService.findTalkState(ME, setOf(103L))).willReturn(TalkState(pending = asked.text, canUndo = false))
+        results = listOf(ActionResult("CONFIRM", ActionStatus.DONE, "'민지'에게 답을 보냈어요.", actionId = 103L))
+
+        say("응")
+
+        assertEquals(asked.text, planBodies.last().path("pending").asText())
+        listOf(planBodies.last(), chatBodies.last()).forEach { body ->
+            assertEquals(listOf("USER"), body.path("history").map { it.path("role").asText().uppercase() })
+        }
+        assertEquals(emptyList(), messages.last().familyItemIds)
     }
 
     @Test

@@ -11,6 +11,7 @@ import com.cklob.momishere.domain.notification.NotificationKind
 import com.cklob.momishere.domain.notification.NotificationService
 import com.cklob.momishere.domain.notification.PushMessage
 import com.cklob.momishere.domain.notification.defaultNotificationTitle
+import com.cklob.momishere.domain.notification.saveThenPush
 import com.cklob.momishere.global.exception.ExpectedException
 import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
@@ -30,30 +31,23 @@ class ParentQuestionServiceImpl(
     private val memberService: MemberService,
     private val transactionTemplate: TransactionTemplate,
 ) : ParentQuestionService {
-    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    @Transactional(propagation = Propagation.SUPPORTS)
     override fun ask(
         memberId: Long,
         reqDto: AskParentReqDto,
-    ): ParentQuestionResDto = saveThenPush { saveQuestion(memberId, reqDto) }
+    ): ParentQuestionResDto = transactionTemplate.saveThenPush(notificationService) { saveQuestion(memberId, reqDto) }
 
-    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    @Transactional(propagation = Propagation.SUPPORTS)
     override fun answer(
         memberId: Long,
         questionId: Long,
         reqDto: AnswerParentQuestionReqDto,
-    ): ParentQuestionResDto = saveThenPush { saveAnswer(memberId, questionId, reqDto) }
-
-    /** 질문·답변과 알림 이력을 함께 커밋한 뒤 트랜잭션 밖에서 푸시한다. 저장이 실패하면 푸시하지 않는다. */
-    private fun saveThenPush(save: () -> Pair<ParentQuestionResDto, PushMessage?>): ParentQuestionResDto {
-        val (res, push) = requireNotNull(transactionTemplate.execute { save() })
-        push?.let(notificationService::sendPush)
-        return res
-    }
+    ): ParentQuestionResDto = transactionTemplate.saveThenPush(notificationService) { saveAnswer(memberId, questionId, reqDto) }
 
     private fun saveQuestion(
         memberId: Long,
         reqDto: AskParentReqDto,
-    ): Pair<ParentQuestionResDto, PushMessage?> {
+    ): Pair<ParentQuestionResDto, List<PushMessage>> {
         val connections = connectService.listConnections(memberId)
         requireAskable(reqDto.parentMemberId, connections)
         val aiAnswer =
@@ -86,14 +80,14 @@ class ParentQuestionServiceImpl(
                 deepLink = question.id?.let { "/family/questions/$it" },
             )
         val displayName = connections.firstOrNull { it.counterpartMemberId == reqDto.parentMemberId }?.displayName
-        return question.toResDto(displayName) to push
+        return question.toResDto(displayName) to listOfNotNull(push)
     }
 
     private fun saveAnswer(
         memberId: Long,
         questionId: Long,
         reqDto: AnswerParentQuestionReqDto,
-    ): Pair<ParentQuestionResDto, PushMessage?> {
+    ): Pair<ParentQuestionResDto, List<PushMessage>> {
         val question = parentQuestionRepository.findLockedById(questionId) ?: throw questionNotFound()
         val connections = connectService.listConnections(memberId)
         val stillConnected =
@@ -128,7 +122,7 @@ class ParentQuestionServiceImpl(
                 deepLink = question.id?.let { "/family/questions/$it" },
             )
         val displayName = connections.firstOrNull { it.counterpartMemberId == question.askerMemberId }?.displayName
-        return question.toResDto(displayName) to push
+        return question.toResDto(displayName) to listOfNotNull(push)
     }
 
     @Transactional

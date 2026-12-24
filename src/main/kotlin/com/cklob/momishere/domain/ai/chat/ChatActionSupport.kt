@@ -4,7 +4,14 @@ import com.cklob.momishere.domain.ai.action.ActionCommand
 import com.cklob.momishere.domain.ai.action.ActionKind
 import com.cklob.momishere.domain.ai.action.ActionResult
 import com.cklob.momishere.domain.ai.action.ActionStatus
+import com.cklob.momishere.domain.ai.action.DeviceCapability
 import com.cklob.momishere.domain.ai.action.MAX_ACTION_COMMANDS
+import com.cklob.momishere.domain.auth.MemberLanguage
+import com.cklob.momishere.global.ai.aiObjectMapper
+import com.cklob.momishere.global.ai.client.models.PlanRequest
+import com.cklob.momishere.global.ai.withLanguage
+import com.fasterxml.jackson.databind.node.ArrayNode
+import com.fasterxml.jackson.databind.node.ObjectNode
 import java.util.UUID
 import com.cklob.momishere.global.ai.client.models.ActionResult as AiActionResult
 
@@ -24,6 +31,16 @@ data class ActionOutcome(
 /** plan이 실패해 무엇을 시켰는지 모를 때의 결과. AI와 앱은 모르는 kind를 하지 않은 것으로 다룬다. */
 val PLAN_FAILED = ActionResult("UNKNOWN", ActionStatus.FAILED, "말한 일을 알아듣지 못해서 아무것도 하지 않았어요. 다시 말해 주세요.")
 
+/** 폰 명령을 아는 앱일 때만 `deviceCapabilities`를 넣는다. 없으면 AI는 폰 명령을 만들지 않는다. */
+fun toPlanBody(
+    request: PlanRequest,
+    language: MemberLanguage,
+    capabilities: Set<DeviceCapability>?,
+): ObjectNode =
+    withLanguage(request, language).apply {
+        if (capabilities != null) set<ArrayNode>("deviceCapabilities", aiObjectMapper.valueToTree(capabilities))
+    }
+
 private const val TRUNCATED_LINE = "한 번에 ${MAX_ACTION_COMMANDS}개까지만 할 수 있어서 나머지는 아직 하지 못했어요. 다시 말해 주세요."
 
 private val ORDER =
@@ -33,8 +50,8 @@ private val ORDER =
             // 추가해, 완료!
             "|(?:추가|등록|저장|기록|예약|삭제|취소|변경|수정|완료|체크|표시|연기)\\s*(?:해(?![서도])|[.!~]|$)" +
             // 우유 빼, 금요일로 미뤄
-            "|(?:넣어|적어|지워|빼|옮겨|미뤄|바꿔|되돌려)(?:라|요)?\\s*(?:[.!~]|$)" +
-            "|\\b(?:add|put|set|schedule|remind|delete|remove|cancel|move|postpone|reschedule|change|rename|mark|undo|please)\\b" +
+            "|(?:넣어|적어|지워|빼|옮겨|미뤄|바꿔|되돌려|올려|보내|고쳐|물어봐)(?:라|요)?\\s*(?:[.!~]|$)" +
+            "|\\b(?:add|put|set|schedule|remind|delete|remove|cancel|move|postpone|reschedule|change|rename|mark|undo|send|please)\\b" +
             "|\\bcheck\\s+off\\b" +
             "|て(?:ください|くれ|ね|[。!！]|$)|お願い|(?:追加|登録|削除|キャンセル|変更|完了|延期)(?:して|[。!！]|$)",
         RegexOption.IGNORE_CASE,
@@ -60,7 +77,8 @@ fun toToldResults(
         results.filterNot { it.status == ActionStatus.NOT_FOUND && it.kind in REPORT_KINDS }
     }
 
-private val REPORT_KINDS = setOf(ActionKind.COMPLETE_TASK.name, ActionKind.CHECK_SHOPPING.name, ActionKind.CHECK_GUIDE_ITEM.name)
+private val REPORT_KINDS =
+    setOf(ActionKind.COMPLETE_TASK, ActionKind.CHECK_SHOPPING, ActionKind.CHECK_GUIDE_ITEM, ActionKind.PAY_BILL).map { it.name }
 
 /** AI는 [ActionResult.actionId]를 쓰지 않아 보내지 않는다. */
 fun ActionResult.toAiResult() = AiActionResult(kind = kind, status = status.name, text = text, undoable = undoable, candidates = candidates)

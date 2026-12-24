@@ -25,6 +25,9 @@ class NotificationSetting(
     var familyEnabled: Boolean = true,
     @Column(nullable = false)
     var eventReminderEnabled: Boolean = true,
+    /** 내일 일정에 맞춰 깨워줄지 묻는 제안(#292). 회원이 켜야 받는다. */
+    @Column(nullable = false)
+    var wakeUpProposalEnabled: Boolean = false,
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 10)
     var intensity: NotificationIntensity = NotificationIntensity.MEDIUM,

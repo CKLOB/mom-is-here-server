@@ -9,13 +9,16 @@ import com.cklob.momishere.domain.connect.RelationType
 import com.cklob.momishere.domain.knowhow.tip.TipProperties
 import com.cklob.momishere.domain.notification.NotificationKind
 import com.cklob.momishere.domain.notification.NotificationService
+import com.cklob.momishere.domain.notification.PushMessage
 import com.cklob.momishere.global.InMemoryTransactionManager
 import com.cklob.momishere.global.exception.ExpectedException
+import com.cklob.momishere.global.transactionalProxy
 import org.mockito.ArgumentMatchers.any
 import org.mockito.ArgumentMatchers.anyList
 import org.mockito.BDDMockito.given
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.never
+import org.mockito.Mockito.timeout
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.verifyNoInteractions
 import org.mockito.Mockito.verifyNoMoreInteractions
@@ -38,6 +41,7 @@ class ShareServiceImplTest {
     private val memberService = mock(MemberService::class.java)
     private val notificationService = mock(NotificationService::class.java)
     private val sharedPostReportRepository = mock(SharedPostReportRepository::class.java)
+    private val transactionManager = InMemoryTransactionManager()
     private val service =
         ShareServiceImpl(
             sharedPostRepository,
@@ -45,7 +49,7 @@ class ShareServiceImplTest {
             connectService,
             memberService,
             notificationService,
-            TransactionTemplate(InMemoryTransactionManager()),
+            TransactionTemplate(transactionManager),
             sharedPostReportRepository,
             TipProperties(operatorMemberIds = setOf(100L)),
         )
@@ -65,6 +69,35 @@ class ShareServiceImplTest {
         verify(notificationService).saveNotice(2L, "엄빠", "민지님이 새 소식을 올렸어요.", NotificationKind.FAMILY, "/family")
         verify(notificationService).saveNotice(3L, "Mom Is Here", "민지 shared an update.", NotificationKind.FAMILY, "/family")
         verifyNoMoreInteractions(notificationService)
+    }
+
+    @Test
+    fun `부른 쪽 트랜잭션이 되돌아가면 소식 푸시를 보내지 않고 커밋하면 그 뒤에 보낸다`() {
+        given(connectService.listConnections(1L)).willReturn(listOf(connection(2L, "김영희")))
+        given(sharedPostRepository.save(any(SharedPost::class.java)))
+            .willReturn(SharedPost(authorMemberId = 1L, caption = "오늘 저녁", id = 10L))
+        given(sharedPostTargetRepository.saveAll(anyList())).willReturn(listOf(target(10L, 2L)))
+        given(memberService.findDisplayName(1L)).willReturn("민지")
+        given(memberService.findLanguage(2L)).willReturn(MemberLanguage.KO)
+        val push = PushMessage(emptyMap(), "엄빠", "본문", emptyMap())
+        given(notificationService.saveNotice(2L, "엄빠", "민지님이 새 소식을 올렸어요.", NotificationKind.FAMILY, "/family")).willReturn(push)
+        val proxied = transactionalProxy<ShareService>(service, transactionManager)
+        val caller = TransactionTemplate(transactionManager)
+        val reqDto = CreatePostReqDto(caption = "오늘 저녁", targetMemberIds = listOf(2L))
+
+        assertFailsWith<IllegalStateException> {
+            caller.execute {
+                proxied.createPost(1L, reqDto)
+                error("boom")
+            }
+        }
+        caller.execute {
+            proxied.createPost(1L, reqDto)
+            Thread.sleep(50)
+            verify(notificationService, never()).sendPush(push)
+        }
+
+        verify(notificationService, timeout(5_000)).sendPush(push)
     }
 
     @Test

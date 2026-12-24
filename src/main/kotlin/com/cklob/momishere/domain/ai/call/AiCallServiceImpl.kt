@@ -3,6 +3,8 @@ package com.cklob.momishere.domain.ai.call
 import com.cklob.momishere.domain.ai.AiStyleService
 import com.cklob.momishere.domain.ai.GetAiStyleReqDto
 import com.cklob.momishere.domain.ai.action.AiActionProperties
+import com.cklob.momishere.domain.ai.action.DeviceCapability
+import com.cklob.momishere.domain.ai.action.toDeviceCapabilities
 import com.cklob.momishere.domain.ai.chat.ChatService
 import com.cklob.momishere.domain.ai.chat.FindCallHistoryReqDto
 import com.cklob.momishere.domain.ai.clone.CloneService
@@ -17,6 +19,7 @@ import com.cklob.momishere.domain.ai.persona.AiPersonaService
 import com.cklob.momishere.domain.ai.voice.DefaultVoiceProperties
 import com.cklob.momishere.domain.ai.voiceclone.VoiceCloneService
 import com.cklob.momishere.domain.ai.voiceclone.VoiceSource
+import com.cklob.momishere.domain.ai.wakeup.WakeUpProposalService
 import com.cklob.momishere.domain.auth.MemberService
 import com.cklob.momishere.domain.checkincall.CheckInCallService
 import com.cklob.momishere.domain.connect.ConnectService
@@ -54,6 +57,7 @@ class AiCallServiceImpl(
     private val lifeContextService: LifeContextService,
     private val callMemoService: CallMemoService,
     private val memoryService: MemoryService,
+    private val wakeUpProposalService: WakeUpProposalService,
     private val callTicketIssuer: CallTicketIssuer,
     private val properties: AiServiceProperties,
     private val actionProperties: AiActionProperties,
@@ -107,6 +111,7 @@ class AiCallServiceImpl(
                 ?.let { CallVoice(it, VoiceSource.CLONED) }
                 ?: customPersona?.voiceKey?.let(::findDefaultVoice)
         val language = memberService.findLanguage(reqDto.memberId)
+        val capabilities = reqDto.deviceCapabilities.takeIf { actionProperties.usableInCalls && actionProperties.deviceUsable }
         // 통화에서 들은 사실은 통화 요약과 함께 가져오므로 요약을 남기는 통화에서만 기억한다.
         val remember = callMemoService.isEnabled() && memoryService.isActive(reqDto.memberId)
         val (call, issued) =
@@ -119,6 +124,7 @@ class AiCallServiceImpl(
                                 persona = persona,
                                 model = AI_CALL_MODEL,
                                 setupLatencyMs = ((System.nanoTime() - startedNanos) / 1_000_000).toInt(),
+                                deviceCapabilities = capabilities?.map { it.name },
                             ),
                         )
                     val savedId = requireNotNull(saved.id)
@@ -137,6 +143,14 @@ class AiCallServiceImpl(
                             keepMemo = callMemoService.open(savedId, reqDto.memberId, usableCloneId, familyItemIds),
                             remember = remember,
                             canAct = actionProperties.usableInCalls,
+                            deviceCapabilities = capabilities,
+                            // 티켓을 못 만들면 꺼낸 것으로 남지 않게 같은 트랜잭션에서 꺼낸다.
+                            wakeUpProposal =
+                                if (DeviceCapability.ALARM in capabilities.orEmpty()) {
+                                    wakeUpProposalService.takeForCall(reqDto.memberId)
+                                } else {
+                                    null
+                                },
                             // 비밀값이 없으면 통화에서 온 요청을 모두 거절한다.
                             canLookup = recordsProperties.enabled && actionProperties.token.isNotBlank(),
                         )
@@ -224,14 +238,16 @@ class AiCallServiceImpl(
         return routineService.createRoutine(reqDto.memberId, reqDto.routine)
     }
 
-    override fun findOngoingMemberId(callId: Long): Long =
+    override fun findOngoingMemberId(callId: Long): Long = findOngoingCall(callId).memberId
+
+    override fun findOngoingCall(callId: Long): OngoingCallDto =
         aiCallRepository
             .findById(callId)
             .orElse(null)
             ?.takeIf {
                 it.endedAt == null &&
                     !it.startedAt.isBefore(staleCallCutoff(Instant.now(), properties.callTicketTtl, properties.callMaxDuration))
-            }?.memberId
+            }?.let { OngoingCallDto(it.memberId, it.deviceCapabilities?.let(::toDeviceCapabilities)) }
             ?: throw ExpectedException("진행 중인 통화가 아닙니다.", HttpStatus.NOT_FOUND)
 
     @Transactional

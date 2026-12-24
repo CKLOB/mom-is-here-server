@@ -1,6 +1,8 @@
 package com.cklob.momishere.domain.ai.chat
 
 import com.cklob.momishere.domain.ai.action.ActionResult
+import com.cklob.momishere.domain.ai.action.DeviceCapability
+import com.cklob.momishere.domain.ai.action.toDeviceCapabilities
 import io.swagger.v3.oas.annotations.media.Schema
 import jakarta.validation.constraints.Max
 import jakarta.validation.constraints.Min
@@ -20,6 +22,15 @@ data class SendChatMessageReqDto(
     @Schema(description = "질문마다 새로 만드는 값입니다. 같은 질문을 다시 보낼 때 같은 값을 보내면 말로 시킨 일을 두 번 하지 않습니다.")
     @field:Size(max = 64, message = "requestId는 64자 이하여야 합니다.")
     val requestId: String? = null,
+    @Schema(
+        description =
+            "이 폰에서 할 수 있고 사용자가 설정에서 켠 일입니다. ALARM, SMS, CALL, OPEN_APP, DELIVERY_CART를 씁니다. 모두 꺼져 있으면 빈 배열을 보냅니다. " +
+                "보내지 않으면 폰이 실행하는 명령을 주지 않습니다.",
+    )
+    @field:Size(max = 20, message = "deviceCapabilities는 20개 이하여야 합니다.")
+    val deviceCapabilities: List<String>? = null,
+    @Schema(description = "화면에 답할 수 있는(OPEN) 깨워주기 제안을 보여 주는 동안 한 말이면 그 제안의 ID입니다. \"응\"을 제안의 답으로 알아듣습니다. 본인 제안이 아니거나 지났으면 무시합니다.")
+    val wakeUpProposalId: Long? = null,
 ) {
     fun toServiceReqDto(
         memberId: Long,
@@ -31,6 +42,8 @@ data class SendChatMessageReqDto(
         cloneId = cloneId,
         personaId = personaId,
         requestId = requestId?.takeIf { it.isNotBlank() },
+        deviceCapabilities = toDeviceCapabilities(deviceCapabilities),
+        wakeUpProposalId = wakeUpProposalId,
     )
 }
 
@@ -42,6 +55,8 @@ data class SendChatQuestionReqDto(
     val cloneId: Long? = null,
     val personaId: Long? = null,
     val requestId: String? = null,
+    val deviceCapabilities: Set<DeviceCapability>? = null,
+    val wakeUpProposalId: Long? = null,
 )
 
 data class QueryConversationsReqDto(
