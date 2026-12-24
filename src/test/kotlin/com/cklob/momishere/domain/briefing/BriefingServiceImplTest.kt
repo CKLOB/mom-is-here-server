@@ -307,6 +307,20 @@ class BriefingServiceImplTest {
     }
 
     @Test
+    fun `완료한 일정은 항목에서 빼고 완료를 취소하면 다시 넣는다`() {
+        events += event(5, "병원")
+        failAi()
+        weather = null
+        assertEquals(listOf("병원"), titles())
+
+        events[0] = events[0].copy(completedAt = at(9))
+        assertEquals(emptyList(), titles())
+
+        events[0] = events[0].copy(completedAt = null)
+        assertEquals(listOf("병원"), titles())
+    }
+
+    @Test
     fun `항목이 모두 지워져도 그날은 AI를 다시 부르지 않는다`() {
         weather = null
         events += event(5, "병원")

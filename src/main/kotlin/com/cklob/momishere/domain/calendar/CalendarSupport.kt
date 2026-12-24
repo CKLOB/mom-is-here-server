@@ -162,12 +162,16 @@ fun assembleCalendarDays(
 
 private val HOUR_MINUTE = DateTimeFormatter.ofPattern("HH:mm")
 
-/** 일정 전 알림을 보낼 일정인지. 종일 일정은 아침 알림이 알린다. 예전 앱은 종일 일정을 표시 없이 0시 시작으로 보낸다. */
+/** 일정 전 알림을 보낼 일정인지. 완료한 일정은 알리지 않는다. 종일 일정은 아침 알림이 알린다. 예전 앱은 종일 일정을 표시 없이 0시 시작으로 보낸다. */
 fun isRemindable(
     event: CalendarEvent,
     now: Instant,
     zone: ZoneId,
-): Boolean = !event.allDay && event.startAt.isAfter(now) && event.startAt.atZone(zone).toLocalTime() != LocalTime.MIDNIGHT
+): Boolean =
+    event.completedAt == null &&
+        !event.allDay &&
+        event.startAt.isAfter(now) &&
+        event.startAt.atZone(zone).toLocalTime() != LocalTime.MIDNIGHT
 
 /** 조용한 시간이 끝난 뒤 늦게 보내기도 해서 남은 시간 대신 시작 시각을 말한다. [weather]는 일정 장소가 아니라 회원이 설정한 지역의 것이다. */
 fun eventReminderMessage(

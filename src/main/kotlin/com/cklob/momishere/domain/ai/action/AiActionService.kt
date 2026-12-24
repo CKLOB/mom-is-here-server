@@ -338,7 +338,7 @@ class AiActionService(
         command: ActionCommand,
         capabilities: Set<DeviceCapability>?,
     ): List<ActionResult> =
-        when (val kind = ActionKind.entries.find { it.name == command.kind }) {
+        when (val kind = ActionKind.entries.find { it.name == command.kind && it != ActionKind.COMPLETE_EVENT }) {
             null -> throw ActionStop(ActionStatus.INVALID, "할 수 없는 일이라 하지 않았어요.")
             ActionKind.CONFIRM ->
                 findPending(request)
@@ -371,6 +371,8 @@ class AiActionService(
         val parsed = ParsedCommand(command)
         val kind = eventOrTaskPicker.pick(memberId, asked, parsed)
         val handler = handlerOf(kind)
+        // AI와 앱은 COMPLETE_EVENT를 모른다.
+        val toldKind = if (kind == ActionKind.COMPLETE_EVENT) asked.name else kind.name
         val action =
             AiAction(
                 memberId = memberId,
@@ -391,10 +393,10 @@ class AiActionService(
             }
             action.detail = detail
             val id = actionRepository.save(action).id
-            return ActionResult(kind.name, ActionStatus.NEEDS_CONFIRM, text, actionId = id)
+            return ActionResult(toldKind, ActionStatus.NEEDS_CONFIRM, text, actionId = id)
         }
         action.complete(detail.copy(steps = changes.map { it() }), request.createdAt)
-        return done(kind.name, actionRepository.save(action))
+        return done(toldKind, actionRepository.save(action))
     }
 
     private fun done(

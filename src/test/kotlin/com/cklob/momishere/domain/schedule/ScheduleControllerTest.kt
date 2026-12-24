@@ -119,6 +119,27 @@ class ScheduleControllerTest {
         verify(scheduleService).deleteSchedule(1L, ScheduleKind.REPEAT, 3L)
     }
 
+    @Test
+    fun `완료와 취소는 바뀐 일정을 돌려주고 없으면 404다`() {
+        val completedAt = Instant.parse("2026-12-24T06:10:00Z")
+        given(scheduleService.completeSchedule(1L, ScheduleKind.EVENT, 3L)).willReturn(EVENT.copy(completedAt = completedAt))
+        given(scheduleService.cancelCompletion(1L, ScheduleKind.EVENT, 3L)).willReturn(EVENT)
+        given(scheduleService.completeSchedule(1L, ScheduleKind.EVENT, 9L))
+            .willThrow(ExpectedException("일정을 찾을 수 없습니다.", HttpStatus.NOT_FOUND))
+
+        mockMvc
+            .perform(post("/v1/schedules/EVENT/3/complete"))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.completedAt").value("2026-12-24T06:10:00Z"))
+            .andExpect(jsonPath("$.completedToday").isEmpty)
+        mockMvc
+            .perform(delete("/v1/schedules/EVENT/3/complete"))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.completedAt").isEmpty)
+        mockMvc.perform(post("/v1/schedules/EVENT/9/complete")).andExpect(status().isNotFound)
+        mockMvc.perform(post("/v1/schedules/TASK/3/complete")).andExpect(status().isBadRequest)
+    }
+
     private companion object {
         val EVENT =
             ScheduleResDto(

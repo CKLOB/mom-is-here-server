@@ -462,19 +462,129 @@ class AiActionServiceTest {
     }
 
     @Test
-    fun `지우기와 완료는 종류를 바꾸지 않고 다른 회원의 일정과 할 일은 찾지 않는다`() {
+    fun `지우기는 종류를 바꾸지 않고 다른 회원의 일정과 할 일은 찾지 않는다`() {
         calendar.add("요가", "2026-12-24", "19:00")
         routines.add("빨래", due = "2026-12-23")
 
         listOf(
             ActionCommand("DELETE_TASK", title = "요가"),
-            ActionCommand("COMPLETE_TASK", title = "요가"),
             ActionCommand("DELETE_EVENT", title = "빨래"),
         ).forEach { assertEquals(ActionStatus.NOT_FOUND, sayOne(it).status) }
         listOf(
             ActionCommand("POSTPONE_TASK", title = "요가", newTime = "20:00"),
             ActionCommand("UPDATE_EVENT", title = "빨래", newDate = "2026-12-25"),
         ).forEach { assertEquals(ActionStatus.NOT_FOUND, say(it, memberId = OTHER).single().status) }
+    }
+
+    // 일정 완료
+
+    @Test
+    fun `다 했다는 할 일이 없으면 휴대폰 일정이라도 일정을 완료하고 되돌린다`() {
+        calendar.add("치과", "2026-12-23", "08:00", externalId = "device-1")
+
+        val result = sayOne(ActionCommand("COMPLETE_TASK", title = "치과"))
+
+        assertEquals("COMPLETE_TASK" to ActionStatus.DONE, result.kind to result.status)
+        assertEquals("'치과'(12월 23일 08:00~09:00) 일정을 완료한 것으로 표시했어요.", result.text)
+        assertTrue(result.undoable)
+        assertEquals(now, calendar.events.single().completedAt)
+        assertEquals(
+            "COMPLETE_TASK",
+            service
+                .refresh(ME, listOf(listOf(result)))
+                .single()
+                .single()
+                .kind,
+        )
+        // 이미 완료한 일정은 다시 찾지 않는다.
+        assertEquals(ActionStatus.NOT_FOUND, sayOne(ActionCommand("COMPLETE_TASK", title = "치과")).status)
+
+        val undone = service.undo(ME, requireNotNull(result.actionId))
+
+        assertEquals("'치과'(12월 23일 08:00~09:00) 일정 완료 표시를 되돌렸어요.", undone.text)
+        assertNull(calendar.events.single().completedAt)
+    }
+
+    @Test
+    fun `할 일과 일정에 모두 있으면 할 일을 완료한다`() {
+        routines.add("요가", due = "2026-12-23")
+        calendar.add("요가", "2026-12-23", "19:00")
+
+        assertEquals("'요가' 할 일을 오늘 한 것으로 표시했어요.", sayOne(ActionCommand("COMPLETE_TASK", title = "요가")).text)
+        assertNull(calendar.events.single().completedAt)
+    }
+
+    @Test
+    fun `앞날의 일정과 오래된 일정은 완료하지 않는다`() {
+        calendar.add("등산", "2026-12-24", "09:00")
+        calendar.add("등산", "2026-12-19", "09:00")
+        calendar.add("등산", "2026-12-26", "09:00")
+
+        listOf(null, "2026-12-23", "2026-12-26").forEach {
+            assertEquals(ActionStatus.NOT_FOUND, sayOne(ActionCommand("COMPLETE_TASK", title = "등산", date = it)).status)
+        }
+        assertTrue(calendar.events.all { it.completedAt == null })
+        // 날짜를 말했으면 오래된 것도 그날의 일정을 찾는다.
+        assertEquals(ActionStatus.DONE, sayOne(ActionCommand("COMPLETE_TASK", title = "등산", date = "2026-12-19")).status)
+        assertEquals(listOf("2026-12-19"), calendar.events.filter { it.completedAt != null }.map { it.startDate() })
+    }
+
+    @Test
+    fun `이름이 같은 일정이 여럿이면 오늘 것을 먼저 보고 그래도 여럿이면 묻는다`() {
+        calendar.add("회의", "2026-12-22", "10:00")
+        calendar.add("회의", "2026-12-23", "10:00")
+        calendar.add("산책", "2026-12-21", "10:00")
+        calendar.add("산책", "2026-12-22", "10:00")
+        calendar.add("제주 여행", "2026-12-15", "10:00", minutes = 8 * 24 * 60)
+
+        assertEquals(ActionStatus.DONE, sayOne(ActionCommand("COMPLETE_TASK", title = "회의")).status)
+        assertEquals(listOf("2026-12-23"), calendar.events.filter { it.completedAt != null }.map { it.startDate() })
+        assertEquals(
+            listOf("산책 (12월 21일 10:00)", "산책 (12월 22일 10:00)"),
+            sayOne(ActionCommand("COMPLETE_TASK", title = "산책")).candidates,
+        )
+        // 먼저 시작했어도 오늘까지 이어진 여행은 오늘 일정이다.
+        assertEquals(ActionStatus.DONE, sayOne(ActionCommand("COMPLETE_TASK", title = "여행", date = "2026-12-23")).status)
+
+        val asked = sayOne(ActionCommand("COMPLETE_TASK", title = "산책", all = true))
+        assertEquals("COMPLETE_TASK" to ActionStatus.NEEDS_CONFIRM, asked.kind to asked.status)
+        assertTrue(asked.text.endsWith("일정을 완료한 것으로 표시할까요?"))
+        val confirmed = sayOne(ActionCommand("CONFIRM"))
+        assertTrue(calendar.events.filter { it.title == "산책" }.all { it.completedAt != null })
+        assertEquals(ActionStatus.DONE, service.undo(ME, requireNotNull(confirmed.actionId)).status)
+        assertTrue(calendar.events.filter { it.title == "산책" }.all { it.completedAt == null })
+    }
+
+    @Test
+    fun `일정 완료도 동의가 없으면 하지 않고 다른 회원은 찾지 못하며 새 kind는 받지 않는다`() {
+        calendar.add("치과", "2026-12-23", "08:00")
+        val command = ActionCommand("COMPLETE_TASK", title = "치과")
+
+        assertEquals(ActionStatus.INVALID, sayOne(ActionCommand("COMPLETE_EVENT", title = "치과")).status)
+        assertEquals(ActionStatus.NOT_FOUND, say(command, memberId = OTHER).single().status)
+        val done = requireNotNull(sayOne(command).actionId)
+        calendar.integrated = false
+        assertEquals(ActionStatus.NOT_ALLOWED, service.undo(ME, done).status)
+        calendar.events[0] = calendar.events[0].copy(completedAt = null)
+        assertEquals("'치과' 할 일을 찾지 못했어요.", sayOne(command).text)
+        assertNull(calendar.events.single().completedAt)
+    }
+
+    @Test
+    fun `완료한 일정을 옮기거나 지웠다가 되돌리면 완료도 돌아온다`() {
+        calendar.add("치과", "2026-12-23", "08:00")
+        sayOne(ActionCommand("COMPLETE_TASK", title = "치과"))
+        val completedAt = requireNotNull(calendar.events.single().completedAt)
+
+        val moved = sayOne(ActionCommand("UPDATE_EVENT", title = "치과", newDate = "2026-12-26"))
+        assertNull(calendar.events.single().completedAt)
+        assertEquals(ActionStatus.DONE, service.undo(ME, requireNotNull(moved.actionId)).status)
+        assertEquals(completedAt, calendar.events.single().completedAt)
+
+        val asked = sayOne(ActionCommand("DELETE_EVENT", title = "치과"))
+        service.confirm(ME, requireNotNull(asked.actionId))
+        assertEquals(ActionStatus.DONE, service.undo(ME, asked.actionId).status)
+        assertEquals(completedAt, calendar.events.single().completedAt)
     }
 
     // 확인
@@ -1019,7 +1129,19 @@ private class FakeCalendar(
                 endAt = reqDto.endAt,
                 allDay = reqDto.allDay,
                 location = reqDto.location,
+                // 실제 서비스처럼 앞날로 옮기면 완료를 지운다.
+                completedAt = events[index].completedAt?.takeIf { it >= reqDto.startAt },
             )
+        return events[index]
+    }
+
+    override fun changeCompletion(
+        memberId: Long,
+        eventId: Long,
+        completedAt: Instant?,
+    ): CalendarEventResDto {
+        val index = events.indexOfFirst { it.id == eventId }
+        events[index] = events[index].copy(completedAt = completedAt?.let { events[index].completedAt ?: it })
         return events[index]
     }
 

@@ -38,6 +38,9 @@ enum class ActionKind(
     DELETE_EVENT(ActionTargetType.EVENT),
     ADD_TASK(ActionTargetType.TASK),
     COMPLETE_TASK(ActionTargetType.TASK),
+
+    /** [COMPLETE_TASK]에 맞는 할 일이 없고 일정이 있을 때 server가 고른다. 명령으로 받지 않고 결과의 kind로도 주지 않는다. */
+    COMPLETE_EVENT(ActionTargetType.EVENT),
     POSTPONE_TASK(ActionTargetType.TASK),
     DELETE_TASK(ActionTargetType.TASK),
     UPDATE_TASK(ActionTargetType.TASK),
