@@ -198,6 +198,7 @@ class WakeUpProposalServiceTest {
         addEvent("2026-12-24T21:00", "저녁 약속")
         addEvent("2026-12-25T00:00", "성탄절", allDay = true)
         addEvent("2026-12-25T11:00", "병원")
+        addEvent("2026-12-25T08:00", "은행").also { events[events.lastIndex] = it.copy(completedAt = now) }
         addEvent("2026-12-25T09:00", "면접")
         addEvent("2026-12-26T08:00", "여행")
 
@@ -379,6 +380,7 @@ class WakeUpProposalServiceTest {
         assertClosed { events[0] = event.copy(startAt = kst("2026-12-25T10:00")) }
         assertClosed { events[0] = event.copy(title = "면접 연습") }
         assertClosed { events[0] = event.copy(allDay = true) }
+        assertClosed { events[0] = event.copy(completedAt = now) }
         assertClosed { events.clear() }
         assertClosed { integrated = false }
         assertClosed { enabled = false }

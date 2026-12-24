@@ -34,6 +34,16 @@ interface CalendarService {
         eventId: Long,
     )
 
+    /**
+     * 본인 일정을 [completedAt]에 완료하거나, null이면 완료를 취소한다. 이미 완료했으면 처음 시각을 지킨다.
+     * 휴대폰 일정도 된다. 다만 연동이나 동의가 없으면 목록에 없는 일정이라 404를 던진다.
+     */
+    fun changeCompletion(
+        memberId: Long,
+        eventId: Long,
+        completedAt: Instant?,
+    ): CalendarEventResDto
+
     /** 본인 일정 하나. 없거나 다른 회원의 일정이면 null이다. 연동과 동의는 보지 않는다. */
     fun findEvent(
         memberId: Long,

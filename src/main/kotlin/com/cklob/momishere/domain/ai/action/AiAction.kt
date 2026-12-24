@@ -86,6 +86,8 @@ data class ActionTarget(
     val bill: ActionBill? = null,
     val question: ActionQuestion? = null,
     val post: ActionPost? = null,
+    /** [event]를 완료한 시각. */
+    val eventCompletedAt: Instant? = null,
 )
 
 /** 대상 하나의 바꾸기 전과 바꾼 뒤. 새로 만들면 [before]가, 지웠거나 아직 하지 않았으면 [after]가 null이다. 만드는 중인 가이드는 둘 다 null이다. */

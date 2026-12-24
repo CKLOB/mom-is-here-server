@@ -320,6 +320,32 @@ class ScheduleServiceImplTest {
         verifyNoMoreInteractions(calendarService)
     }
 
+    @Test
+    fun `완료한 일정은 완료한 시각을 알리고 completedToday는 전처럼 비워 둔다`() {
+        val done = event(3L, "치과", "2026-12-24T09:00", "2026-12-24T09:30").copy(completedAt = at("2026-12-24T09:40"))
+        givenEvents("2026-12-24", "2026-12-24", done, event(4L, "은행", "2026-12-24T14:00", "2026-12-24T15:00"))
+        givenRoutines(routine(5L, "빨래", cycleDays = 3, due = "2026-12-24T18:00"))
+
+        val schedules = list("2026-12-24", "2026-12-24").schedules
+
+        assertEquals(mapOf(5L to null, 3L to at("2026-12-24T09:40"), 4L to null), schedules.associate { it.id to it.completedAt })
+        assertEquals(mapOf(5L to false, 3L to null, 4L to null), schedules.associate { it.id to it.completedToday })
+    }
+
+    @Test
+    fun `일정은 지금 완료하고 취소하며 반복은 루틴 API로만 한다`() {
+        val now = at("2026-12-24T10:00")
+        val event = event(3L, "치과", "2026-12-20T14:00", "2026-12-20T15:00")
+        given(calendarService.changeCompletion(1L, 3L, now)).willReturn(event.copy(completedAt = now))
+        given(calendarService.changeCompletion(1L, 3L, null)).willReturn(event)
+
+        assertEquals(now, service.completeSchedule(1L, ScheduleKind.EVENT, 3L).completedAt)
+        assertNull(service.cancelCompletion(1L, ScheduleKind.EVENT, 3L).completedAt)
+        assertStatus(HttpStatus.BAD_REQUEST) { service.completeSchedule(1L, ScheduleKind.REPEAT, 3L) }
+        assertStatus(HttpStatus.BAD_REQUEST) { service.cancelCompletion(1L, ScheduleKind.REPEAT, 3L) }
+        verifyNoInteractions(routineService)
+    }
+
     private fun list(
         from: String,
         to: String,

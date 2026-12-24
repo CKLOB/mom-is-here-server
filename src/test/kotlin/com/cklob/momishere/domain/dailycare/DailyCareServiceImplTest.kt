@@ -109,7 +109,12 @@ class DailyCareServiceImplTest {
         given(calendar.getToday(1L)).willReturn(
             TodayResDto(
                 true,
-                listOf(event("치과", "2026-12-27T10:00"), event("엄마 생신", "2026-12-27T00:00"), event("여행", "2026-12-26T19:00")),
+                listOf(
+                    event("치과", "2026-12-27T10:00"),
+                    event("은행", "2026-12-27T11:00").copy(completedAt = now),
+                    event("엄마 생신", "2026-12-27T00:00"),
+                    event("여행", "2026-12-26T19:00"),
+                ),
                 WeatherForecast("seoul", "맑음", 3.0),
             ),
         )

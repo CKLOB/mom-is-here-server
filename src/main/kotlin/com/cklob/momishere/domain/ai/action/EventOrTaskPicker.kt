@@ -20,6 +20,7 @@ class EventOrTaskPicker(
         command: ParsedCommand,
     ): ActionKind {
         val title = command.title
+        if (kind == ActionKind.COMPLETE_TASK && title != null) return pickCompletion(memberId, title, command)
         if (title == null || (kind != ActionKind.UPDATE_EVENT && kind != ActionKind.POSTPONE_TASK)) return kind
         val onlyDate = listOf(command.time, command.newTime, command.endTime, command.newTitle).all { it == null }
         if (kind == ActionKind.UPDATE_EVENT && (!onlyDate || command.newDate == null)) return kind
@@ -41,6 +42,20 @@ class EventOrTaskPicker(
                     ActionText(clock.nowMillis().toKstDate()).candidates(dueTasks + events),
                 )
             }
+        }
+    }
+
+    /** 다 했다는 말은 할 일에서 먼저 찾고, 없을 때만 일정에서 찾는다. 둘 다 없으면 할 일을 찾지 못한 것으로 답한다. */
+    private fun pickCompletion(
+        memberId: Long,
+        title: String,
+        command: ParsedCommand,
+    ): ActionKind {
+        val hasTask = matchByTitle(title, taskActions.findTasks(memberId)) { it.name() }.isNotEmpty()
+        return if (hasTask || eventActions.findCompletable(memberId, command).isNullOrEmpty()) {
+            ActionKind.COMPLETE_TASK
+        } else {
+            ActionKind.COMPLETE_EVENT
         }
     }
 }

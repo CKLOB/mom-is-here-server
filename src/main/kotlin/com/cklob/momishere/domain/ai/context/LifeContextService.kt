@@ -58,7 +58,10 @@ class LifeContextService(
         val recipeTitles = part("recipes") { familyRecipeService.findTitlesForAi(memberId) }
         return LifeContext(
             calendarConnected = calendar?.calendarIntegrated,
-            events = calendar?.takeIf { it.calendarIntegrated }?.let { toLifeEvents(it.events) },
+            events =
+                calendar?.takeIf { it.calendarIntegrated }?.let { upcoming ->
+                    toLifeEvents(upcoming.events.filter { it.completedAt == null })
+                },
             tasks = routines?.let { toLifeTasks(it, now) },
             shopping = part("shopping") { toShoppingNames(shoppingService.listItems(memberId)) },
             pantry = part("pantry") { toLifePantry(shoppingService.listOwnedItems(memberId)) },
@@ -146,7 +149,10 @@ class LifeContextService(
         ).orNullIfUnused()
     }
 
-    /** 캘린더 화면처럼 앞뒤 1년에서 찾는다. 더 먼 날짜를 물었으면 그날까지 넓힌다. 캘린더 연동이나 동의가 없으면 null이다. */
+    /**
+     * 캘린더 화면처럼 앞뒤 1년에서 찾는다. 더 먼 날짜를 물었으면 그날까지 넓힌다. 캘린더 연동이나 동의가 없으면 null이다.
+     * AI에는 완료했다고 알릴 값이 없다. 오늘부터의 일정 중 완료한 것은 남은 일로 말하지 않게 빼고, 지난 일정은 기록이라 남긴다.
+     */
     private fun findEvents(
         memberId: Long,
         question: LifeQuestion,
@@ -156,6 +162,7 @@ class LifeContextService(
         val to = maxOf(today.plusYears(1), question.period?.to ?: today)
         return calendarService
             .findEvents(memberId, from.atStartOfDay(KST).toInstant(), to.plusDays(1).atStartOfDay(KST).toInstant())
+            ?.filter { it.completedAt == null || it.startAt.toKstDate() < today }
             ?.let { toLifeEvents(pickEvents(it, question, today)) }
     }
 

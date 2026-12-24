@@ -15,7 +15,7 @@ import java.time.LocalDate
 
 /** 일정이 저장된 곳. id는 이 안에서만 겹치지 않는다. */
 enum class ScheduleKind {
-    /** calendar_event. */
+    /** calendar_event. 완료할 수 있다. */
     EVENT,
 
     /** routine_task. 완료하고 미룰 수 있다. */
@@ -85,8 +85,10 @@ data class ScheduleResDto(
     val weekdays: List<DayOfWeek>? = null,
     @Schema(description = "루틴 분류입니다. EVENT이면 null입니다.")
     val category: RoutineCategory? = null,
-    @Schema(description = "date가 오늘이고 오늘 완료했으면 true입니다. 완료할 수 없는 EVENT이면 null입니다.")
+    @Schema(description = "date가 오늘이고 오늘 완료했으면 true입니다. EVENT이면 null이고 completedAt을 봅니다.")
     val completedToday: Boolean? = null,
+    @Schema(description = "EVENT를 완료한 시각입니다. 완료하지 않았거나 REPEAT이면 null입니다.")
+    val completedAt: Instant? = null,
     @Schema(description = "예정일이 지나 오늘로 옮겨 놓은 REPEAT이면 true입니다.")
     val overdue: Boolean = false,
     @Schema(description = "휴대폰 캘린더 일정의 식별자입니다. 있으면 고칠 수 없습니다.")

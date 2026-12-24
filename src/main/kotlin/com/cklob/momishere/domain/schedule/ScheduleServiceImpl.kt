@@ -11,7 +11,9 @@ import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.time.Clock
+import java.time.Instant
 import java.time.LocalDate
+import java.time.temporal.ChronoUnit
 
 @Service
 @Transactional(readOnly = true)
@@ -72,6 +74,20 @@ class ScheduleServiceImpl(
     }
 
     @Transactional
+    override fun completeSchedule(
+        memberId: Long,
+        kind: ScheduleKind,
+        id: Long,
+    ): ScheduleResDto = changeCompletion(memberId, kind, id, clock.instant().truncatedTo(ChronoUnit.MILLIS))
+
+    @Transactional
+    override fun cancelCompletion(
+        memberId: Long,
+        kind: ScheduleKind,
+        id: Long,
+    ): ScheduleResDto = changeCompletion(memberId, kind, id, completedAt = null)
+
+    @Transactional
     override fun deleteSchedule(
         memberId: Long,
         kind: ScheduleKind,
@@ -79,6 +95,18 @@ class ScheduleServiceImpl(
     ) {
         if (kind == ScheduleKind.EVENT) return calendarService.deleteEvent(memberId, id)
         routineService.deleteRoutine(memberId, findRoutine(memberId, id).id)
+    }
+
+    private fun changeCompletion(
+        memberId: Long,
+        kind: ScheduleKind,
+        id: Long,
+        completedAt: Instant?,
+    ): ScheduleResDto {
+        if (kind != ScheduleKind.EVENT) {
+            throw ExpectedException("반복하는 일정과 할 일은 /v1/routines로 완료해 주세요.", HttpStatus.BAD_REQUEST)
+        }
+        return calendarService.changeCompletion(memberId, id, completedAt).toSchedule(clock.zone)
     }
 
     private fun findRoutine(
