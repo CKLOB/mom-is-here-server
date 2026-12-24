@@ -11,6 +11,7 @@ import com.cklob.momishere.domain.ai.clone.CloneProfileItem
 import com.cklob.momishere.domain.ai.clone.CloneService
 import com.cklob.momishere.domain.ai.clone.FindUsableProfileReqDto
 import com.cklob.momishere.domain.ai.clone.ProfileCategory
+import com.cklob.momishere.domain.ai.context.AiRecordsProperties
 import com.cklob.momishere.domain.ai.context.LifeContextService
 import com.cklob.momishere.domain.ai.memory.MemoryService
 import com.cklob.momishere.domain.ai.persona.AiPersonaIdReqDto
@@ -84,30 +85,33 @@ class AiCallServiceImplTest {
         }
     private val service = service(AiActionProperties())
 
-    private fun service(actionProperties: AiActionProperties) =
-        AiCallServiceImpl(
-            aiCallRepository = aiCallRepository,
-            aiStyleService = aiStyleService,
-            routineService = routineService,
-            cloneService = cloneService,
-            aiPersonaService = aiPersonaService,
-            connectService = connectService,
-            voiceCloneService = voiceCloneService,
-            checkInCallService = checkInCallService,
-            memberService = memberService,
-            chatService = chatService,
-            lifeContextService = lifeContextService,
-            callMemoService = callMemoService,
-            memoryService = memoryService,
-            callTicketIssuer = callTicketIssuer,
-            properties = properties,
-            actionProperties = actionProperties,
-            transactionTemplate = transactionTemplate,
-            defaultVoices =
-                DefaultVoiceProperties(
-                    listOf(DefaultVoiceOption(key = "mom-warm", persona = CallPersona.MOM, name = "포근한 목소리", voiceId = "MomWarm1")),
-                ),
-        )
+    private fun service(
+        actionProperties: AiActionProperties,
+        recordsProperties: AiRecordsProperties = AiRecordsProperties(),
+    ) = AiCallServiceImpl(
+        aiCallRepository = aiCallRepository,
+        aiStyleService = aiStyleService,
+        routineService = routineService,
+        cloneService = cloneService,
+        aiPersonaService = aiPersonaService,
+        connectService = connectService,
+        voiceCloneService = voiceCloneService,
+        checkInCallService = checkInCallService,
+        memberService = memberService,
+        chatService = chatService,
+        lifeContextService = lifeContextService,
+        callMemoService = callMemoService,
+        memoryService = memoryService,
+        callTicketIssuer = callTicketIssuer,
+        properties = properties,
+        actionProperties = actionProperties,
+        recordsProperties = recordsProperties,
+        transactionTemplate = transactionTemplate,
+        defaultVoices =
+            DefaultVoiceProperties(
+                listOf(DefaultVoiceOption(key = "mom-warm", persona = CallPersona.MOM, name = "포근한 목소리", voiceId = "MomWarm1")),
+            ),
+    )
 
     @Test
     fun `진행 중인 통화에서만 회원을 찾는다`() {
@@ -141,6 +145,26 @@ class AiCallServiceImplTest {
         assertTrue(canAct(AiActionProperties(enabled = true, token = "secret")))
         assertFalse(canAct(AiActionProperties(enabled = true, token = " ")))
         assertFalse(canAct(AiActionProperties(enabled = false, token = "secret")))
+    }
+
+    @Test
+    fun `기록 묻기를 켜고 비밀값도 있을 때만 티켓에 canLookup을 넣는다`() {
+        givenBasicCall()
+
+        fun canLookup(
+            enabled: Boolean,
+            token: String,
+        ): Boolean {
+            val ticket =
+                service(AiActionProperties(token = token), AiRecordsProperties(enabled))
+                    .start(StartAiCallReqDto(memberId = 1L, persona = CallPersona.MOM))
+                    .ticket
+            return Serializer.jacksonObjectMapper.readTree(Base64.getUrlDecoder().decode(ticket.split(".")[1])).has("canLookup")
+        }
+
+        assertTrue(canLookup(enabled = true, token = "secret"))
+        assertFalse(canLookup(enabled = true, token = " "))
+        assertFalse(canLookup(enabled = false, token = "secret"))
     }
 
     @Test

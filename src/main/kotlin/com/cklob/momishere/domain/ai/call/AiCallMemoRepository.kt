@@ -37,6 +37,21 @@ interface AiCallMemoRepository : JpaRepository<AiCallMemo, Long> {
         familyItemIds: List<Long>?,
     ): Int
 
+    /** [ids]는 JSON 배열이다. 한 통화에서 여러 번 불러도 서로 덮어쓰지 않게 이어 붙인다. 근거를 모르는 요약(null)은 그대로 null이다. */
+    @Modifying
+    @Query(
+        value = """
+        UPDATE ai_call_memo
+        SET family_item_ids = family_item_ids || CAST(:ids AS jsonb)
+        WHERE call_id = :callId AND summary IS NULL
+        """,
+        nativeQuery = true,
+    )
+    fun addFamilyItemIds(
+        callId: Long,
+        ids: String,
+    ): Int
+
     @Modifying
     @Query("DELETE FROM AiCallMemo m WHERE m.callId = :callId AND m.summary IS NULL")
     fun deletePending(callId: Long): Int

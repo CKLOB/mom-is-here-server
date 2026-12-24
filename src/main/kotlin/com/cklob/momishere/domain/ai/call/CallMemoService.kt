@@ -73,6 +73,14 @@ class CallMemoService(
         return true
     }
 
+    /** 통화 중에 server가 찾아 준 기록의 근거를 더한다. 그 말이 요약에 나올 수 있다. 요약을 남기지 않는 통화면 아무것도 하지 않는다. */
+    fun addFamilyItemIds(
+        callId: Long,
+        familyItemIds: Set<Long>,
+    ) {
+        if (familyItemIds.isNotEmpty()) repository.addFamilyItemIds(callId, familyItemIds.toString())
+    }
+
     fun isEnabled(): Boolean = properties.enabled
 
     /**

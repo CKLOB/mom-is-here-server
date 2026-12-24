@@ -2,8 +2,10 @@ package com.cklob.momishere.domain.ai.call
 
 import com.cklob.momishere.domain.ai.voiceclone.VoiceSource
 import com.cklob.momishere.domain.routine.CreateRoutineReqDto
+import com.cklob.momishere.global.ai.client.models.LifeLookup
 import io.swagger.v3.oas.annotations.media.Schema
 import jakarta.validation.constraints.Min
+import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.NotNull
 import jakarta.validation.constraints.Size
 import java.time.Instant
@@ -99,6 +101,21 @@ data class RegisterCallTaskReqDto(
     val memberId: Long,
     val callId: Long,
     val routine: CreateRoutineReqDto,
+)
+
+data class CallLookupReqDto(
+    @Schema(description = "회원이 통화에서 방금 한 말입니다.")
+    @field:NotBlank(message = "question은 필수입니다.")
+    @field:Size(max = 1000, message = "question은 1000자 이하여야 합니다.")
+    val question: String,
+    @Schema(description = "회원이 바로 앞에 한 말입니다. '그거'가 가리키는 이름을 찾을 때 씁니다.")
+    @field:Size(max = 1000, message = "previousQuestion은 1000자 이하여야 합니다.")
+    val previousQuestion: String? = null,
+)
+
+data class CallLookupResDto(
+    @Schema(description = "이번 말에 필요해 찾은 기록입니다. 찾을 것이 없으면 null입니다.")
+    val lookup: LifeLookup?,
 )
 
 data class CallMemoResDto(

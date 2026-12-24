@@ -9,6 +9,7 @@ import com.cklob.momishere.domain.ai.clone.CloneService
 import com.cklob.momishere.domain.ai.clone.FindUsableProfileReqDto
 import com.cklob.momishere.domain.ai.clone.ListClonesReqDto
 import com.cklob.momishere.domain.ai.clone.ParentLabel
+import com.cklob.momishere.domain.ai.context.AiRecordsProperties
 import com.cklob.momishere.domain.ai.context.LifeContextService
 import com.cklob.momishere.domain.ai.memory.MemoryService
 import com.cklob.momishere.domain.ai.persona.AiPersonaIdReqDto
@@ -56,6 +57,7 @@ class AiCallServiceImpl(
     private val callTicketIssuer: CallTicketIssuer,
     private val properties: AiServiceProperties,
     private val actionProperties: AiActionProperties,
+    private val recordsProperties: AiRecordsProperties,
     private val transactionTemplate: TransactionTemplate,
     private val defaultVoices: DefaultVoiceProperties,
 ) : AiCallService {
@@ -135,6 +137,8 @@ class AiCallServiceImpl(
                             keepMemo = callMemoService.open(savedId, reqDto.memberId, usableCloneId, familyItemIds),
                             remember = remember,
                             canAct = actionProperties.usableInCalls,
+                            // 비밀값이 없으면 통화에서 온 요청을 모두 거절한다.
+                            canLookup = recordsProperties.enabled && actionProperties.token.isNotBlank(),
                         )
                 },
             )

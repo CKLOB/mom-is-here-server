@@ -81,6 +81,15 @@ class CallMemoServiceTest {
     }
 
     @Test
+    fun `통화 중에 찾은 기록의 근거는 있을 때만 요약에 더한다`() {
+        service().addFamilyItemIds(1L, emptySet())
+        verifyNoInteractions(repository)
+
+        service().addFamilyItemIds(1L, setOf(70L, 0L))
+        verify(repository).addFamilyItemIds(1L, "[70, 0]")
+    }
+
+    @Test
     fun `끝난 통화만 채우고 빈 요약은 지우고 진행 중인 통화는 그대로 둔다`() {
         given(repository.findTop50BySummaryIsNullOrderByCreatedAtAsc()).willReturn(listOf(memo(1L), memo(2L), memo(3L)))
         answers["/v1/call-summaries/2"] = 200 to """{"summary":"","decisions":[]}"""
