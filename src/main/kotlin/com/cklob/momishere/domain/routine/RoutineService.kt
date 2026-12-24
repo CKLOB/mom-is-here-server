@@ -92,6 +92,13 @@ interface RoutineService {
         before: RoutineResDto,
     ): RoutineResDto
 
+    /** 두 시각 사이에 완료한 루틴의 ID. 지운 루틴과 '마지막으로 한 날'은 뺀다. */
+    fun findCompletedRoutineIds(
+        memberId: Long,
+        from: Instant,
+        to: Instant,
+    ): Set<Long>
+
     /** 두 시각 사이에 완료한 루틴을 이름별 횟수로, 많이 한 순서로 돌려준다. 지운 루틴과 '마지막으로 한 날'은 뺀다. */
     fun countCompletions(
         memberId: Long,
