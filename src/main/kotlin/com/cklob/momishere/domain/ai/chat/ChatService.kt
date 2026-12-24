@@ -13,6 +13,7 @@ import com.cklob.momishere.domain.ai.context.KST
 import com.cklob.momishere.domain.ai.context.LifeContextService
 import com.cklob.momishere.domain.ai.context.UNTRACKED_FAMILY_ITEM_ID
 import com.cklob.momishere.domain.ai.context.isPersonal
+import com.cklob.momishere.domain.ai.context.toLifeText
 import com.cklob.momishere.domain.ai.memory.MemoryService
 import com.cklob.momishere.domain.ai.persona.AiPersonaIdReqDto
 import com.cklob.momishere.domain.ai.persona.AiPersonaService
@@ -243,7 +244,7 @@ class ChatServiceImpl(
                 message = reqDto.question,
                 now = OffsetDateTime.now(KST),
                 history = toChatTurns(history),
-                pending = state.pending?.take(MAX_PENDING_LENGTH),
+                pending = state.pending?.let { toLifeText(it, MAX_PENDING_LENGTH) },
                 canUndo = state.canUndo,
             )
         val capabilities = reqDto.deviceCapabilities.takeIf { aiActionService.isDeviceEnabled() }

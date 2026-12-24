@@ -393,6 +393,19 @@ class ChatActionTest {
     }
 
     @Test
+    fun `확인을 기다리는 긴 글은 이모지를 반으로 자르지 않고 1000자까지만 보낸다`() {
+        results = listOf(ActionResult("ADD_TIP", ActionStatus.NEEDS_CONFIRM, "노하우를 올릴까요?", actionId = 103L))
+        say("노하우 올려줘")
+        given(
+            actionService.findTalkState(ME, setOf(103L)),
+        ).willReturn(TalkState(pending = "가".repeat(999) + "🍲".repeat(500), canUndo = false))
+        results = listOf(ActionResult("CONFIRM", ActionStatus.DONE, "노하우를 올렸어요.", actionId = 103L))
+
+        assertEquals(results, say("응").actions)
+        assertEquals("가".repeat(999) + "🍲", planBodies.last().path("pending").asText())
+    }
+
+    @Test
     fun `가족의 질문이 든 답변은 AI에 다시 보내지 않지만 그 답변이 물어본 일에는 답할 수 있다`() {
         val asked =
             ActionResult("ANSWER_PARENT", ActionStatus.NEEDS_CONFIRM, "'민지'의 질문 '된장찌개 간은?'에 답을 보낼까요?", actionId = 103L)

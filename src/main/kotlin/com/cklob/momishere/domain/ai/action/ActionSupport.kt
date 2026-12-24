@@ -25,8 +25,6 @@ import java.time.temporal.ChronoUnit
 
 private const val MAX_NAMES = 5
 
-/** 물어볼 때 읽어 줄 내용의 길이. AI 서비스가 결과의 글을 300자까지만 읽는다. */
-private const val MAX_CONTENT_LENGTH = 90
 private const val MAX_QUESTION_LENGTH = 30
 
 /** 명령을 하지 않고 멈춘다. 그 명령이 바꾼 것은 모두 되돌아가고 이 상태와 글로 답한다. */
@@ -220,7 +218,7 @@ class ActionText(
             // 받는 쪽이 글의 뒤를 자를 수 있어 누가 보는지를 내용보다 먼저 적는다.
             ActionKind.ADD_TIP, ActionKind.ADD_FAMILY_RECIPE -> "$what 올릴까요? ${detail.audience} 내용: ${content(command)}"
             ActionKind.UPDATE_TIP, ActionKind.UPDATE_FAMILY_RECIPE -> {
-                val changes = listOfNotNull(command.newTitle?.let { "이름 '${short(it)}'" }, content(command)?.let { "내용 $it" })
+                val changes = listOfNotNull(command.newTitle?.let { "이름 '${full(it)}'" }, content(command)?.let { "내용 $it" })
                 "$what 고칠까요? ${detail.audience} 고치면 되돌릴 수 없어요. 바꿀 값: ${changes.joinToString()}"
             }
             ActionKind.UPDATE_POST -> "$what 고칠까요? ${detail.audience} 바꿀 값: 내용 ${content(command)}"
@@ -297,7 +295,7 @@ class ActionText(
         return " ${date(paidThrough)} 납부일이고 다음 납부일은 ${date(nextDueOn(bill.dayOfMonth, today, paidThrough))}이에요."
     }
 
-    /** 본문의 앞부분. 레시피면 재료와 순서도 넣는다. */
+    /** 남에게 갈 글 전체. 레시피면 재료와 순서도 넣는다. 듣지 못한 내용을 확인하지 않게 자르지 않는다. */
     private fun content(command: ParsedCommand): String? {
         val parts =
             listOfNotNull(
@@ -305,8 +303,7 @@ class ActionText(
                 command.ingredients?.joinToString(prefix = "재료 ") { listOfNotNull(it.name, it.quantity).joinToString(" ") },
                 command.steps?.withIndex()?.joinToString(" ", prefix = "순서 ") { (i, step) -> "${i + 1}. $step" },
             )
-        if (parts.isEmpty()) return null
-        return parts.joinToString(" / ") { excerpt(it, MAX_CONTENT_LENGTH / parts.size) }
+        return parts.ifEmpty { null }?.joinToString(" / ", transform = ::full)
     }
 
     private fun what(
@@ -315,7 +312,7 @@ class ActionText(
     ): String {
         val targets = targets(kind, detail)
         // 아직 올리지 않은 글과 만드는 중인 가이드는 말한 이름뿐이다.
-        val names = if (targets.isEmpty()) "'${short(detail.command.title.orEmpty())}'" else names(targets)
+        val names = if (targets.isEmpty()) "'${full(detail.command.title.orEmpty())}'" else names(targets)
         return "$names ${label(kind, targets, detail.command)}"
     }
 
@@ -396,6 +393,9 @@ class ActionText(
     }
 
     private fun short(name: String): String = toLifeText(name).orEmpty()
+
+    /** 한 줄로 펴기만 하고 자르지 않는다. */
+    private fun full(text: String): String = toLifeText(text, text.length).orEmpty()
 }
 
 private fun excerpt(

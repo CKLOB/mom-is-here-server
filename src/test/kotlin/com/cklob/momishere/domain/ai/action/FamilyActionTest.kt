@@ -638,21 +638,48 @@ class FamilyActionTest {
     }
 
     @Test
-    fun `긴 이름과 긴 내용도 묻는 글이 300자를 넘지 않는다`() {
+    fun `남에게 가는 글은 길어도 끝까지 알리고 묻는다`() {
         val long = "가나다라마바사아자차".repeat(40)
-        connections[ME] = (1..5L).map { connection(it + 40, long, parentId = ME) }
+        connections[ME] = (1..5L).map { connection(it + 40, long, parentId = ME) } + connection(MOM, "엄마")
         questions.receive(41, long)
         posts.add(long, 41, 42, 43, 44)
+        val body = "첫 줄이에요.\n" + "아흔한 자가 넘는 글이에요. ".repeat(30) + "마지막 말이에요."
 
         listOf(
-            ActionCommand("ADD_POST", body = long),
-            ActionCommand("UPDATE_POST", title = "가나", body = long),
-            ActionCommand("ANSWER_PARENT", body = long),
+            ActionCommand("ASK_PARENT", body = body),
+            ActionCommand("ANSWER_PARENT", body = body),
+            ActionCommand("ADD_POST", body = body),
+            ActionCommand("UPDATE_POST", title = "가나", body = body),
         ).forEach {
             val asked = sayOne(it)
             assertEquals(ActionStatus.NEEDS_CONFIRM, asked.status, it.kind)
-            assertTrue(asked.text.length <= 300 && asked.text.endsWith("…"), "${it.kind} ${asked.text.length}")
+            assertTrue(
+                asked.text.endsWith("내용: ${body.replace("\n", " ")}") || asked.text.endsWith("내용 ${body.replace("\n", " ")}"),
+                asked.text,
+            )
         }
+    }
+
+    @Test
+    fun `묻는 글이 AI가 읽는 2000자를 넘으면 자르지 않고 앱에서 쓰라고 하며 아무것도 남기지 않는다`() {
+        connect(connection(CHILD, "민지", parentId = ME))
+        val id = questions.receive(CHILD, "된장찌개 간은?")
+        val head = sayOne(ActionCommand("ANSWER_PARENT", body = "답")).text.length - 1
+        assertEquals(ActionStatus.DONE, sayOne(ActionCommand("CANCEL")).status)
+        val kept = actions.rows.size
+
+        val refused = sayOne(ActionCommand("ANSWER_PARENT", body = "가".repeat(2001 - head)))
+
+        assertEquals(ActionStatus.INVALID to "글이 너무 길어서 말로는 보내거나 올릴 수 없어요. 앱에서 직접 써 주세요.", refused.status to refused.text)
+        assertNull(refused.actionId)
+        assertEquals(kept, actions.rows.size)
+        assertEquals(ActionStatus.NOT_FOUND, confirm().status)
+        assertNull(questions.answerOf(id))
+
+        val asked = sayOne(ActionCommand("ANSWER_PARENT", body = "가".repeat(2000 - head)))
+        assertEquals(ActionStatus.NEEDS_CONFIRM to 2000, asked.status to asked.text.length)
+        assertEquals(ActionStatus.DONE, confirm().status)
+        assertEquals("가".repeat(2000 - head), questions.answerOf(id))
     }
 }
 

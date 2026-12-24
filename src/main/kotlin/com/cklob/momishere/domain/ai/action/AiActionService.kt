@@ -43,6 +43,9 @@ val ACTION_CONFIRM_WINDOW: Duration = Duration.ofMinutes(10)
 
 private const val MAX_TARGETS = 50
 
+/** AI 서비스가 확인할 글을 읽는 길이. 넘으면 회원이 듣지 못한 내용을 확인하게 되고 결과를 보내는 요청도 거절된다. */
+private const val MAX_CONFIRM_LENGTH = 2000
+
 /** 가족의 질문을 다시 적을 수 없을 때 대신 쓰는 물음. */
 private const val ASK_ANSWER = "받은 질문에 답을 보낼까요?"
 
@@ -382,9 +385,13 @@ class AiActionService(
         val changes = targets.map { handler.prepare(memberId, kind, parsed, it) }
         val detail = ActionDetail(command, targets.map { ActionStep(before = it) }, audience?.text, audience?.memberIds.orEmpty())
         if (kind.isDelete() || targets.size > 1 || audience != null) {
+            val text = text().ask(kind, detail)
+            if (text.length > MAX_CONFIRM_LENGTH) {
+                throw ActionStop(ActionStatus.INVALID, "글이 너무 길어서 말로는 보내거나 올릴 수 없어요. 앱에서 직접 써 주세요.")
+            }
             action.detail = detail
             val id = actionRepository.save(action).id
-            return ActionResult(kind.name, ActionStatus.NEEDS_CONFIRM, text().ask(kind, detail), actionId = id)
+            return ActionResult(kind.name, ActionStatus.NEEDS_CONFIRM, text, actionId = id)
         }
         action.complete(detail.copy(steps = changes.map { it() }), request.createdAt)
         return done(kind.name, actionRepository.save(action))
