@@ -400,11 +400,33 @@ class DeviceActionTest {
         listOf(
             DeviceValues(app = "BANK"),
             DeviceValues(app = "MAP_ROUTE"),
-            DeviceValues(app = "VIDEO"),
             DeviceValues(app = "SHOPPING", query = "가".repeat(101)),
             DeviceValues(app = "TRAIN", train = train.copy(date = "내일")),
             DeviceValues(app = "TRAIN", train = train.copy(people = 0)),
         ).forEach { assertEquals(ActionStatus.INVALID, open(it).status, it.toString()) }
+    }
+
+    @Test
+    fun `찾을 말이 없어도 영상과 쇼핑과 지도 앱을 연다`() {
+        fun open(
+            app: String,
+            query: String? = null,
+        ) = sayOne(ActionCommand("OPEN_APP", device = DeviceValues(app = app, query = query)))
+
+        mapOf(
+            "VIDEO" to "영상 앱을 폰에서 열게요.",
+            "SHOPPING" to "쇼핑 앱을 폰에서 열게요. 주문은 앱에서 직접 해야 해요.",
+            "MAP_SEARCH" to "지도 앱을 폰에서 열게요.",
+        ).forEach { (app, text) ->
+            listOf(null, " ").forEach { query ->
+                val opened = open(app, query)
+                assertEquals(ActionStatus.WAITING_DEVICE to text, opened.status to opened.text)
+                assertEquals(app, opened.device?.app?.name)
+                assertNull(opened.device?.query)
+            }
+        }
+        val found = open("VIDEO", "김치찌개")
+        assertEquals("김치찌개" to "'김치찌개' 영상 앱을 폰에서 열게요.", found.device?.query to found.text)
     }
 
     // 결과
