@@ -176,6 +176,31 @@ class ShoppingServiceImpl(
     }
 
     @Transactional
+    override fun updateOwnedItem(
+        memberId: Long,
+        ownedItemId: Long,
+        reqDto: CreateOwnedItemReqDto,
+    ): OwnedItemResDto {
+        ownedItemRepository.lockByMemberId(memberId)
+        val ownedItem = findPantryItem(memberId, ownedItemId)
+        rename(ownedItem, reqDto.name)
+        ownedItem.confirmedAt = clock.instant()
+        reqDto.quantity?.let { ownedItem.quantity = it }
+        return ownedItemRepository.save(ownedItem).toResDto()
+    }
+
+    private fun rename(
+        ownedItem: OwnedItem,
+        name: String,
+    ) {
+        if (name == ownedItem.name) return
+        if (findSameOwnedItem(ownedItem.memberId, name)?.let { it.id != ownedItem.id } == true) {
+            throw ExpectedException("같은 이름의 물품이 이미 있습니다.", HttpStatus.CONFLICT)
+        }
+        ownedItem.name = name
+    }
+
+    @Transactional
     override fun deleteOwnedItem(
         memberId: Long,
         ownedItemId: Long,
@@ -192,6 +217,7 @@ class ShoppingServiceImpl(
         val ownedItem =
             ownedItemRepository.findById(before.id).orElse(null)?.takeIf { it.memberId == memberId }
                 ?: OwnedItem(memberId = memberId, name = before.name)
+        rename(ownedItem, before.name)
         ownedItem.confirmedAt = before.confirmedAt
         ownedItem.expiresOn = before.expiresOn
         ownedItem.quantity = before.quantity

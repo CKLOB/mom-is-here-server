@@ -150,15 +150,32 @@ class KnowhowActionTest {
     }
 
     @Test
-    fun `긴 본문은 앞부분만 읽어 주고 전체를 올린다`() {
-        val body = "가나다라마바사아자차".repeat(400)
-        val asked = sayOne(ActionCommand("ADD_TIP", title = "제목".repeat(100), body = body))
+    fun `제목과 본문이 길어도 끝까지 알리고 2000자를 넘으면 묻지 않는다`() {
+        val title = "제목".repeat(100)
+        val body = "가나다라마바사아자차".repeat(170)
+        val asked = sayOne(ActionCommand("ADD_TIP", title = title, body = body))
 
-        assertTrue(asked.text.endsWith("…"))
-        // AI 서비스는 결과의 글을 300자까지만 읽는다.
-        assertTrue(asked.text.length <= 300, "${asked.text.length}")
+        assertEquals("'$title' 노하우를 올릴까요? $PUBLIC_LINE 내용: $body", asked.text)
         assertEquals(ActionStatus.DONE, confirm().status)
         assertEquals(body, tips.rows.single().body)
+        val newTitle = title.reversed()
+        val changed = sayOne(ActionCommand("UPDATE_TIP", title = "제목", newTitle = newTitle, body = body.take(1000)))
+        assertTrue(changed.text.endsWith("바꿀 값: 이름 '$newTitle', 내용 ${body.take(1000)}"), changed.text)
+
+        assertEquals(ActionStatus.INVALID, sayOne(ActionCommand("ADD_TIP", title = "긴 글", body = body.repeat(2))).status)
+        assertEquals(ActionStatus.NOT_FOUND, confirm().status)
+        assertEquals(1, tips.rows.size)
+    }
+
+    @Test
+    fun `가족 레시피는 재료와 순서를 끝까지 알리고 2000자를 넘으면 묻지 않는다`() {
+        val steps = (1..10).map { "$it 번째 순서는 " + "천천히 저어요 ".repeat(8).trim() }
+        val asked = sayOne(stew.copy(steps = steps))
+
+        assertTrue(asked.text.endsWith(steps.withIndex().joinToString(" ", prefix = "순서 ") { (i, step) -> "${i + 1}. $step" }), asked.text)
+        assertEquals(ActionStatus.INVALID, sayOne(stew.copy(steps = steps + List(5) { "가".repeat(400) })).status)
+        assertEquals(ActionStatus.NOT_FOUND, confirm().status)
+        assertTrue(recipes.rows.isEmpty())
     }
 
     @Test

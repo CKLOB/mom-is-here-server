@@ -27,6 +27,7 @@ import org.springframework.transaction.TransactionSystemException
 import org.springframework.transaction.support.SimpleTransactionStatus
 import org.springframework.transaction.support.TransactionTemplate
 import java.util.Optional
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -173,6 +174,31 @@ class ParentQuestionServiceImplTest {
 
         val expected = listOf("saveNotice" to TxState.WRITABLE, "sendPush" to TxState.NONE)
         assertEquals(expected + expected, calls)
+    }
+
+    @Test
+    fun `부른 쪽 트랜잭션이 있으면 함께 저장하고 그 커밋이 끝난 뒤에 푸시하며 되돌아가면 보내지 않는다`() {
+        val calls = CopyOnWriteArrayList<Pair<String, TxState>>()
+        val transactionManager = InMemoryTransactionManager()
+        val proxied = askableService(calls, transactionManager, transactionManager)
+        val caller = TransactionTemplate(transactionManager)
+
+        assertFailsWith<IllegalStateException> {
+            caller.execute {
+                proxied.ask(1L, AskParentReqDto(parentMemberId = 2L, question = "간 맞추는 법?"))
+                error("boom")
+            }
+        }
+        caller.execute {
+            proxied.answer(2L, 10L, AnswerParentQuestionReqDto(answer = "국간장"))
+            Thread.sleep(50)
+            assertEquals(listOf("saveNotice", "saveNotice"), calls.map { it.first })
+        }
+
+        val deadline = System.nanoTime() + 5_000_000_000
+        while (calls.size < 3 && System.nanoTime() < deadline) Thread.sleep(5)
+        assertEquals("sendPush" to TxState.NONE, calls.last())
+        assertEquals(3, calls.size)
     }
 
     @Test

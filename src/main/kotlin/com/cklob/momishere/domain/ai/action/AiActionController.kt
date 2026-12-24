@@ -1,6 +1,8 @@
 package com.cklob.momishere.domain.ai.action
 
 import com.cklob.momishere.domain.ai.call.AiCallService
+import com.cklob.momishere.domain.ai.call.CallMemoService
+import com.cklob.momishere.domain.ai.context.UNTRACKED_FAMILY_ITEM_ID
 import io.swagger.v3.oas.annotations.Hidden
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.tags.Tag
@@ -62,6 +64,7 @@ class AiActionController(
 class CallActionController(
     private val aiActionService: AiActionService,
     private val aiCallService: AiCallService,
+    private val callMemoService: CallMemoService,
 ) {
     @PostMapping
     fun execute(
@@ -69,9 +72,10 @@ class CallActionController(
         @Valid @RequestBody reqDto: CallActionsReqDto,
     ): CallActionsResDto {
         val call = aiCallService.findOngoingCall(callId)
-        return CallActionsResDto(
-            aiActionService.execute(call.memberId, "call:$callId:${reqDto.requestId}", reqDto.commands, call.deviceCapabilities),
-        )
+        val results =
+            aiActionService.execute(call.memberId, "call:$callId:${reqDto.requestId}", reqDto.commands, call.deviceCapabilities)
+        if (results.quotesFamily()) callMemoService.addFamilyItemIds(callId, setOf(UNTRACKED_FAMILY_ITEM_ID))
+        return CallActionsResDto(results)
     }
 
     /** 폰에 맡긴 일이 지금 어떻게 됐는지. 앱이 결과를 알린 뒤 AI 서비스가 말할 때 쓴다. */

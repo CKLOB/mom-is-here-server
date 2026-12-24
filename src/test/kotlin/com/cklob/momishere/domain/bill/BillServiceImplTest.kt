@@ -52,4 +52,25 @@ class BillServiceImplTest {
         assertEquals(HttpStatus.BAD_REQUEST, e.status)
         assertEquals(HttpStatus.NOT_FOUND, assertFailsWith<ExpectedException> { service.delete(2L, 7L) }.status)
     }
+
+    @Test
+    fun `되돌리면 있던 것은 그대로 고치고 지운 것은 낸 기록까지 다시 만든다`() {
+        val bill = Bill(memberId = 1L, name = "집세", amount = 1, dayOfMonth = 1, paidThrough = day("2027-02-25"), id = 7L)
+        val saved = mutableListOf<Bill>()
+        given(repository.findByIdAndMemberId(7L, 1L)).willReturn(bill)
+        given(repository.save(any(Bill::class.java))).willAnswer { call ->
+            val it = call.getArgument<Bill>(0)
+            saved += it
+            Bill(it.memberId, it.name, it.amount, it.dayOfMonth, it.remindDaysBefore, it.paidThrough, id = it.id ?: 8L)
+        }
+        val before = SaveBillReqDto("월세", 500_000, 25, 5)
+
+        assertEquals(BillResDto(7L, "월세", 500_000, 25, 5, day("2027-02-25"), null), service.restore(1L, 7L, before, null))
+        // 다른 회원의 ID로는 그 회원의 것을 고치지 않는다.
+        val paid = service.restore(2L, 7L, before, day("2027-02-25"))
+
+        assertEquals(BillResDto(8L, "월세", 500_000, 25, 5, day("2027-03-25"), day("2027-02-25")), paid)
+        assertEquals(listOf(1L, 2L), saved.map { it.memberId })
+        assertEquals("월세", bill.name)
+    }
 }

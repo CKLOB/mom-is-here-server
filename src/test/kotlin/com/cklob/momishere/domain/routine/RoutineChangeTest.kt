@@ -418,6 +418,33 @@ class RoutineChangeTest {
             ),
         )
 
+    @Test
+    fun `이름과 반복을 되돌리면 요일, 마지막 완료, 미뤄 둔 예정일까지 돌아온다`() {
+        givenRoutine()
+        givenPattern(weekdays = TUESDAY_AND_FRIDAY, lastCompletedAt = at("2026-12-22T09:00"), nextDueAt = at("2026-12-27T18:00"))
+        val before = service.getRoutine(MEMBER_ID, ROUTINE_ID)
+        val changed = service.updateRoutine(MEMBER_ID, ROUTINE_ID, UpdateRoutineReqDto(name = "이불 빨래", cycleDays = 3))
+        assertEquals(at("2026-12-25T09:00"), changed.nextDueAt)
+
+        assertEquals(before, service.restoreRepeat(MEMBER_ID, before))
+
+        assertEquals(before, service.getRoutine(MEMBER_ID, ROUTINE_ID))
+        assertStatus(HttpStatus.FORBIDDEN) { service.restoreRepeat(OTHER_MEMBER_ID, before) }
+    }
+
+    @Test
+    fun `아직 하지 않은 한 번만 할 일을 반복으로 바꾼 것을 되돌리면 다시 한 번만 한다`() {
+        givenRoutine()
+        givenPattern(nextDueAt = at("2026-12-25T18:00"))
+        val before = service.getRoutine(MEMBER_ID, ROUTINE_ID)
+        assertFalse(service.updateRoutine(MEMBER_ID, ROUTINE_ID, UpdateRoutineReqDto(cycleDays = 7)).oneTime)
+
+        val restored = service.restoreRepeat(MEMBER_ID, before)
+
+        assertTrue(restored.oneTime)
+        assertEquals(at("2026-12-25T18:00"), restored.nextDueAt)
+    }
+
     private fun at(dateTime: String): Instant = LocalDateTime.parse(dateTime).atZone(zone).toInstant()
 
     private fun createReq(

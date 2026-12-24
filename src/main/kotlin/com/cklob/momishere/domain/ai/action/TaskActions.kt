@@ -6,6 +6,7 @@ import com.cklob.momishere.domain.routine.PostponeRoutineReqDto
 import com.cklob.momishere.domain.routine.RoutineCategory
 import com.cklob.momishere.domain.routine.RoutineResDto
 import com.cklob.momishere.domain.routine.RoutineService
+import com.cklob.momishere.domain.routine.UpdateRoutineReqDto
 import jakarta.validation.Validator
 import org.springframework.stereotype.Component
 import java.time.Clock
@@ -60,6 +61,10 @@ class TaskActions(
                 val days = postponeDays(task, command)
                 ({ ActionStep(target, routineService.postponeRoutine(memberId, task.id, days).toTarget()) })
             }
+            kind == ActionKind.UPDATE_TASK -> {
+                val reqDto = toUpdate(command)
+                ({ ActionStep(target, routineService.updateRoutine(memberId, task.id, reqDto).toTarget()) })
+            }
             kind == ActionKind.COMPLETE_TASK -> (
                 {
                     ActionStep(target, routineService.completeRoutine(memberId, task.id, clock.nowMillis()).toTarget())
@@ -88,7 +93,7 @@ class TaskActions(
             val reqDto = validator.requireValid(once)
             return { ActionStep(after = routineService.createRoutine(memberId, reqDto).toTarget()) }
         }
-        if (repeatDays < 1) throw ActionStop(ActionStatus.INVALID, "며칠마다 반복할지는 1일 이상이어야 해요.")
+        requireRepeatable(repeatDays)
         val reqDto = validator.requireValid(once.copy(initialCycleDays = repeatDays, dueOn = null))
         return { ActionStep(after = addRepeating(memberId, reqDto, date).toTarget()) }
     }
@@ -103,6 +108,16 @@ class TaskActions(
         if (date == null || due == null || date == due) return routine
         // 음수면 뒤로 옮긴다. 미루기로 옮기면 회원이 미루지 않은 기록이 남는다.
         return routineService.advanceRoutine(memberId, routine.id, ChronoUnit.DAYS.between(date, due).toInt())
+    }
+
+    private fun toUpdate(command: ParsedCommand): UpdateRoutineReqDto {
+        if (command.newTitle == null && command.repeatDays == null) throw nothingToChange()
+        command.repeatDays?.let(::requireRepeatable)
+        return validator.requireValid(UpdateRoutineReqDto(name = command.newTitle, cycleDays = command.repeatDays))
+    }
+
+    private fun requireRepeatable(repeatDays: Int) {
+        if (repeatDays < 1) throw ActionStop(ActionStatus.INVALID, "며칠마다 반복할지는 1일 이상이어야 해요.")
     }
 
     private fun postponeDays(
@@ -129,6 +144,8 @@ class TaskActions(
         when {
             before == null -> routineService.deleteRoutine(memberId, requireNotNull(after).id)
             after == null -> routineService.restoreRoutine(memberId, before)
+            before.name != after.name || before.cycleDays != after.cycleDays || before.weekdays != after.weekdays ->
+                routineService.restoreRepeat(memberId, before)
             else -> routineService.restoreSchedule(memberId, after.id, before, executedAt)
         }
     }

@@ -11,6 +11,7 @@ import com.cklob.momishere.domain.routine.CreateRoutineReqDto
 import com.cklob.momishere.domain.routine.RoutineCategory
 import com.cklob.momishere.domain.routine.RoutineResDto
 import com.cklob.momishere.domain.routine.RoutineService
+import com.cklob.momishere.domain.routine.UpdateRoutineReqDto
 import com.cklob.momishere.domain.shopping.CreateOwnedItemReqDto
 import com.cklob.momishere.domain.shopping.CreateShoppingItemReqDto
 import com.cklob.momishere.domain.shopping.ItemCategory
@@ -18,6 +19,7 @@ import com.cklob.momishere.domain.shopping.ItemSource
 import com.cklob.momishere.domain.shopping.OwnedItemResDto
 import com.cklob.momishere.domain.shopping.ShoppingItemResDto
 import com.cklob.momishere.domain.shopping.ShoppingService
+import com.cklob.momishere.domain.shopping.UpdateShoppingItemReqDto
 import com.cklob.momishere.global.InMemoryTransactionManager
 import com.cklob.momishere.global.exception.ExpectedException
 import jakarta.validation.Validation
@@ -271,6 +273,51 @@ class AiActionServiceTest {
 
         assertEquals("'빨래' 할 일을 12월 25일로 미뤘어요.", result.text)
         assertEquals(LocalDate.of(2026, 12, 25), routines.items.single().dueOn())
+    }
+
+    @Test
+    fun `할 일과 장보기와 집에 있는 것은 말한 값만 고치고 무엇이 바뀌었는지 알린다`() {
+        routines.add("빨래", due = "2026-12-23")
+        shopping.add("우유", quantity = "2개")
+        shopping.addOwned("두부", quantity = "반 모")
+
+        val results =
+            say(
+                ActionCommand("UPDATE_TASK", title = "빨래", repeatDays = 3),
+                ActionCommand("UPDATE_SHOPPING", title = "우유", newTitle = "두유"),
+                ActionCommand("UPDATE_PANTRY", title = "두부", quantity = "한 모"),
+            )
+
+        assertEquals(
+            listOf(
+                "'빨래' 할 일을 고쳤어요. 바뀐 값: 3일마다 반복, 다음 예정일 12월 19일",
+                "장보기에서 '우유'를 고쳤어요. 바뀐 값: 이름 '두유'",
+                "집에 있는 물건에서 '두부'를 고쳤어요. 바뀐 값: 수량 한 모",
+            ),
+            results.map { it.text },
+        )
+        assertEquals("두유" to "2개", shopping.items.single().let { it.name to it.quantity })
+        assertEquals("두부" to "한 모", shopping.owned.single().let { it.name to it.quantity })
+    }
+
+    @Test
+    fun `고칠 값이 없거나 틀리거나 하나로 좁히지 못하면 고치지 않고 다른 회원의 것은 찾지 않는다`() {
+        routines.add("이불 빨래", due = "2026-12-23")
+        routines.add("수건 빨래", due = "2026-12-23")
+        shopping.add("우유")
+        shopping.addOwned("두부")
+        val before = snapshot()
+
+        assertEquals(ActionStatus.INVALID, sayOne(ActionCommand("UPDATE_TASK", title = "이불 빨래")).status)
+        assertEquals(ActionStatus.INVALID, sayOne(ActionCommand("UPDATE_TASK", title = "이불 빨래", repeatDays = 0)).status)
+        assertEquals(ActionStatus.INVALID, sayOne(ActionCommand("UPDATE_TASK", all = true, repeatDays = 3)).status)
+        assertEquals(ActionStatus.AMBIGUOUS, sayOne(ActionCommand("UPDATE_TASK", title = "빨래", repeatDays = 3, all = true)).status)
+        listOf("UPDATE_SHOPPING" to "우유", "UPDATE_PANTRY" to "두부").forEach { (kind, title) ->
+            assertEquals(ActionStatus.INVALID, sayOne(ActionCommand(kind, title = title)).status)
+            assertEquals(ActionStatus.INVALID, sayOne(ActionCommand(kind, title = title, quantity = "가".repeat(51))).status)
+            assertEquals(ActionStatus.NOT_FOUND, say(ActionCommand(kind, title = title, quantity = "1개"), memberId = OTHER).single().status)
+        }
+        assertEquals(before, snapshot())
     }
 
     // 일정과 할 일 가려내기 (#283)
@@ -619,12 +666,17 @@ class AiActionServiceTest {
             ActionCommand("COMPLETE_TASK", title = "빨래"),
             ActionCommand("POSTPONE_TASK", title = "빨래", newDate = "2026-12-28"),
             ActionCommand("DELETE_TASK", title = "빨래"),
+            ActionCommand("UPDATE_TASK", title = "빨래", newTitle = "이불 빨래", repeatDays = 3),
+            ActionCommand("UPDATE_TASK", title = "세탁소 들르기", repeatDays = 7),
+            ActionCommand("UPDATE_TASK", title = "세탁소 들르기", newTitle = "수선집 들르기"),
             ActionCommand("ADD_SHOPPING", title = "대파", quantity = "1단"),
             ActionCommand("CHECK_SHOPPING", title = "우유"),
             ActionCommand("DELETE_SHOPPING", title = "우유"),
             ActionCommand("ADD_PANTRY", title = "계란"),
             ActionCommand("ADD_PANTRY", title = "두부", quantity = "한 모"),
             ActionCommand("DELETE_PANTRY", title = "두부"),
+            ActionCommand("UPDATE_SHOPPING", title = "우유", newTitle = "두유", quantity = "3개"),
+            ActionCommand("UPDATE_PANTRY", title = "두부", newTitle = "순두부", quantity = "1개"),
         ).forEach { command ->
             val asked = sayOne(command)
             val done = if (asked.status == ActionStatus.NEEDS_CONFIRM) sayOne(ActionCommand("CONFIRM")) else asked
@@ -1070,6 +1122,22 @@ private class FakeRoutines(
         before: RoutineResDto,
         changedAt: Instant,
     ) = change(routineId) { it.copy(lastCompletedAt = before.lastCompletedAt, nextDueAt = before.nextDueAt) }
+
+    override fun updateRoutine(
+        memberId: Long,
+        routineId: Long,
+        reqDto: UpdateRoutineReqDto,
+    ) = change(routineId) {
+        val renamed = it.copy(name = reqDto.name ?: it.name)
+        val days = reqDto.cycleDays ?: return@change renamed
+        val last = it.lastCompletedAt ?: START
+        renamed.copy(cycleDays = days, oneTime = false, lastCompletedAt = last, nextDueAt = last.plus(days.toLong(), ChronoUnit.DAYS))
+    }
+
+    override fun restoreRepeat(
+        memberId: Long,
+        before: RoutineResDto,
+    ) = change(before.id) { before }
 }
 
 private class FakeShopping(
@@ -1111,6 +1179,26 @@ private class FakeShopping(
         val index = items.indexOfFirst { it.id == itemId }
         items[index] = items[index].copy(checked = checked)
         return items[index]
+    }
+
+    override fun updateItem(
+        memberId: Long,
+        itemId: Long,
+        reqDto: UpdateShoppingItemReqDto,
+    ): ShoppingItemResDto {
+        val index = items.indexOfFirst { it.id == itemId }
+        items[index] = items[index].copy(name = reqDto.name, quantity = reqDto.quantity)
+        return items[index]
+    }
+
+    override fun updateOwnedItem(
+        memberId: Long,
+        ownedItemId: Long,
+        reqDto: CreateOwnedItemReqDto,
+    ): OwnedItemResDto {
+        val index = owned.indexOfFirst { it.id == ownedItemId }
+        owned[index] = owned[index].copy(name = reqDto.name, quantity = reqDto.quantity ?: owned[index].quantity)
+        return owned[index]
     }
 
     override fun deleteItem(
