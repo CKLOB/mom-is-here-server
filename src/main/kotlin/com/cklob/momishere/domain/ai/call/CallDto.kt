@@ -1,5 +1,6 @@
 package com.cklob.momishere.domain.ai.call
 
+import com.cklob.momishere.domain.ai.action.DeviceCapability
 import com.cklob.momishere.domain.ai.voiceclone.VoiceSource
 import com.cklob.momishere.domain.routine.CreateRoutineReqDto
 import com.cklob.momishere.global.ai.client.models.LifeLookup
@@ -26,6 +27,13 @@ data class StartAiCallBodyReqDto(
                 "응답 대기(REQUESTED) 중이거나 MISSED가 된 지 5분(기본값) 안인 요청만 수락할 수 있고, 아니면 409입니다.",
     )
     val checkInCallId: Long? = null,
+    @Schema(
+        description =
+            "이 폰에서 할 수 있고 사용자가 설정에서 켠 일입니다. ALARM, SMS, CALL, OPEN_APP, DELIVERY_CART를 씁니다. 모두 꺼져 있으면 빈 배열을 보냅니다. " +
+                "보내지 않으면 폰이 실행하는 명령을 주지 않습니다.",
+    )
+    @field:Size(max = 20, message = "deviceCapabilities는 20개 이하여야 합니다.")
+    val deviceCapabilities: List<String>? = null,
 )
 
 data class StartAiCallReqDto(
@@ -35,6 +43,12 @@ data class StartAiCallReqDto(
     val voiceOwnerId: Long? = null,
     val personaId: Long? = null,
     val checkInCallId: Long? = null,
+    val deviceCapabilities: Set<DeviceCapability>? = null,
+)
+
+data class OngoingCallDto(
+    val memberId: Long,
+    val deviceCapabilities: Set<DeviceCapability>? = null,
 )
 
 data class AiCallStartResDto(

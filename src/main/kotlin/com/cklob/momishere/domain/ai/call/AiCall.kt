@@ -8,6 +8,8 @@ import jakarta.persistence.GeneratedValue
 import jakarta.persistence.GenerationType
 import jakarta.persistence.Id
 import jakarta.persistence.Table
+import org.hibernate.annotations.JdbcTypeCode
+import org.hibernate.type.SqlTypes
 import java.time.Instant
 
 /** AI 엄빠 통화 한 번의 기록. 음성과 대화 내용은 저장하지 않고 시간과 응답 지연 지표만 남긴다. 요약은 [AiCallMemo]에 따로 둔다. */
@@ -25,6 +27,10 @@ class AiCall(
     val setupLatencyMs: Int,
     @Column(nullable = false)
     val startedAt: Instant = Instant.now(),
+    /** 통화를 시작한 앱이 할 수 있다고 알린 일의 이름. 폰 명령을 모르는 앱이면 null이다. */
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(columnDefinition = "jsonb")
+    val deviceCapabilities: List<String>? = null,
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     val id: Long? = null,

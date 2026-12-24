@@ -7,6 +7,7 @@ import io.swagger.v3.oas.annotations.tags.Tag
 import jakarta.validation.Valid
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.security.core.annotation.AuthenticationPrincipal
+import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestBody
@@ -40,6 +41,17 @@ class AiActionController(
         @AuthenticationPrincipal memberId: Long,
         @PathVariable actionId: Long,
     ): ActionResult = aiActionService.cancel(memberId, actionId)
+
+    @Operation(
+        summary = "폰이 한 일의 결과",
+        description = "WAITING_DEVICE로 받은 일을 폰이 한 뒤 알립니다. 처음 알린 결과만 남고, 다시 알리면 그 결과를 줍니다. 폰에 맡긴 적이 없는 일이면 404입니다.",
+    )
+    @PostMapping("/device-result")
+    fun reportDevice(
+        @AuthenticationPrincipal memberId: Long,
+        @PathVariable actionId: Long,
+        @Valid @RequestBody reqDto: DeviceResultReqDto,
+    ): ActionResult = aiActionService.reportDevice(memberId, actionId, reqDto)
 }
 
 /** AI 서비스가 통화 중에 부른다. 인증은 SecurityConfig의 `/internal` 필터 체인이 하고, 회원은 요청이 아니라 통화에서 찾는다. */
@@ -56,7 +68,16 @@ class CallActionController(
         @PathVariable callId: Long,
         @Valid @RequestBody reqDto: CallActionsReqDto,
     ): CallActionsResDto {
-        val memberId = aiCallService.findOngoingMemberId(callId)
-        return CallActionsResDto(aiActionService.execute(memberId, "call:$callId:${reqDto.requestId}", reqDto.commands))
+        val call = aiCallService.findOngoingCall(callId)
+        return CallActionsResDto(
+            aiActionService.execute(call.memberId, "call:$callId:${reqDto.requestId}", reqDto.commands, call.deviceCapabilities),
+        )
     }
+
+    /** 폰에 맡긴 일이 지금 어떻게 됐는지. 앱이 결과를 알린 뒤 AI 서비스가 말할 때 쓴다. */
+    @GetMapping("/{actionId}")
+    fun findDeviceResult(
+        @PathVariable callId: Long,
+        @PathVariable actionId: Long,
+    ): ActionResult = aiActionService.findDeviceResult(aiCallService.findOngoingCall(callId).memberId, actionId)
 }

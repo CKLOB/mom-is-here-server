@@ -1,7 +1,7 @@
 # 말로 시킨 일 명세
 
-- 이슈: #275, #276, #278, #281, #283, #287
-- 결정: [ADR 0027](../adr/0027-ai-action-execution.md)
+- 이슈: #275, #276, #278, #281, #283, #287, #290
+- 결정: [ADR 0027](../adr/0027-ai-action-execution.md), [ADR 0029](../adr/0029-device-actions.md)
 
 `AI_ACTIONS_ENABLED=true`일 때만 동작한다. 기본은 `false`이고, 그때 통화용 내부 API와 앱 API는 모두 `404`이고 채팅은 지금처럼 답만 한다.
 
@@ -58,6 +58,8 @@
 | --- | --- |
 | `undoable`이 `true` | 되돌리기 (`POST /v1/ai-actions/{actionId}/undo`) |
 | `status`가 `NEEDS_CONFIRM`이고 `actionId`가 있음 | 확인과 취소 (`/confirm`, `/cancel`) |
+| `status`가 `WAITING_DEVICE`이고 `device`가 있음 | 폰이 실행하고 결과를 알린다([폰이 실행하는 명령](#폰이-실행하는-명령)) |
+| `deepLink`가 있음 | `text`와 그 화면으로 가는 버튼 |
 | 그 밖 | `text`만 |
 
 결과는 메시지와 함께 저장해서 대화를 다시 열어도 보인다. 앱이 답을 받은 뒤 메시지 목록을 다시 불러오므로, 저장하지 않으면 되돌리기 버튼이 바로 사라진다. 읽을 때마다 지금 상태에 맞춘다.
@@ -337,6 +339,7 @@ AI 서비스만 부른다. `Authorization: Bearer <AI_ACTION_TOKEN>`을 보낸�
 | --- | --- | --- |
 | `DONE` | 했다 | 있음 |
 | `NEEDS_CONFIRM` | 아직 하지 않았다. 확인이 필요하다 | 있음 |
+| `WAITING_DEVICE` | 아직 하지 않았다. 폰에 맡겼고 결과를 기다린다. `device`에 폰이 할 일이 있다 | 있음 |
 | `AMBIGUOUS` | 후보가 둘 이상이다. `candidates`에 5개까지 준다 | |
 | `NOT_FOUND` | 대상이나 되돌릴 일이 없다 | |
 | `INVALID` | 값이 없거나 틀리다. 모르는 `kind`도 이것이다 | |
@@ -419,11 +422,195 @@ AI는 회원의 목록을 몰라 "모임 미뤄줘"의 모임이 일정인지 �
   - 구매 기록과 생활 가이드가 가리키던 연결은 돌아오지 않는다.
   - 이미 알림이 간 일정이면 알림이 다시 갈 수 있다.
 
+## 폰이 실행하는 명령
+
+알람, 문자, 전화, 다른 앱 열기, 배달 담기는 폰이 한다. server는 폰이 할 일을 주고 폰이 알린 결과를 기록한다. **폰이 성공을 알리기 전에는 `DONE`이 아니다.**
+
+`AI_ACTIONS_ENABLED`와 `AI_DEVICE_ACTIONS_ENABLED`가 모두 `true`일 때만 동작한다. 기본은 꺼짐이고, 그때 이 명령은 모르는 `kind`와 같이 `INVALID`다.
+
+### 앱이 할 수 있는 일
+
+앱은 채팅을 보낼 때(`POST /v1/ai-conversations`, `POST /v1/ai-conversations/{conversationId}/messages`)와 통화를 시작할 때(`POST /v1/ai-calls`) 선택 값 `deviceCapabilities`를 보낸다.
+
+```json
+{ "question": "7시에 깨워줘", "requestId": "…", "deviceCapabilities": ["ALARM", "SMS", "OPEN_APP"] }
+```
+
+| 값 | 할 수 있는 kind |
+| --- | --- |
+| `ALARM` | `SET_ALARM`, `CANCEL_ALARM` |
+| `SMS` | `SEND_SMS` |
+| `CALL` | `CALL_CONTACT` |
+| `OPEN_APP` | `OPEN_APP` |
+| `DELIVERY_CART` | `FILL_DELIVERY_CART` |
+
+사용자가 설정에서 켰고 폰 권한도 있는 것만 보낸다. `ALARM`은 설정에 없으므로 권한만 본다. 모르는 값은 무시하고, 20개를 넘으면 `400`이다. 말로 켤 수는 없다.
+
+| 앱이 보낸 값 | 폰 명령을 시키면 |
+| --- | --- |
+| 필드가 없음 | 전과 같다. server가 AI에 폰 명령을 알리지 않아 명령이 만들어지지 않는다. 그래도 명령이 오면 `NOT_ALLOWED`와 "이 폰에서는 아직 할 수 없는 일이에요."로 답한다 |
+| `[]`이거나 그 일이 없음 | `NOT_ALLOWED`. 설정에서 켜 달라고 답하고 `deepLink`에 `/my/phone-agent`를 준다. 알람이면 `deepLink`가 없다 |
+| 그 일이 있음 | 아래 순서대로 한다 |
+
+**앱은 모두 꺼져 있으면 필드를 빼지 않고 `[]`를 보낸다.** 빼면 옛 앱과 구분할 수 없어 설정을 안내하지 못한다.
+
+통화에서는 통화를 시작할 때 보낸 값을 끝까지 쓴다. 통화 중에 설정을 끄면 앱이 실행하지 않고 `NO_PERMISSION`을 알린다.
+
+### 순서
+
+1. 명령을 확인한다. 물어야 하는 일이면 `NEEDS_CONFIRM`이고 `device`는 없다. 말이나 `/confirm`으로 확인하면 2로 간다. 말로 확인할 때는 그 말을 보낸 앱의 `deviceCapabilities`도 본다.
+2. `WAITING_DEVICE`와 `device`, `actionId`를 준다. `/confirm`과 `CONFIRM`의 결과도 같다.
+3. 앱이 `expiresAt` 전에 실행을 시작한다. `actionId`마다 한 번만 한다. 시작하기 직전에 설정과 권한을 다시 확인한다.
+4. 앱이 `POST /v1/ai-actions/{actionId}/device-result`로 결과를 알린다.
+
+```json
+{
+  "kind": "SET_ALARM",
+  "status": "WAITING_DEVICE",
+  "text": "12월 25일 07:00 '운동' 알람을 폰에 맞출게요.",
+  "actionId": 201,
+  "undoable": false,
+  "candidates": [],
+  "device": {
+    "kind": "SET_ALARM",
+    "expiresAt": "2026-12-24T00:39:54.655Z",
+    "at": "2026-12-24T22:00:00Z",
+    "label": "운동"
+  }
+}
+```
+
+- `expiresAt`은 준 때부터 2분이다. 지나면 `device`가 없어지고 `FAILED`와 "확인하지 못했어요"로 바뀐다. 다시 보낸 요청에도 `device`를 주지 않는다.
+- `device`와 `deepLink`는 있을 때만 응답에 넣는다. 다른 명령의 결과는 전과 같은 모양이다.
+- `actionId`는 기다리는 동안과 되돌릴 수 있을 때만 있다. 그 밖에는 `null`이다.
+- 대화를 다시 열어도 지금 상태로 보인다. 24시간이 지나 기록을 지우면 `WAITING_DEVICE`로 남지만 `actionId`와 `device`가 없다. 결과를 이제 볼 수 없다고 `text`에 적는다.
+- 같은 일이 물어본 메시지와 확인한 메시지에 함께 보일 수 있다. `actionId`가 같으므로 한 번만 실행한다.
+
+### 명령의 값
+
+알람은 `date`, `time`, `title`, `all`을 쓴다. 나머지 값은 `device` 안에 넣는다. **AI 서비스의 명령 계약에도 같은 이름과 형식으로 넣는다.**
+
+| kind | 꼭 필요한 값 | 쓰는 값 | 하는 때 | 되돌리기 |
+| --- | --- | --- | --- | --- |
+| `SET_ALARM` | `time` | `date`, `title`(알람 이름), `device.amPmUnclear` | 바로 | 됨. 폰이 지운다 |
+| `CANCEL_ALARM` | | `date`, `time`, `all`, `device.amPmUnclear` | 바로. `all`이면 확인 뒤 | 안 됨 |
+| `SEND_SMS` | `device.name`, `device.body` | | 확인 뒤 | 안 됨 |
+| `CALL_CONTACT` | `device.name` | | 확인 뒤 | 안 됨 |
+| `OPEN_APP` | `device.app` | 아래 표 | 바로 | 안 됨 |
+| `FILL_DELIVERY_CART` | `device.store`, `device.items` | | 확인 뒤 | 안 됨 |
+
+```json
+[
+  { "kind": "SET_ALARM", "time": "07:00", "title": "운동" },
+  { "kind": "SEND_SMS", "device": { "name": "민수", "body": "나 십 분 늦어" } },
+  { "kind": "OPEN_APP", "device": { "app": "TRAIN", "train": { "from": "서울", "to": "부산", "date": "2026-12-25", "time": "09:00", "people": 2 } } },
+  { "kind": "FILL_DELIVERY_CART", "device": { "store": "할매집", "items": [{ "name": "김치찌개", "quantity": 1, "options": ["안 맵게"] }] } }
+]
+```
+
+알람:
+
+- `date`가 없으면 다음에 오는 그 시각이다. 지난 시각과 30일이 넘는 날은 `INVALID`다.
+- 오전인지 오후인지 분명하지 않으면 AI가 `amPmUnclear: true`를 보낸다. server는 `AMBIGUOUS`와 후보("오전 7시", "오후 7시")를 준다.
+- "30분 뒤"는 AI가 날짜와 시각으로 바꿔 보낸다. 반복하는 알람(`repeatDays`)은 `NOT_ALLOWED`다.
+- 알람 목록은 폰에만 있다. `CANCEL_ALARM`은 말한 날짜와 시각을 그대로 폰에 주고 폰이 찾는다. 둘 다 없고 `all`도 아니면 맞춘 알람이 하나일 때만 지운다. 여럿이면 `MANY_ALARMS`를 알린다.
+
+문자와 전화:
+
+- 받는 사람은 이름만 다룬다. 번호는 폰이 연락처에서 찾는다. 숫자가 7개 이상이거나 글자가 없는 이름은 `NOT_ALLOWED`다. 긴급번호와 유료 번호는 폰이 번호를 찾은 뒤에 막고 `NUMBER_BLOCKED`를 알린다.
+- 문자는 받는 사람과 내용 전체를 `text`에 넣어 묻는다. AI가 300자까지만 읽으므로 묻는 글이 300자를 넘으면 `INVALID`다. 배달 담기도 같다.
+- `CALL_CONTACT`의 성공은 전화 화면을 연 것이다. 걸었다고 하지 않는다.
+
+앱 열기와 배달:
+
+| `app` | 꼭 필요한 값 | 쓰는 값 |
+| --- | --- | --- |
+| `MAP_ROUTE` | `destination` | |
+| `MAP_SEARCH`, `VIDEO`, `SHOPPING` | `query` | |
+| `TAXI` | | `destination` |
+| `TRAIN` | | `train`(`from`, `to`, `date`, `time`, `people` 1~10) |
+
+- 앱을 여는 것까지만 한다. 예매, 호출, 주문은 앱에서 직접 해야 한다고 `text`에 적는다.
+- 목적지의 좌표는 주지 않는다. server에 장소를 좌표로 바꾸는 기능이 없다.
+- `items`는 5가지까지, `quantity`는 1~10이고 없으면 1이다. 주문과 결제는 하지 않는다.
+
+### 폰이 받는 `device`
+
+| `kind` | 값 |
+| --- | --- |
+| `SET_ALARM` | `at`(UTC 시각), `label` |
+| `CANCEL_ALARM` | `alarmActionId`가 있으면 그 `actionId`로 맞춘 알람 하나. 없으면 `date`와 `time`(한국 시각), `all`에 맞는 것 |
+| `SEND_SMS` | `name`, `body` |
+| `CALL_CONTACT` | `name` |
+| `OPEN_APP` | `app`, `destination`, `query`, `train` |
+| `FILL_DELIVERY_CART` | `store`, `items` |
+
+모두 `expiresAt`이 있다. 없는 값은 필드가 없다.
+
+### 결과 알리기
+
+`POST /v1/ai-actions/{actionId}/device-result`. 로그인이 필요하다.
+
+```json
+{ "result": "FAILED", "reason": "CONTACT_NOT_FOUND" }
+```
+
+| `result` | 뜻 | 바뀐 `status` |
+| --- | --- | --- |
+| `SUCCESS` | 했다 | `DONE` |
+| `REJECTED` | 사용자가 폰에서 하지 않기로 했다 | `NOT_ALLOWED` |
+| `NO_PERMISSION` | 권한이 없거나 설정이 꺼졌다. 알람이 아니면 `deepLink`를 준다 | `NOT_ALLOWED` |
+| `FAILED` | 하지 못했다 | `FAILED`. `reason`에 따라 다르다 |
+| `UNKNOWN` | 앱은 열었지만 끝까지 했는지 폰도 모른다. Android의 문자 앱이 그렇다 | `FAILED` |
+
+`reason`은 `FAILED`일 때만 쓰는 선택 값이다. `CONTACT_NOT_FOUND`, `NUMBER_BLOCKED`, `NO_SIM`, `APP_NOT_INSTALLED`, `ALARM_NOT_FOUND`, `MANY_ALARMS`, `STORE_NOT_FOUND`, `MENU_NOT_FOUND`, `SOLD_OUT`, `OPTION_REQUIRED`, `OTHER_STORE_IN_CART`, `STOPPED` 중 하나다. 다른 값은 버린다. 번호, 연락처, 화면 내용은 보내지 않는다.
+
+- 응답은 `200`과 ActionResult 하나다. `text`에 이유와 할 일이 있다. 앱은 이 글을 보여 준다.
+- 처음 알린 결과만 남는다. 다시 알리면 바꾸지 않고 그 결과를 준다. 응답을 받지 못했으면 같은 결과를 다시 보낸다.
+- 2분이 지난 뒤에 와도 받는다. 제때 시작한 일이 늦게 끝났거나 통신이 끊겼을 수 있다.
+- 없거나, 다른 회원의 것이거나, 24시간이 지났거나, 폰에 준 적이 없으면(확인하기 전 포함) `404`다. `result`가 없거나 틀리면 `400`이다.
+
+### 알람 되돌리기
+
+`/undo`나 `UNDO`로 알람을 되돌리면 `WAITING_DEVICE`와 `CANCEL_ALARM`을 준다. **`actionId`는 새 값이고** `alarmActionId`가 되돌릴 알람이다. 폰이 성공을 알리면 되돌린 것이다. 실패하거나 시간이 지나면 알람은 남고 다시 되돌릴 수 있다. 이미 울린 알람은 `NOT_ALLOWED`다.
+
+폰이 결과를 알리기 전에는 되돌리지 않는다. 그때 `UNDO`는 그 앞에 한 다른 일을 대신 되돌리지 않고 `NOT_ALLOWED`로 답한다. `/cancel`도 폰에 준 뒤에는 `NOT_ALLOWED`다.
+
+### 통화
+
+통화 티켓에 선택 클레임 `deviceCapabilities`(글자 목록)를 넣는다. `canAct`가 있고 폰 명령이 켜져 있고 앱이 `deviceCapabilities`를 보낸 통화에만 있다. `[]`일 수 있다. AI 서비스는 클레임이 있을 때만 폰 명령을 만든다. 목록에 없는 일도 server로 보내 안내를 받는다.
+
+1. AI 서비스가 `POST /internal/ai-calls/{sid}/actions`를 부른다. 결과의 `device`와 `actionId`는 채팅과 같다.
+2. AI 서비스가 앱에 WebSocket 텍스트 메시지를 보낸다. `device`는 바꾸지 않고 그대로 넣는다.
+
+   ```json
+   { "type": "device", "actionId": 201, "text": "…", "device": { "kind": "SET_ALARM", "expiresAt": "…", "at": "…" } }
+   ```
+
+3. 앱이 실행하고 server에 결과를 알린다. 그다음 AI 서비스에 알렸다고만 보낸다.
+
+   ```json
+   { "type": "deviceResult", "actionId": 201 }
+   ```
+
+4. AI 서비스가 `GET /internal/ai-calls/{sid}/actions/{actionId}`로 결과를 읽어 말한다. ActionResult 하나이고, 인증과 `401`, `404`는 위의 [통화용 내부 API](#통화용-내부-api)와 같다. 폰에 준 일이 아니면 `404`다.
+
+- 앱이 보낸 `deviceResult`만 보고 했다고 말하지 않는다. `expiresAt`까지 신호가 없으면 AI 서비스가 한 번 물어본다.
+- 결과를 기다리는 동안 대화를 멈추지 않는다. 그동안은 `text`처럼 하겠다고만 말한다.
+- 통화가 끊긴 뒤에도 폰은 `expiresAt` 전이면 실행하고 server에 알린다.
+- 모르는 메시지를 무시하는 옛 앱과 옛 AI 서비스는 그대로 동작한다.
+
+### 채팅의 AI 요청
+
+- server는 plan 요청에 앱이 보낸 `deviceCapabilities`를 넣는다. 클레임과 뜻이 같다. 없으면 AI는 폰 명령을 만들지 않는다.
+- `/v1/chat`의 `actionResults`에는 `WAITING_DEVICE`가 올 수 있다. `device`는 넣지 않는다. AI는 하겠다고만 말하고 했다고 하지 않는다. 폰이 성공했다는 글은 앱이 `text`로 보여 준다.
+
 ## 기록
 
 - 요청의 결과, 명령, 바꾸기 전후 값을 24시간 둔다. 10분마다 기간이 지난 것을 지운다. 탈퇴하면 바로 지운다.
 - 되돌리거나 취소한 일은 명령과 전후 값을 바로 비운다.
+- 폰이 실행하는 명령은 끝나면 문자 내용을 바로 비운다. 폰이 할 일(`device`)은 요청의 결과와 채팅 메시지에 저장하지 않는다. 문자를 묻는 글은 다른 결과의 글과 같이 남는다.
 - 채팅 메시지의 `actions`에는 결과의 글과 상태만 있다. 메시지와 함께 남고, 대화를 지우거나 탈퇴하면 지운다.
-- 로그에는 `kind`, `status`, 걸린 시간만 남긴다. 생활 가이드를 만들지 못하면 기록 ID와 오류 종류만 남긴다. 말한 제목과 본문은 남기지 않는다.
+- 로그에는 `kind`, `status`, 걸린 시간만 남긴다. 생활 가이드를 만들지 못하면 기록 ID와 오류 종류만 남긴다. 폰이 알린 결과는 `kind`, `result`, `reason`만 남긴다. 말한 제목과 본문, 문자 내용과 받는 사람은 남기지 않는다.
 
 일정, 할 일, 장보기, 집에 있는 물건, 생활 가이드는 모두 본인만 본다. 말로 바꿔도 가족에게 보이지 않는다. 노하우와 가족 레시피만 다른 사람에게 보이고, 그래서 늘 먼저 묻는다.

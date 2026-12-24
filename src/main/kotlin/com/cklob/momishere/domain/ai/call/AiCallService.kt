@@ -16,6 +16,9 @@ interface AiCallService {
     /** 진행 중인 통화를 건 회원. 없거나 끝났거나 최대 통화 시간이 지난 통화면 404를 던진다. */
     fun findOngoingMemberId(callId: Long): Long
 
+    /** [findOngoingMemberId]에 통화를 시작한 앱이 할 수 있는 일을 더한 것. */
+    fun findOngoingCall(callId: Long): OngoingCallDto
+
     /** 최대 통화 시간이 지났는데 열려 있는 통화를 자동 종료로 닫고, 닫은 수를 돌려준다. */
     fun endStaleCalls(): Int
 }

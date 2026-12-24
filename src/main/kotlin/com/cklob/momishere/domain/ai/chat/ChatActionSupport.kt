@@ -4,7 +4,14 @@ import com.cklob.momishere.domain.ai.action.ActionCommand
 import com.cklob.momishere.domain.ai.action.ActionKind
 import com.cklob.momishere.domain.ai.action.ActionResult
 import com.cklob.momishere.domain.ai.action.ActionStatus
+import com.cklob.momishere.domain.ai.action.DeviceCapability
 import com.cklob.momishere.domain.ai.action.MAX_ACTION_COMMANDS
+import com.cklob.momishere.domain.auth.MemberLanguage
+import com.cklob.momishere.global.ai.aiObjectMapper
+import com.cklob.momishere.global.ai.client.models.PlanRequest
+import com.cklob.momishere.global.ai.withLanguage
+import com.fasterxml.jackson.databind.node.ArrayNode
+import com.fasterxml.jackson.databind.node.ObjectNode
 import java.util.UUID
 import com.cklob.momishere.global.ai.client.models.ActionResult as AiActionResult
 
@@ -23,6 +30,16 @@ data class ActionOutcome(
 
 /** plan이 실패해 무엇을 시켰는지 모를 때의 결과. AI와 앱은 모르는 kind를 하지 않은 것으로 다룬다. */
 val PLAN_FAILED = ActionResult("UNKNOWN", ActionStatus.FAILED, "말한 일을 알아듣지 못해서 아무것도 하지 않았어요. 다시 말해 주세요.")
+
+/** 폰 명령을 아는 앱일 때만 `deviceCapabilities`를 넣는다. 없으면 AI는 폰 명령을 만들지 않는다. */
+fun toPlanBody(
+    request: PlanRequest,
+    language: MemberLanguage,
+    capabilities: Set<DeviceCapability>?,
+): ObjectNode =
+    withLanguage(request, language).apply {
+        if (capabilities != null) set<ArrayNode>("deviceCapabilities", aiObjectMapper.valueToTree(capabilities))
+    }
 
 private const val TRUNCATED_LINE = "한 번에 ${MAX_ACTION_COMMANDS}개까지만 할 수 있어서 나머지는 아직 하지 못했어요. 다시 말해 주세요."
 
