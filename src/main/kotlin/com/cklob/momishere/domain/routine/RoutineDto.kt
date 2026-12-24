@@ -3,6 +3,7 @@ package com.cklob.momishere.domain.routine
 import com.cklob.momishere.domain.pattern.CycleSource
 import com.cklob.momishere.domain.pattern.CycleSuggestionResDto
 import com.cklob.momishere.domain.pattern.PatternResDto
+import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonSetter
 import com.fasterxml.jackson.annotation.Nulls
 import io.swagger.v3.oas.annotations.media.Schema
@@ -15,6 +16,7 @@ import jakarta.validation.constraints.Size
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
 
 data class CreateRoutineReqDto(
     @field:NotBlank(message = "name은 필수입니다.")
@@ -47,6 +49,12 @@ data class UpdateRoutineReqDto(
     val weekdays: Set<DayOfWeek>? = null,
     @Schema(description = "이 루틴의 잔소리를 받을지입니다. 생략하면 유지합니다.")
     val notificationEnabled: Boolean? = null,
+)
+
+/** 반복의 시각과 장소. 예전 API의 요청을 바꾸지 않으려고 따로 받는다. null이면 없는 것이다. */
+data class RepeatDetail(
+    val time: LocalTime?,
+    val location: String?,
 )
 
 data class AcceptCycleSuggestionReqDto(
@@ -84,6 +92,11 @@ data class RoutineResDto(
     val cycleSuggestion: CycleSuggestionResDto? = null,
     @Schema(description = "반복하지 않고 한 번만 할 일이면 true입니다. 완료하면 목록에서 빠집니다.")
     val oneTime: Boolean = false,
+    /** 예전 API의 응답을 바꾸지 않으려고 [location]과 함께 JSON에는 넣지 않는다. 앱에는 `/v1/schedules`로 준다. */
+    @JsonIgnore
+    val repeatTime: LocalTime? = null,
+    @JsonIgnore
+    val location: String? = null,
 )
 
 /** 한 번만 할 일을 끝냈는지. 끝낸 일은 다음 예정일이 없다. */
@@ -105,4 +118,6 @@ fun RoutineTask.toResDto(pattern: PatternResDto) =
         // 분리수거는 배출일이 정해진 일이라 주기를 바꾸자고 하지 않는다.
         cycleSuggestion = pattern.cycleSuggestion.takeIf { category != RoutineCategory.RECYCLING },
         oneTime = pattern.oneTime,
+        repeatTime = pattern.repeatTime,
+        location = location,
     )

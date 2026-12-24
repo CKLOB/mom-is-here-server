@@ -27,6 +27,7 @@ import org.springframework.web.method.support.ModelAndViewContainer
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
 import kotlin.test.Test
 
 class ScheduleControllerTest {
@@ -99,6 +100,32 @@ class ScheduleControllerTest {
             """{"title":"빨래","repeat":"WEEKDAYS","weekdays":[]}""",
             """{"title":"빨래","repeat":"WEEKDAYS","weekdays":[null]}""",
         ).forEach { create(it).andExpect(status().isBadRequest) }
+        verify(scheduleService).createSchedule(1L, req)
+    }
+
+    @Test
+    fun `반복 시각은 HH시 mm분으로 주고받고 다른 형식은 400이다`() {
+        val time = LocalTime.of(20, 0)
+        val req = SaveScheduleReqDto("분리수거", ScheduleRepeat.CYCLE, cycleDays = 3, repeatTime = time, location = "1층")
+        given(scheduleService.createSchedule(1L, req)).willReturn(REPEAT.copy(repeatTime = time, location = "1층"))
+
+        fun create(
+            repeatTime: String,
+            location: String = "1층",
+        ) = mockMvc.perform(
+            post("/v1/schedules")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""{"title":"분리수거","repeat":"CYCLE","cycleDays":3,"repeatTime":$repeatTime,"location":"$location"}"""),
+        )
+        create("\"20:00\"")
+            .andExpect(status().isCreated)
+            .andExpect(jsonPath("$.repeatTime").value("20:00"))
+            .andExpect(jsonPath("$.location").value("1층"))
+            .andExpect(jsonPath("$.startAt").isEmpty)
+        listOf("\"24:00\"", "\"25:00\"", "\"8:00\"", "\"20:00:30\"", "\"2026-12-24T11:00:00Z\"", "20").forEach {
+            create(it).andExpect(status().isBadRequest)
+        }
+        create("null", "가".repeat(101)).andExpect(status().isBadRequest)
         verify(scheduleService).createSchedule(1L, req)
     }
 

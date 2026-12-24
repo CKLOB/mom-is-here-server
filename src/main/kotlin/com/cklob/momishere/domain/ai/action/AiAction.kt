@@ -18,6 +18,7 @@ import org.hibernate.annotations.JdbcTypeCode
 import org.hibernate.type.SqlTypes
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
 
 enum class AiActionState {
     /** 회원이 확인하기를 기다린다. */
@@ -88,6 +89,9 @@ data class ActionTarget(
     val post: ActionPost? = null,
     /** [event]를 완료한 시각. */
     val eventCompletedAt: Instant? = null,
+    /** [task]의 시각과 장소. */
+    val taskRepeatTime: LocalTime? = null,
+    val taskLocation: String? = null,
 )
 
 /** 대상 하나의 바꾸기 전과 바꾼 뒤. 새로 만들면 [before]가, 지웠거나 아직 하지 않았으면 [after]가 null이다. 만드는 중인 가이드는 둘 다 null이다. */
