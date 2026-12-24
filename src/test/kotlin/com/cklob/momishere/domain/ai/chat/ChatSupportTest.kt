@@ -17,7 +17,9 @@ import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class ChatSupportTest {
     private val mapper = Serializer.jacksonObjectMapper
@@ -223,6 +225,41 @@ class ChatSupportTest {
             )
 
         assertEquals(listOf(FamilySource(ProfileCategory.ADVICE, "나")), citedFamilySources(family, sources))
+    }
+
+    @Test
+    fun `웹 출처는 열 수 있는 http 주소만 세 개까지 읽고 찾았는지를 안다`() {
+        fun web(vararg sources: String) = parseChatDone("""{"sources":[${sources.joinToString(",")}],"searched":true}""", mapper)
+
+        val done =
+            web(
+                """{"title":"남산서울타워\n운영 시간","url":"https://tower.example.com/hours?lang=ko"}""",
+                """{"origin":"web","title":" ","url":"http://news.example.com/1"}""",
+                """{"title":"스크립트","url":"javascript:alert(1)"}""",
+                """{"title":"앱 링크","url":"intent://pay#Intent;end"}""",
+                """{"title":"속인 주소","url":"https://bank.example.com@evil.example.com/"}""",
+                """{"title":"주소 아님","url":"https://"}""",
+                """{"title":"너무 긴 주소","url":"https://example.com/${"a".repeat(2000)}"}""",
+                """{"title":"주소 없음"}""",
+                """{"title":"같은 주소","url":"http://news.example.com/1"}""",
+                """{"origin":"family","id":"3","kind":"tip","title":"가족 팁"}""",
+                """{"title":"${"가".repeat(300)}","url":"HTTPS://example.com/3"}""",
+                """{"title":"넷째","url":"https://example.com/4"}""",
+            )
+
+        assertEquals(
+            listOf(
+                ChatSource("남산서울타워 운영 시간", "", "https://tower.example.com/hours?lang=ko", origin = SourceOrigin.WEB),
+                ChatSource("news.example.com", "", "http://news.example.com/1", origin = SourceOrigin.WEB),
+                ChatSource("가".repeat(200), "", "HTTPS://example.com/3", origin = SourceOrigin.WEB),
+            ),
+            done.web,
+        )
+        assertEquals(1, done.family.size)
+        assertTrue(done.searched)
+        assertTrue(web().searched)
+        assertFalse(parseChatDone("""{"sources":[]}""", mapper).searched)
+        assertTrue(parseChatDone("""{"sources":[{"title":"a","url":"https://example.com"}]}""", mapper).searched)
     }
 
     @Test

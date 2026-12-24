@@ -1902,6 +1902,12 @@
             "title": "Actionstruncated",
             "description": "`/v1/actions/plan`의 `truncated` 그대로. true면 답변이 나머지는 하지 못했다고 말한다. actionResults가 없으면 쓰지 않는다",
             "default": false
+          },
+          "canSearch": {
+            "type": "boolean",
+            "title": "Cansearch",
+            "description": "true면 이번 질문에 답할 때 웹에서 찾아도 된다. 없으면 찾지 않는다",
+            "default": false
           }
         },
         "type": "object",
