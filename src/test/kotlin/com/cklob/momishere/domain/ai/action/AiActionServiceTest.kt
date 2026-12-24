@@ -7,6 +7,7 @@ import com.cklob.momishere.domain.calendar.CalendarService
 import com.cklob.momishere.domain.calendar.CreateCalendarEventReqDto
 import com.cklob.momishere.domain.calendar.UpdateCalendarEventReqDto
 import com.cklob.momishere.domain.pattern.CycleSource
+import com.cklob.momishere.domain.pattern.nextWeekdayDueAt
 import com.cklob.momishere.domain.routine.CreateRoutineReqDto
 import com.cklob.momishere.domain.routine.RepeatDetail
 import com.cklob.momishere.domain.routine.RoutineCategory
@@ -24,12 +25,14 @@ import com.cklob.momishere.domain.shopping.UpdateShoppingItemReqDto
 import com.cklob.momishere.global.InMemoryTransactionManager
 import com.cklob.momishere.global.exception.ExpectedException
 import com.fasterxml.jackson.databind.ObjectMapper
+import com.fasterxml.jackson.databind.node.ObjectNode
 import jakarta.validation.Validation
 import org.mockito.Mockito.mock
 import org.springframework.http.HttpStatus
 import org.springframework.test.util.ReflectionTestUtils
 import org.springframework.transaction.support.TransactionTemplate
 import java.time.Clock
+import java.time.DayOfWeek
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
@@ -164,6 +167,210 @@ class AiActionServiceTest {
 
         assertEquals("'이불 빨래' 할 일을 추가했어요. 매주 반복하고 다음 예정일은 12월 25일이에요.", result.text)
         assertEquals(LocalDate.of(2026, 12, 25), routines.items.single().dueOn())
+    }
+
+    // 말로 넣는 반복 요일, 시각, 장소 (#317). 지금은 수요일 09:00이다.
+
+    private fun recycling(
+        weekdays: List<String>? = listOf("TUESDAY", "THURSDAY"),
+        date: String? = null,
+        time: String? = "20:00",
+        location: String? = "1층 수거장",
+        repeatDays: Int? = null,
+    ) = ActionCommand("ADD_TASK", "분리수거", date, time, repeatDays = repeatDays, weekdays = weekdays, location = location)
+
+    @Test
+    fun `반복 할 일은 말한 요일과 시각과 장소를 저장하고 그대로 알린다`() {
+        val result = sayOne(recycling(weekdays = listOf("THURSDAY", "TUESDAY")))
+
+        assertEquals(
+            "'분리수거' 할 일을 추가했어요. 매주 화요일, 목요일 20:00에 반복하고 다음 예정일은 12월 24일이에요. 장소: 1층 수거장",
+            result.text,
+        )
+        val saved = routines.items.single()
+        assertEquals(listOf(DayOfWeek.TUESDAY, DayOfWeek.THURSDAY) to null, saved.weekdays to saved.cycleDays)
+        assertEquals(LocalTime.of(20, 0) to "1층 수거장", saved.repeatTime to saved.location)
+
+        assertEquals(ActionStatus.DONE, sayOne(ActionCommand("UNDO")).status)
+        assertTrue(routines.items.isEmpty())
+    }
+
+    @Test
+    fun `며칠마다 하는 반복도 시각을 저장하고 말하지 않은 값은 적지 않는다`() {
+        val texts =
+            say(
+                ActionCommand("ADD_TASK", title = "약 먹기", time = "08:30", repeatDays = 1),
+                ActionCommand("ADD_TASK", title = "이불 빨래", date = "2026-12-25", time = "10:00", repeatDays = 7),
+                ActionCommand("ADD_TASK", title = "화분 물 주기", weekdays = listOf("FRIDAY")),
+            ).map { it.text }
+
+        assertEquals(
+            listOf(
+                "'약 먹기' 할 일을 추가했어요. 매일 08:30에 반복하고 다음 예정일은 12월 24일이에요.",
+                "'이불 빨래' 할 일을 추가했어요. 매주 10:00에 반복하고 다음 예정일은 12월 25일이에요.",
+                "'화분 물 주기' 할 일을 추가했어요. 매주 금요일에 반복하고 다음 예정일은 12월 25일이에요.",
+            ),
+            texts,
+        )
+        assertEquals(listOf(LocalTime.of(8, 30), LocalTime.of(10, 0), null), routines.items.map { it.repeatTime })
+        assertEquals(at("2026-12-25", "10:00"), routines.items[1].nextDueAt)
+    }
+
+    @Test
+    fun `요일과 날짜를 함께 말하면 그날부터 처음 오는 그 요일에 시작한다`() {
+        mapOf(
+            "2026-12-23" to "2026-12-24",
+            "2026-12-24" to "2026-12-24",
+            "2026-12-25" to "2026-12-29",
+            "2026-12-29" to "2026-12-29",
+            "2027-01-06" to "2027-01-07",
+        ).forEach { (said, first) ->
+            assertEquals(ActionStatus.DONE, sayOne(recycling(date = said)).status)
+            assertEquals(at(first, "20:00"), routines.items.last().nextDueAt, said)
+        }
+        assertEquals(ActionStatus.INVALID, sayOne(recycling(date = "2026-12-22")).status)
+    }
+
+    @Test
+    fun `반복의 값이 하나라도 틀리면 저장하지 않고 INVALID다`() {
+        listOf(
+            recycling(weekdays = listOf("TUESDAY", "FUNDAY")),
+            recycling(weekdays = listOf("화요일")),
+            recycling(weekdays = listOf("")),
+            recycling(repeatDays = 7),
+            recycling(time = "8시"),
+            recycling(time = "24:00"),
+            recycling(time = "20:00:30"),
+            recycling(location = "가".repeat(101)),
+            ActionCommand("ADD_EVENT", title = "약속", date = "2026-12-24", time = "15:00", location = "가".repeat(101)),
+        ).forEach { assertEquals(ActionStatus.INVALID, sayOne(it).status, it.toString()) }
+
+        assertTrue(routines.items.isEmpty() && calendar.events.isEmpty())
+        assertEquals(ActionStatus.DONE, sayOne(recycling(location = "가".repeat(100))).status)
+    }
+
+    @Test
+    fun `반복이 아닌 할 일에 시각이나 장소가 있으면 전처럼 날짜만 저장한다`() {
+        val result = sayOne(recycling(weekdays = emptyList(), date = "2026-12-24"))
+
+        assertEquals("'분리수거' 할 일을 추가했어요. 한 번만 하고 예정일은 12월 24일이에요.", result.text)
+        val saved = routines.items.single()
+        assertTrue(saved.oneTime)
+        assertEquals(null to null, saved.repeatTime to saved.location)
+    }
+
+    @Test
+    fun `일정 추가에 장소를 말하면 저장하고 알린다`() {
+        val result =
+            sayOne(ActionCommand("ADD_EVENT", title = "민수 만나기", date = "2026-12-24", time = "15:00", location = " 강남역 "))
+
+        assertEquals("'민수 만나기'(12월 24일 15:00~16:00) 일정을 추가했어요. 장소: 강남역", result.text)
+        assertEquals("강남역", calendar.events.single().location)
+        assertEquals(ActionStatus.DONE, sayOne(ActionCommand("UNDO")).status)
+        assertTrue(calendar.events.isEmpty())
+    }
+
+    @Test
+    fun `반복의 시각만 바꾸면 날짜와 장소는 그대로고 되돌리면 전의 시각이다`() {
+        sayOne(recycling())
+        val before = routines.items.single()
+
+        val result = sayOne(ActionCommand("UPDATE_TASK", title = "분리수거", newTime = "21:30"))
+
+        assertEquals("'분리수거' 할 일을 고쳤어요. 바뀐 값: 반복 시각 21:30", result.text)
+        assertEquals(before.copy(repeatTime = LocalTime.of(21, 30), nextDueAt = at("2026-12-24", "21:30")), routines.items.single())
+        assertEquals(ActionStatus.DONE, service.undo(ME, requireNotNull(result.actionId)).status)
+        assertEquals(before, routines.items.single())
+    }
+
+    @Test
+    fun `한 번만 할 일에는 시각을 정하지 않지만 반복으로 바꾸면서는 정한다`() {
+        routines.addOneTime("세탁소 들르기", due = "2026-12-24")
+        val before = snapshot()
+
+        listOf(
+            ActionCommand("UPDATE_TASK", title = "세탁소", newTime = "20:00", newTitle = "수선집"),
+            ActionCommand("UPDATE_TASK", title = "세탁소", newTime = "20:00"),
+        ).forEach { assertEquals(ActionStatus.NOT_ALLOWED, sayOne(it).status) }
+        assertEquals(ActionStatus.INVALID, sayOne(ActionCommand("UPDATE_TASK", title = "세탁소", repeatDays = 7, newTime = "20:00:30")).status)
+        assertEquals(before, snapshot())
+
+        val changed = sayOne(ActionCommand("UPDATE_TASK", title = "세탁소", repeatDays = 7, newTime = "20:00"))
+        assertEquals(ActionStatus.DONE, changed.status)
+        assertEquals(LocalTime.of(20, 0), routines.items.single().repeatTime)
+        assertEquals(ActionStatus.DONE, service.undo(ME, requireNotNull(changed.actionId)).status)
+        assertEquals(before, snapshot())
+    }
+
+    @Test
+    fun `할 일의 요일은 말로 바꾸지 못한다고 알리고 함께 말한 값도 바꾸지 않는다`() {
+        sayOne(recycling())
+        val before = snapshot()
+
+        val result = sayOne(ActionCommand("UPDATE_TASK", title = "분리수거", newTime = "21:00", weekdays = listOf("FRIDAY")))
+
+        assertEquals(ActionStatus.NOT_ALLOWED, result.status)
+        assertEquals(before, snapshot())
+    }
+
+    @Test
+    fun `시각만 바꾸라고 하면 일정과 반복 중 실제로 있는 쪽을 바꾼다`() {
+        sayOne(recycling())
+        routines.addOneTime("택배 부치기", due = "2026-12-24")
+        calendar.add("치과", "2026-12-24", "15:00")
+
+        val task = sayOne(ActionCommand("UPDATE_EVENT", title = "분리수거", newTime = "21:00"))
+        val event = sayOne(ActionCommand("UPDATE_TASK", title = "치과", newTime = "16:00"))
+
+        assertEquals(listOf("UPDATE_TASK" to ActionStatus.DONE, "UPDATE_EVENT" to ActionStatus.DONE), listOf(task, event).map { it.kind to it.status })
+        assertEquals(LocalTime.of(21, 0) to "16:00", routines.items.first().repeatTime to calendar.events.single().startTime())
+        // 하루만 바꾸라는 말일 수 있으면 모든 날의 시각을 바꾸지 않는다.
+        listOf(
+            ActionCommand("UPDATE_EVENT", title = "분리수거", date = "2026-12-24", newTime = "22:00"),
+            ActionCommand("UPDATE_EVENT", title = "택배", newTime = "22:00"),
+        ).forEach { assertEquals(ActionStatus.NOT_FOUND, sayOne(it).status) }
+
+        calendar.add("분리수거", "2026-12-26", "10:00")
+        assertEquals("UPDATE_EVENT", sayOne(ActionCommand("UPDATE_EVENT", title = "분리수거", newTime = "11:00")).kind)
+        assertEquals("UPDATE_TASK", sayOne(ActionCommand("UPDATE_TASK", title = "분리수거", newTime = "22:00")).kind)
+    }
+
+    @Test
+    fun `반복의 시각과 장소도 다른 회원은 바꾸거나 되돌리지 못하고 캘린더 동의와는 상관없다`() {
+        val added = requireNotNull(sayOne(recycling()).actionId)
+        calendar.add("치과", "2026-12-24", "15:00")
+        val before = snapshot()
+
+        listOf("UPDATE_TASK", "UPDATE_EVENT").forEach { kind ->
+            val result = say(ActionCommand(kind, title = "분리수거", newTime = "21:00"), memberId = OTHER).single()
+            assertEquals(ActionStatus.NOT_FOUND, result.status)
+        }
+        assertEquals(HttpStatus.NOT_FOUND, assertFailsWith<ExpectedException> { service.undo(OTHER, added) }.status)
+        calendar.integrated = false
+        assertEquals(ActionStatus.NOT_FOUND, sayOne(ActionCommand("UPDATE_TASK", title = "치과", newTime = "16:00")).status)
+        assertEquals(before, snapshot())
+
+        assertEquals(ActionStatus.DONE, sayOne(ActionCommand("UPDATE_TASK", title = "분리수거", newTime = "21:00")).status)
+        assertEquals(ActionStatus.DONE, sayOne(ActionCommand("UNDO")).status)
+        assertEquals(before, snapshot())
+    }
+
+    @Test
+    fun `새 값이 없던 때의 기록도 읽어서 되돌린다`() {
+        val mapper = ObjectMapper().findAndRegisterModules()
+        routines.add("빨래", due = "2026-12-23")
+        val before = snapshot()
+        val id = requireNotNull(sayOne(ActionCommand("UPDATE_TASK", title = "빨래", newTitle = "이불 빨래")).actionId)
+        val action = requireNotNull(actions.findByIdAndMemberId(id, ME))
+        val old = mapper.valueToTree<ObjectNode>(action.detail)
+        (old["command"] as ObjectNode).remove(listOf("weekdays", "location"))
+        old["steps"].forEach { step ->
+            listOf("before", "after").forEach { (step[it] as ObjectNode).remove(listOf("taskRepeatTime", "taskLocation")) }
+        }
+        action.detail = mapper.treeToValue(old, ActionDetail::class.java)
+
+        assertEquals(ActionStatus.DONE, service.undo(ME, id).status)
+        assertEquals(before, snapshot())
     }
 
     // 대상 찾기
@@ -780,6 +987,7 @@ class AiActionServiceTest {
             ActionCommand("POSTPONE_TASK", title = "빨래", newDate = "2026-12-28"),
             ActionCommand("DELETE_TASK", title = "빨래"),
             ActionCommand("UPDATE_TASK", title = "빨래", newTitle = "이불 빨래", repeatDays = 3),
+            ActionCommand("UPDATE_TASK", title = "빨래", newTime = "21:00"),
             ActionCommand("UPDATE_TASK", title = "세탁소 들르기", repeatDays = 7),
             ActionCommand("UPDATE_TASK", title = "세탁소 들르기", newTitle = "수선집 들르기"),
             ActionCommand("ADD_SHOPPING", title = "대파", quantity = "1단"),
@@ -1227,8 +1435,20 @@ private class FakeRoutines(
         memberId: Long,
         reqDto: CreateRoutineReqDto,
         detail: RepeatDetail?,
-    ) = reqDto.dueOn?.let { addOneTime(reqDto.name, it.toString()) }
-        ?: requireNotNull(reqDto.initialCycleDays).let { save(reqDto.name, START, START.plus(it.toLong(), ChronoUnit.DAYS), it) }
+    ): RoutineResDto {
+        val time = detail?.time
+        val saved =
+            reqDto.dueOn?.let { addOneTime(reqDto.name, it.toString()) }
+                ?: reqDto.weekdays?.let {
+                    val due = nextWeekdayDueAt(it, START.atZone(KST).toLocalDate(), KST, time ?: LocalTime.of(18, 0))
+                    save(reqDto.name, null, due, cycleDays = null).copy(oneTime = false, weekdays = it.sorted())
+                }
+                ?: requireNotNull(reqDto.initialCycleDays).let { save(reqDto.name, START, START.plus(it.toLong(), ChronoUnit.DAYS), it) }
+        return change(saved.id) { saved.copy(repeatTime = time, location = detail?.location).atTime(time) }
+    }
+
+    private fun RoutineResDto.atTime(time: LocalTime?) =
+        copy(nextDueAt = nextDueAt?.let { due -> time?.let { due.atZone(KST).with(it).toInstant() } ?: due })
 
     override fun completeRoutine(
         memberId: Long,
@@ -1281,7 +1501,8 @@ private class FakeRoutines(
         reqDto: UpdateRoutineReqDto,
         detail: RepeatDetail?,
     ) = change(routineId) {
-        val renamed = it.copy(name = reqDto.name ?: it.name)
+        val named = it.copy(name = reqDto.name ?: it.name)
+        val renamed = if (detail == null) named else named.copy(repeatTime = detail.time, location = detail.location).atTime(detail.time)
         val days = reqDto.cycleDays ?: return@change renamed
         val last = it.lastCompletedAt ?: START
         renamed.copy(cycleDays = days, oneTime = false, lastCompletedAt = last, nextDueAt = last.plus(days.toLong(), ChronoUnit.DAYS))
