@@ -64,18 +64,20 @@ class AiActionServiceTest {
     private val service = service(enabled = true)
     private var requests = 0
 
-    private fun service(enabled: Boolean) =
-        AiActionService(
+    private fun service(enabled: Boolean): AiActionService {
+        val validator = Validation.buildDefaultValidatorFactory().validator
+        val events = EventActions(calendar, validator, clock)
+        val tasks = TaskActions(routines, validator, clock)
+        return AiActionService(
             actionRepository = actions,
             requestRepository = FakeRequests(),
-            calendarService = calendar,
-            routineService = routines,
-            shoppingService = shopping,
-            validator = Validation.buildDefaultValidatorFactory().validator,
+            handlers = listOf(events, tasks, ShoppingActions(shopping, validator), PantryActions(shopping, validator)),
+            eventOrTaskPicker = EventOrTaskPicker(events, tasks, clock),
             transactionTemplate = TransactionTemplate(InMemoryTransactionManager()),
             properties = AiActionProperties(enabled = enabled),
             clock = clock,
         )
+    }
 
     /** 말 한마디. 요청마다 시각이 조금씩 흐른다. */
     private fun say(

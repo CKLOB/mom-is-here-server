@@ -38,6 +38,8 @@ class ParsedCommand(
     val repeatDays: Int? = command.repeatDays
     val all: Boolean = command.all == true
 
+    fun requireTitle(): String = title ?: throw ActionStop(ActionStatus.INVALID, "이름을 알려 주세요.")
+
     private fun text(value: String?): String? = value?.trim()?.takeIf { it.isNotEmpty() }
 
     private fun <T> parse(
