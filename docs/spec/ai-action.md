@@ -428,6 +428,8 @@ AI는 회원의 목록을 몰라 "모임 미뤄줘"의 모임이 일정인지 �
 
 `AI_ACTIONS_ENABLED`와 `AI_DEVICE_ACTIONS_ENABLED`가 모두 `true`일 때만 동작한다. 기본은 꺼짐이고, 그때 이 명령은 모르는 `kind`와 같이 `INVALID`다.
 
+사용자가 말하기 전에 알람을 먼저 권하는 일은 [깨워줄지 묻는 제안](wake-up-proposal.md)에 있다.
+
 ### 앱이 할 수 있는 일
 
 앱은 채팅을 보낼 때(`POST /v1/ai-conversations`, `POST /v1/ai-conversations/{conversationId}/messages`)와 통화를 시작할 때(`POST /v1/ai-calls`) 선택 값 `deviceCapabilities`를 보낸다.

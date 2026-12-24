@@ -86,6 +86,7 @@
 - [ ] 말로 시킨 일을 먼저 켠다.
 - [ ] `deviceCapabilities`를 읽는 AI 서비스(mom-is-here-ai#238)를 먼저 배포한다. 옛 AI 서비스는 이 값을 무시해 폰 명령을 만들지 않는다.
 - [ ] 앱이 `device`를 실행하고 `POST /v1/ai-actions/{actionId}/device-result`로 결과를 알리는 버전을 배포한다. 알리지 않으면 했어도 확인하지 못했다고 보인다.
+- [ ] 통화에서도 깨워줄지 물으려면 티켓의 `wakeUpProposal`을 읽는 AI 서비스를 배포한다. 없으면 알림과 앱의 버튼으로만 답한다. [명세](../spec/wake-up-proposal.md#통화)
 - [ ] 개인정보처리방침과 앱의 안내에 문자 내용과 받는 사람의 이름이 서버와 AI로 간다는 것을 적는다. 전화번호는 가지 않는다.
 - [ ] `AI_DEVICE_ACTIONS_ENABLED=true`로 바꾸고 서버를 다시 띄운다.
 
