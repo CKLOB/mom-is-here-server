@@ -4372,6 +4372,22 @@
             ],
             "title": "Recipes",
             "description": "이름이 맞는 가족 레시피의 본문"
+          },
+          "records": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/LifeRecords"
+                },
+                "type": "array",
+                "maxItems": 10
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Records",
+            "description": "이번 메시지가 물은 앱의 다른 기록. 종류마다 하나"
           }
         },
         "type": "object",
@@ -4512,6 +4528,39 @@
           "name"
         ],
         "title": "LifePantryItem"
+      },
+      "LifeRecords": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 100,
+            "title": "Title",
+            "description": "기록의 종류 (예: 내가 쓴 노하우)"
+          },
+          "items": {
+            "items": {
+              "type": "string",
+              "maxLength": 500
+            },
+            "type": "array",
+            "maxItems": 20,
+            "title": "Items",
+            "description": "기록 하나를 적은 한국어 글. 비어 있으면 찾았지만 없는 것"
+          },
+          "byOthers": {
+            "type": "boolean",
+            "title": "Byothers",
+            "description": "다른 사람이 쓴 글이 들어 있는지",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "title",
+          "items"
+        ],
+        "title": "LifeRecords",
+        "description": "이번 메시지가 물어 server가 찾은 앱의 기록 한 종류."
       },
       "LifeTask": {
         "properties": {
