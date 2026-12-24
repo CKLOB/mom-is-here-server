@@ -80,6 +80,11 @@ ai:
   records:
     # 채팅과 통화에서 노하우, 고정 지출, 소식 같은 앱의 기록을 말로 묻는다 (ADR 0028). 개인정보 안내에 AI로 보내는 기록을 적은 뒤 켠다.
     enabled: ${AI_RECORDS_ENABLED:false}
+  web-search:
+    # 채팅과 통화에서 웹을 찾아 답한다 (ADR 0033). 개인정보 안내에 찾을 말이 밖으로 나간다는 것을 적은 뒤 켠다.
+    enabled: ${AI_WEB_SEARCH_ENABLED:false}
+    # 회원 한 명이 하루에 찾는 횟수. 한국 시각 자정에 새로 센다.
+    daily-limit: ${AI_WEB_SEARCH_DAILY_LIMIT:20}
   actions:
     # 채팅과 통화에서 말로 시킨 일을 실행한다 (ADR 0027). 꺼져 있으면 실행하지 않고 관련 API는 404다.
     enabled: ${AI_ACTIONS_ENABLED:false}
