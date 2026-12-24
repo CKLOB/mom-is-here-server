@@ -42,57 +42,70 @@ fun isWithinMonthRange(
     return !target.isBefore(minMonth) && !target.isAfter(maxMonth)
 }
 
-/**
- * 루틴의 예정일(nextDueAt, 없으면 lastCompletedAt + cycleDays)과 주기(cycleDays)를 기준으로
- * [targetMonth] 안에 들어오는 집안일 예정일 목록을 계산한다.
- * 요일 반복이면 기준 예정일 뒤로 그 요일마다 예정일이 된다.
- * 기준 예정일 이전 날짜로는 역산하지 않는다.
- */
+/** [targetMonth] 안에 들어오는 집안일 예정일 목록을 [findDueDate]부터 센다. */
 fun calculateChoreDueDatesInMonth(
     routine: RoutineResDto,
     targetMonth: YearMonth,
     zone: ZoneId,
-): List<LocalDate> {
+): List<LocalDate> =
+    findDueDate(routine, zone)
+        ?.let { calculateDueDates(routine, it, targetMonth.atDay(1), targetMonth.atEndOfMonth()) }
+        .orEmpty()
+
+/** 루틴의 다음 예정일(nextDueAt, 없으면 lastCompletedAt + cycleDays). 정해지지 않았거나 끝낸 한 번만 할 일이면 null이다. */
+fun findDueDate(
+    routine: RoutineResDto,
+    zone: ZoneId,
+): LocalDate? {
     val cycleDays = routine.cycleDays?.takeIf { it > 0 }
-    val anchorInstant =
+    val dueAt =
         routine.nextDueAt
             ?: if (routine.lastCompletedAt != null && cycleDays != null) {
                 nextDueAt(routine.lastCompletedAt, cycleDays)
             } else {
                 null
             }
-            ?: return emptyList()
+    return dueAt?.atZone(zone)?.toLocalDate()
+}
 
-    val anchorDate = anchorInstant.atZone(zone).toLocalDate()
-    val monthStart = targetMonth.atDay(1)
-    val monthEnd = targetMonth.atEndOfMonth()
-
-    if (anchorDate.isAfter(monthEnd)) {
+/**
+ * [anchorDate]를 첫 예정일로 보고 주기(cycleDays)나 요일(weekdays)로 반복해 [from]부터 [to]까지(둘 다 포함)의 예정일을 계산한다.
+ * [anchorDate] 이전 날짜로는 역산하지 않는다.
+ */
+fun calculateDueDates(
+    routine: RoutineResDto,
+    anchorDate: LocalDate,
+    from: LocalDate,
+    to: LocalDate,
+): List<LocalDate> {
+    val cycleDays = routine.cycleDays?.takeIf { it > 0 }
+    if (anchorDate.isAfter(to)) {
         return emptyList()
     }
     if (routine.weekdays.isNotEmpty()) {
         // 미룬 예정일은 반복 요일이 아닐 수 있어 따로 넣는다.
-        return (1..targetMonth.lengthOfMonth())
-            .map(targetMonth::atDay)
+        return from
+            .datesUntil(to.plusDays(1))
             .filter { it == anchorDate || (it.isAfter(anchorDate) && it.dayOfWeek in routine.weekdays) }
+            .toList()
     }
     if (cycleDays == null) {
-        return if (!anchorDate.isBefore(monthStart)) listOf(anchorDate) else emptyList()
+        return if (!anchorDate.isBefore(from)) listOf(anchorDate) else emptyList()
     }
 
     val cycleLong = cycleDays.toLong()
     val firstDate =
-        if (!anchorDate.isBefore(monthStart)) {
+        if (!anchorDate.isBefore(from)) {
             anchorDate
         } else {
-            val daysBetween = ChronoUnit.DAYS.between(anchorDate, monthStart)
+            val daysBetween = ChronoUnit.DAYS.between(anchorDate, from)
             val steps = (daysBetween + cycleLong - 1) / cycleLong
             anchorDate.plusDays(steps * cycleLong)
         }
 
     val dueDates = mutableListOf<LocalDate>()
     var current = firstDate
-    while (!current.isAfter(monthEnd)) {
+    while (!current.isAfter(to)) {
         dueDates.add(current)
         current = current.plusDays(cycleLong)
     }

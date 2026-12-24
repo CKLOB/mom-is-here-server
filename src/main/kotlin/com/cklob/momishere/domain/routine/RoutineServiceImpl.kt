@@ -213,19 +213,33 @@ class RoutineServiceImpl(
         )
     }
 
+    override fun findCompletedRoutineIds(
+        memberId: Long,
+        from: Instant,
+        to: Instant,
+    ): Set<Long> = findCompletedRoutines(memberId, from, to).map { requireNotNull(it.id) }.toSet()
+
     override fun countCompletions(
         memberId: Long,
         from: Instant,
         to: Instant,
-    ): List<RoutineCount> {
-        val routines = routineTaskRepository.findAllByMemberId(memberId).associateBy { activityKeyFor(requireNotNull(it.id)) }
-        return patternService
-            .listCompletions(memberId, from, to)
-            .mapNotNull { done -> routines[done.activityKey]?.takeIf { it.isActualCompletion(done.completedAt) }?.name }
-            .groupingBy { it }
+    ): List<RoutineCount> =
+        findCompletedRoutines(memberId, from, to)
+            .groupingBy { it.name }
             .eachCount()
             .map { (name, count) -> RoutineCount(name, count) }
             .sortedByDescending { it.count }
+
+    /** 완료 한 번에 하나씩이라 여러 번 완료한 루틴은 여러 번 나온다. */
+    private fun findCompletedRoutines(
+        memberId: Long,
+        from: Instant,
+        to: Instant,
+    ): List<RoutineTask> {
+        val routines = routineTaskRepository.findAllByMemberId(memberId).associateBy { activityKeyFor(requireNotNull(it.id)) }
+        return patternService
+            .listCompletions(memberId, from, to)
+            .mapNotNull { done -> routines[done.activityKey]?.takeIf { it.isActualCompletion(done.completedAt) } }
     }
 
     /** 분리수거는 배출일이 정해진 일이라 주기를 늘리자고 하지 않는다. */

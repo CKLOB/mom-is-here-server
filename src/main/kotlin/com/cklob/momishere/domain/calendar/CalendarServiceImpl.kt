@@ -181,6 +181,12 @@ class CalendarServiceImpl(
     override fun getWeather(memberId: Long): WeatherForecast? =
         findSettingOrDefault(memberId).regionCode?.let { weatherProvider.getForecast(it) }
 
+    override fun findVisibleEvents(
+        memberId: Long,
+        from: LocalDate,
+        toExclusive: LocalDate,
+    ): List<CalendarEventResDto> = findVisibleEvents(memberId, from, toExclusive, isIntegrated(memberId))
+
     override fun getMonth(
         memberId: Long,
         reqDto: CalendarMonthReqDto,
