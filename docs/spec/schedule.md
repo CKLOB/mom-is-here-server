@@ -1,0 +1,199 @@
+# 일정(할 일과 일정을 합친 API) 명세
+
+서버와 앱이 맞춰야 하는 합친 일정의 조회·추가·수정·삭제 계약이다 (이슈 #286의 1단계). 두 테이블을 그대로 둔 이유는 [ADR 0031](../adr/0031-unified-schedule-api.md)을 따른다.
+
+모든 API는 인증(`Authorization: Bearer <accessToken>`)이 필요하고 본인 일정만 다룬다. 토큰이 없으면 `401`이다. 오류 응답 본문은 `{ "status": 400, "message": "..." }` 형식이다. 날짜는 모두 한국 시간이고 하루는 0시에 시작한다.
+
+예전 API(`/v1/routines`, `/v1/calendar/events`, `/v1/calendar/month`)는 그대로다. 같은 데이터를 읽고 쓰므로 함께 써도 된다.
+
+## 1. 일정 하나
+
+| `kind` | 저장된 곳 | `id` | 완료·미루기 | 규칙 |
+| --- | --- | --- | --- | --- |
+| `EVENT` | 캘린더 일정 | 일정 ID | 할 수 없다 | [일정 명세](calendar-event.md) |
+| `REPEAT` | 루틴 | 루틴 ID | 할 수 있다 | [루틴 명세](routine.md) |
+
+**`id`는 `kind`가 다르면 겹친다.** 목록의 키는 `kind`, `id`, `date`를 함께 쓴다. 반복은 날짜마다 한 항목씩 나온다.
+
+```json
+{
+  "id": 1,
+  "kind": "EVENT",
+  "title": "치과",
+  "date": "2026-12-24",
+  "startAt": "2026-12-24T05:00:00Z",
+  "endAt": "2026-12-24T06:00:00Z",
+  "allDay": false,
+  "location": "강남역",
+  "repeat": "NONE",
+  "cycleDays": null,
+  "weekdays": null,
+  "category": null,
+  "completedToday": null,
+  "overdue": false,
+  "externalId": null
+}
+```
+
+| 필드 | 설명 |
+| --- | --- |
+| `date` | 이 항목을 놓을 날짜 |
+| `startAt`, `endAt` | `EVENT`의 시각. 종일 일정도 값이 있다(첫날 0시, 마지막 날 **다음 날** 0시). `REPEAT`는 `null` |
+| `allDay` | 종일 여부. `REPEAT`는 늘 `true` |
+| `repeat` | `NONE`, `CYCLE`(며칠마다), `WEEKDAYS`(요일마다) |
+| `cycleDays` | `CYCLE`의 주기(일). 아니면 `null` |
+| `weekdays` | `WEEKDAYS`의 요일(월요일부터). 아니면 `null` |
+| `category` | `REPEAT`의 분류(`LAUNDRY`, `CLEANING`, `RECYCLING`, `OTHER`). `EVENT`는 `null` |
+| `completedToday` | `date`가 오늘이고 오늘 완료했으면 `true`. 다른 날짜의 항목은 `false`. 완료할 수 없는 `EVENT`는 `null` |
+| `overdue` | 예정일이 지나서 오늘로 옮겨 놓은 `REPEAT`면 `true` |
+| `externalId` | 휴대폰 캘린더 일정의 식별자. 있으면 수정 버튼과 삭제 버튼을 보여 주지 않는다 |
+
+`kind`가 `REPEAT`인데 `repeat`가 `NONE`이면 예전 API나 AI가 만든 **한 번만 할 일**(`oneTime`)이다. 완료하고 미룰 수 있다. 새 API로는 만들지 않는다.
+
+## 2. 목록 조회
+
+`GET /v1/schedules?from=2026-12-24&to=2026-12-31` → `200`
+
+```json
+{
+  "calendarIntegrated": false,
+  "schedules": [
+    {
+      "id": 1, "kind": "REPEAT", "title": "분리수거", "date": "2026-12-24",
+      "startAt": null, "endAt": null, "allDay": true, "location": null,
+      "repeat": "WEEKDAYS", "cycleDays": null, "weekdays": ["TUESDAY", "THURSDAY"],
+      "category": "RECYCLING", "completedToday": false, "overdue": false, "externalId": null
+    },
+    {
+      "id": 1, "kind": "EVENT", "title": "치과", "date": "2026-12-24",
+      "startAt": "2026-12-24T05:00:00Z", "endAt": "2026-12-24T06:00:00Z", "allDay": false, "location": "강남역",
+      "repeat": "NONE", "cycleDays": null, "weekdays": null,
+      "category": null, "completedToday": null, "overdue": false, "externalId": null
+    }
+  ]
+}
+```
+
+### 기간
+
+- `from`과 `to`를 모두 포함한다. 하루만 볼 때는 같은 날짜를 보낸다.
+- 한 번에 62일까지다. 어느 두 달이든 들어간다.
+- 두 날짜 모두 이번 달 앞뒤 12개월 안이어야 한다. 반복도 여기까지만 펼친다. 월간 조회와 같은 범위다.
+- 순서는 날짜순이다. 같은 날이면 종일과 반복이 먼저고, 그다음은 시작 시각순이다.
+
+### 일정(`EVENT`)
+
+- 기간에 조금이라도 걸친 일정을 넣는다. 0시에 끝나는 일정은 그날에 넣지 않는다.
+- 여러 날 일정도 **한 번만** 나온다. `date`는 시작한 날이고, 기간보다 먼저 시작했으면 `from`이다. 이어지는 날은 앱이 `startAt`과 `endAt`으로 펼쳐 그린다.
+- 직접 적은 일정은 늘 나온다. 휴대폰 일정은 연동과 `CALENDAR_INTEGRATION` 동의가 모두 있을 때만 나온다. 둘 중 하나라도 없으면 `calendarIntegrated`가 `false`다.
+
+### 반복(`REPEAT`)
+
+- 다음 예정일부터 앞으로만 펼친다. 며칠마다면 그 간격으로, 요일이면 그 요일마다 넣는다. 미룬 예정일은 반복 요일이 아니어도 넣는다.
+- 밀린 것은 **오늘**에 넣고 `overdue`가 `true`다. 그 뒤 날짜도 오늘부터 센다. 7일마다 하는 일이 12월 20일에서 밀렸고 오늘이 24일이면 24일과 31일에 나온다. 완료와 미루기도 밀린 일을 지금부터 세기 때문이다.
+  - `/v1/calendar/month`는 지금처럼 밀린 날(20일)과 27일에 넣는다. 두 응답을 한 화면에 섞지 않는다.
+- 오늘 완료하면 오늘에 `completedToday: true`로 남고 다음 날짜가 따로 나온다. 앞당겨 완료한 날도 같다.
+- 만든 지 15초 안에 보낸 완료는 '마지막으로 한 날'로 보므로 오늘 완료로 세지 않는다. 앱이 지금 쓰는 기준과 같다.
+- 지난 날짜에는 반복이 나오지 않는다. 완료 기록은 이 목록에 없다.
+- 한 번만 할 일은 하루에만 나온다. 밀렸으면 오늘 나오고, 완료하면 목록에서 빠진다.
+
+### 오류
+
+| 상태 | 언제 |
+| --- | --- |
+| 400 | `from`이나 `to`가 없음, 날짜 형식 오류, `to`가 `from`보다 앞섬, 62일이나 12개월을 넘음 |
+
+## 3. 추가
+
+`POST /v1/schedules` → `201`. 캘린더를 연동하지 않아도 된다.
+
+```json
+{ "title": "치과", "repeat": "NONE", "startAt": "2026-12-24T05:00:00Z", "endAt": "2026-12-24T06:00:00Z", "location": "강남역" }
+```
+
+```json
+{ "title": "제주 여행", "repeat": "NONE", "startAt": "2026-12-24T15:00:00Z", "endAt": "2026-12-27T15:00:00Z", "allDay": true }
+```
+
+```json
+{ "title": "빨래", "repeat": "CYCLE", "cycleDays": 3, "category": "LAUNDRY" }
+```
+
+```json
+{ "title": "분리수거", "repeat": "WEEKDAYS", "weekdays": ["TUESDAY", "THURSDAY"], "category": "RECYCLING" }
+```
+
+| 필드 | `NONE` | `CYCLE`, `WEEKDAYS` |
+| --- | --- | --- |
+| `title` | 필수, 1~100자 | 필수, 1~50자 |
+| `repeat` | 필수 | 필수 |
+| `startAt`, `endAt` | 필수. `endAt`이 `startAt`보다 앞서면 `400` | 보내면 `400` |
+| `allDay` | 기본 `false` | 늘 종일이라 값을 보지 않는다 |
+| `location` | 100자 이하 | 보내면 `400` |
+| `cycleDays` | 보내면 `400` | `CYCLE`이면 필수, 1 이상 |
+| `weekdays` | 보내면 `400` | `WEEKDAYS`면 필수, 1개 이상 |
+| `category` | 값을 보지 않는다 | 기본 `OTHER`. 분리수거는 `RECYCLING`으로 보내야 주기를 바꾸자고 제안하지 않는다 |
+| `externalId` | 휴대폰 일정이면 꼭 보낸다. 연동이나 동의가 없으면 `403`이고, 같은 식별자가 있으면 갱신한다 | 보내면 `400` |
+
+- 응답은 일정 하나다. `REPEAT`의 `date`는 다음 예정일이다. `CYCLE`은 오늘부터 `cycleDays`일 뒤가 첫 예정일이다.
+- '마지막으로 한 날'은 지금처럼 만든 직후 `POST /v1/routines/{id}/complete`에 `completedAt`으로 보낸다.
+
+## 4. 수정
+
+`PUT /v1/schedules/{kind}/{id}` → `200`
+
+본문과 규칙은 추가와 같다. 보낸 값으로 모두 바꾼다. `location`을 빼면 지운다. `category`와 `externalId`는 보지 않는다(반복에 `externalId`를 보내면 `400`).
+
+- **반복 여부는 바꿀 수 없다.** `EVENT`에 `CYCLE`이나 `WEEKDAYS`를, 반복하는 `REPEAT`에 `NONE`을 보내면 `400`이다. 지우고 새로 만든다.
+- `CYCLE`과 `WEEKDAYS`는 서로 바꿀 수 있다. 바꾸면 다음 예정일을 다시 계산한다. 반복이 그대로면 미뤄 둔 예정일을 지킨다.
+- 한 번만 할 일은 `{ "title": "...", "repeat": "NONE" }`으로 이름만 고친다. 날짜는 미루기로 옮긴다.
+- `REPEAT`의 응답은 다음 예정일의 항목 하나다. 화면은 목록을 다시 불러와 그린다.
+
+```json
+{ "status": 400, "message": "반복 여부는 바꿀 수 없습니다. 지우고 새로 만들어 주세요." }
+```
+
+| 상태 | 언제 |
+| --- | --- |
+| 400 | 형식 오류, `repeat`와 맞지 않는 값, 반복 여부를 바꿈, 모르는 `kind` |
+| 404 | 없거나 다른 회원의 일정, 이미 끝낸 한 번만 할 일 |
+| 409 | 휴대폰에서 온 일정(`"휴대폰에서 온 일정은 휴대폰 캘린더에서 고쳐 주세요."`) |
+
+## 5. 삭제
+
+`DELETE /v1/schedules/{kind}/{id}` → `204`
+
+- 없거나 다른 회원의 일정이면 `404`다.
+- `REPEAT`는 모든 날짜에서 지운다. 하루만 지우는 API는 없다.
+- 휴대폰 일정도 지금처럼 지워지지만 다음 동기화에 다시 생긴다. 앱의 동기화가 휴대폰에서 없어진 일정을 지울 때 쓴다.
+
+## 6. 완료, 미루기, 주기 제안, 알림
+
+새 경로는 없다. `REPEAT`의 `id`로 [루틴 API](routine.md)를 부르고 목록을 다시 불러온다.
+
+| 할 일 | API |
+| --- | --- |
+| 했어요 | `POST /v1/routines/{id}/complete` `{}` |
+| 하루 미루기 | `POST /v1/routines/{id}/postpone` `{ "days": 1 }` |
+| 주기 제안 보기 | `GET /v1/routines`의 `cycleSuggestion` |
+| 주기 제안 수락·거절 | `POST /v1/routines/{id}/cycle-suggestion/accept`, `/reject` |
+| 이 일의 잔소리 켜고 끄기 | `PATCH /v1/routines/{id}` `{ "notificationEnabled": false }` |
+
+`EVENT`의 `id`로 부르면 안 된다. 같은 번호의 다른 루틴이 완료될 수 있다.
+
+## 7. 연동 끄기, 동의 철회, 탈퇴
+
+- 연동을 끄면 휴대폰에서 온 일정만 지운다. 앱에서 만든 일정과 반복은 남는다. V67 이전에 저장해 출처를 모르는 일정은 함께 지운다([ADR 0026](../adr/0026-calendar-event-source.md)).
+- 동의만 철회하면 휴대폰 일정이 목록에서 빠진다.
+- 탈퇴하면 모든 일정과 반복, 완료 기록을 지운다.
+
+## 8. 다음 단계
+
+이번에는 조회와 저장만 합쳤다. 아래는 결정이 먼저 필요하다. 앞의 것이 뒤의 것을 막으므로 이 순서로 한다.
+
+1. **반복 없는 일정의 완료.** 지금 `EVENT`는 완료할 수 없다. "세탁소 들르기"를 일정으로 저장하면 "했어"라고 할 수 없다. 종일 일정에 완료를 둘지, 한 번만 할 일을 계속 루틴에 둘지 정한다.
+2. **AI가 말로 넣은 할 일(#275, #276).** 1번을 정한 뒤 옮긴다. 지금은 반복이 없으면 `oneTime` 루틴으로 저장한다. AI는 캘린더 연동과 동의가 있어야 일정을 찾으므로, 연동하지 않은 회원이 말로 넣은 일정을 AI가 다시 찾게 할지도 정한다.
+3. **예전 `oneTime` 할 일.** 1번을 정한 뒤 일정으로 옮길지, 끝날 때까지 그대로 둘지 정한다. 옮기면 완료·미룬 기록을 어디에 둘지도 정한다.
+4. **반복 일정의 시각과 장소.** 저장할 컬럼과 마이그레이션이 필요하다. 지금 며칠마다 하는 일의 예정 시각은 마지막 완료 시각과 같고, 요일마다 하는 일은 18:00이다. 잔소리는 예정 시각부터 나간다. 시각을 정하면 잔소리와 일정 전 알림 중 무엇을 보낼지, 완료 시각이 다음 예정 시각을 바꾸는지 정한다.
+5. **브리핑, 알림, AI 문맥.** 지금은 두 모델을 따로 읽는다. 연동하지 않은 회원이 직접 적은 일정은 브리핑과 AI에 나오지 않는다. 동의 범위를 넓힐지, 하루 알림 한도를 어떻게 나눌지 정한 뒤 합친다.
+6. **예전 API 정리.** 배포된 1.0 앱이 없어진 뒤에 한다.

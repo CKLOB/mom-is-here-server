@@ -445,6 +445,30 @@ class RoutineChangeTest {
         assertEquals(at("2026-12-25T18:00"), restored.nextDueAt)
     }
 
+    @Test
+    fun `완료한 루틴은 실제 완료만 찾고 주기를 정한 시각이나 마지막으로 한 날은 뺀다`() {
+        val from = at("2026-12-23T00:00")
+        val to = at("2026-12-24T00:00")
+        given(routineRepository.findAllByMemberId(MEMBER_ID)).willReturn(
+            listOf(
+                RoutineTask(MEMBER_ID, "빨래", RoutineCategory.LAUNDRY, CREATED_AT, 1L),
+                RoutineTask(MEMBER_ID, "청소", RoutineCategory.CLEANING, at("2026-12-23T09:00"), 2L),
+                RoutineTask(MEMBER_ID, "환기", RoutineCategory.OTHER, CREATED_AT, 3L),
+            ),
+        )
+        given(completionRepository.findAllByMemberIdAndCompletedAtGreaterThanEqualAndCompletedAtLessThanEqual(MEMBER_ID, from, to))
+            .willReturn(
+                listOf(
+                    ActivityCompletion(MEMBER_ID, activityKeyFor(1L), at("2026-12-23T08:00")),
+                    ActivityCompletion(MEMBER_ID, activityKeyFor(1L), at("2026-12-23T09:00")),
+                    ActivityCompletion(MEMBER_ID, activityKeyFor(2L), at("2026-12-23T09:00").plusSeconds(3)),
+                ),
+            )
+
+        assertEquals(setOf(1L), service.findCompletedRoutineIds(MEMBER_ID, from, to))
+        assertEquals(emptySet(), service.findCompletedRoutineIds(OTHER_MEMBER_ID, from, to))
+    }
+
     private fun at(dateTime: String): Instant = LocalDateTime.parse(dateTime).atZone(zone).toInstant()
 
     private fun createReq(

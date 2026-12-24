@@ -1,6 +1,6 @@
 # 일정 추가·수정과 일정 전 알림 명세
 
-서버와 앱이 맞춰야 하는 일정 저장 계약과 일정 전 알림 규칙이다 (이슈 #225). 출처를 나눈 이유는 [ADR 0026](../adr/0026-calendar-event-source.md), 월간 조회는 [월간 캘린더 명세](calendar-month.md)를 따른다.
+서버와 앱이 맞춰야 하는 일정 저장 계약과 일정 전 알림 규칙이다 (이슈 #225). 출처를 나눈 이유는 [ADR 0026](../adr/0026-calendar-event-source.md), 월간 조회는 [월간 캘린더 명세](calendar-month.md)를 따른다. 할 일과 합친 목록은 [합친 일정 명세](schedule.md)에 있다.
 
 모든 API는 인증(`Authorization: Bearer <accessToken>`)이 필요하고 본인 일정만 다룬다. 오류 응답 본문은 `{ "status": 400, "message": "..." }` 형식이다.
 

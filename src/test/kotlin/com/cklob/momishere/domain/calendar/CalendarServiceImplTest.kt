@@ -509,6 +509,26 @@ class CalendarServiceImplTest {
         assertNull(service.findEvents(1L, start, end))
     }
 
+    @Test
+    fun `기간의 일정은 한국 시간 자정부터 자정까지 찾고 동의를 철회하거나 다른 회원이면 휴대폰 일정을 빼고 찾는다`() {
+        val from = Instant.parse("2026-12-23T15:00:00Z")
+        val toExclusive = Instant.parse("2026-12-25T15:00:00Z")
+        val phone = CalendarEvent(id = 8L, memberId = 1L, title = "회의", startAt = from, endAt = from, externalId = "ios-1")
+        given(settingRepository.findByMemberId(1L)).willReturn(CalendarSyncSetting(memberId = 1L, enabled = true))
+        given(consentService.isAgreed(1L, ConsentType.CALENDAR_INTEGRATION)).willReturn(true, false)
+        given(eventRepository.findOverlapping(1L, from, toExclusive, CalendarEventSource.entries))
+            .willReturn(listOf(manualEvent(7L, from), phone))
+        given(eventRepository.findOverlapping(1L, from, toExclusive, listOf(CalendarEventSource.MANUAL)))
+            .willReturn(listOf(manualEvent(7L, from)))
+
+        fun find(memberId: Long) = service.findVisibleEvents(memberId, LocalDate.of(2026, 12, 24), LocalDate.of(2026, 12, 26)).map { it.id }
+
+        assertEquals(listOf(7L, 8L), find(1L))
+        assertEquals(listOf(7L), find(1L))
+        assertEquals(emptyList(), find(2L))
+        verify(eventRepository).findOverlapping(2L, from, toExclusive, listOf(CalendarEventSource.MANUAL))
+    }
+
     private fun manualEvent(
         id: Long,
         start: Instant,
