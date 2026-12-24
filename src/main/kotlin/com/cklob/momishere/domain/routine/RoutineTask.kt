@@ -26,4 +26,6 @@ class RoutineTask(
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     val id: Long? = null,
+    @Column(length = 100)
+    var location: String? = null,
 )

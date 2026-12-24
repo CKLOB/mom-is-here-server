@@ -8,6 +8,7 @@ import com.cklob.momishere.domain.calendar.calculateDueDates
 import com.cklob.momishere.domain.calendar.findDueDate
 import com.cklob.momishere.domain.calendar.isWithinMonthRange
 import com.cklob.momishere.domain.routine.CreateRoutineReqDto
+import com.cklob.momishere.domain.routine.RepeatDetail
 import com.cklob.momishere.domain.routine.RoutineCategory
 import com.cklob.momishere.domain.routine.RoutineResDto
 import com.cklob.momishere.global.exception.ExpectedException
@@ -24,8 +25,18 @@ const val MAX_SCHEDULE_DAYS = 62L
 private const val MAX_REPEAT_TITLE_LENGTH = 50
 
 /** 날짜순이고, 같은 날이면 시각이 없는 것부터 이른 순이다. */
-val SCHEDULE_ORDER: Comparator<ScheduleResDto> =
-    compareBy({ it.date }, { it.startAt.takeUnless { _ -> it.allDay } }, { it.kind }, { it.id })
+fun scheduleOrder(zone: ZoneId): Comparator<ScheduleResDto> =
+    compareBy(
+        { it.date },
+        {
+            it.repeatTime
+                ?.atDate(it.date)
+                ?.atZone(zone)
+                ?.toInstant() ?: it.startAt.takeUnless { _ -> it.allDay }
+        },
+        { it.kind },
+        { it.id },
+    )
 
 fun requirePeriod(
     reqDto: ScheduleListReqDto,
@@ -73,6 +84,7 @@ fun RoutineResDto.toSchedule(
     title = name,
     date = date,
     allDay = true,
+    location = location,
     repeat =
         when {
             weekdays.isNotEmpty() -> ScheduleRepeat.WEEKDAYS
@@ -84,6 +96,7 @@ fun RoutineResDto.toSchedule(
     category = category,
     completedToday = completedToday,
     overdue = overdue,
+    repeatTime = repeatTime,
 )
 
 fun CalendarEventResDto.toSchedule(
@@ -118,8 +131,11 @@ fun SaveScheduleReqDto.toCreateRoutine(): CreateRoutineReqDto {
     return CreateRoutineReqDto(title, category ?: RoutineCategory.OTHER, initialCycleDays = cycleDays, weekdays = weekdays)
 }
 
+fun SaveScheduleReqDto.toRepeatDetail() = RepeatDetail(repeatTime, location?.trim()?.ifEmpty { null })
+
 private fun requireEventPeriod(reqDto: SaveScheduleReqDto): Pair<Instant, Instant> {
     requireRepeatDays(reqDto)
+    if (reqDto.repeatTime != null) throw badRequest("repeatTime은 반복하는 일정에만 보낼 수 있습니다.")
     if (reqDto.startAt == null || reqDto.endAt == null) throw badRequest("반복하지 않는 일정에는 startAt과 endAt이 필요합니다.")
     return reqDto.startAt to reqDto.endAt
 }
@@ -127,8 +143,11 @@ private fun requireEventPeriod(reqDto: SaveScheduleReqDto): Pair<Instant, Instan
 /** 저장하지 못하는 값을 조용히 버리면 회원은 적힌 줄 안다. */
 fun requireRepeatFields(reqDto: SaveScheduleReqDto) {
     requireRepeatDays(reqDto)
-    if (listOf(reqDto.startAt, reqDto.endAt, reqDto.location, reqDto.externalId).any { it != null }) {
-        throw badRequest("이 일정에는 아직 시각과 장소를 넣을 수 없습니다.")
+    if (reqDto.repeat == ScheduleRepeat.NONE && (reqDto.repeatTime != null || reqDto.location != null)) {
+        throw badRequest("한 번만 할 일에는 시각과 장소를 넣을 수 없습니다.")
+    }
+    if (listOf(reqDto.startAt, reqDto.endAt, reqDto.externalId).any { it != null }) {
+        throw badRequest("이 일정에는 startAt, endAt, externalId를 보낼 수 없습니다. 반복하는 시각은 repeatTime으로 보내 주세요.")
     }
     if (reqDto.title.length > MAX_REPEAT_TITLE_LENGTH) throw badRequest("반복하는 일정의 title은 ${MAX_REPEAT_TITLE_LENGTH}자 이하여야 합니다.")
 }

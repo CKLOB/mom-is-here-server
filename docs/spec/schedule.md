@@ -1,6 +1,6 @@
 # 일정(할 일과 일정을 합친 API) 명세
 
-서버와 앱이 맞춰야 하는 합친 일정의 조회·추가·수정·삭제·완료 계약이다 (이슈 #286, #309). 두 테이블을 그대로 둔 이유는 [ADR 0031](../adr/0031-unified-schedule-api.md), 일정의 완료는 [ADR 0032](../adr/0032-event-completion.md)를 따른다.
+서버와 앱이 맞춰야 하는 합친 일정의 조회·추가·수정·삭제·완료 계약이다 (이슈 #286, #309, #312). 두 테이블을 그대로 둔 이유는 [ADR 0031](../adr/0031-unified-schedule-api.md), 일정의 완료는 [ADR 0032](../adr/0032-event-completion.md)를 따른다.
 
 모든 API는 인증(`Authorization: Bearer <accessToken>`)이 필요하고 본인 일정만 다룬다. 토큰이 없으면 `401`이다. 오류 응답 본문은 `{ "status": 400, "message": "..." }` 형식이다. 날짜는 모두 한국 시간이고 하루는 0시에 시작한다.
 
@@ -32,15 +32,18 @@
   "completedToday": null,
   "completedAt": null,
   "overdue": false,
-  "externalId": null
+  "externalId": null,
+  "repeatTime": null
 }
 ```
 
 | 필드 | 설명 |
 | --- | --- |
 | `date` | 이 항목을 놓을 날짜 |
-| `startAt`, `endAt` | `EVENT`의 시각. 종일 일정도 값이 있다(첫날 0시, 마지막 날 **다음 날** 0시). `REPEAT`는 `null` |
-| `allDay` | 종일 여부. `REPEAT`는 늘 `true` |
+| `startAt`, `endAt` | `EVENT`의 시각. 종일 일정도 값이 있다(첫날 0시, 마지막 날 **다음 날** 0시). `REPEAT`는 늘 `null`이고 시각은 `repeatTime`에 있다 |
+| `repeatTime` | `REPEAT`의 예정 시각(`HH:mm`, 한국 시각). 정하지 않았으면 `null`. `EVENT`는 늘 `null` |
+| `allDay` | 종일 여부. `REPEAT`는 `repeatTime`이 있어도 늘 `true`다. 반복의 시각이 있는지는 `repeatTime`으로 본다 |
+| `location` | 장소. 없으면 `null` |
 | `repeat` | `NONE`, `CYCLE`(며칠마다), `WEEKDAYS`(요일마다) |
 | `cycleDays` | `CYCLE`의 주기(일). 아니면 `null` |
 | `weekdays` | `WEEKDAYS`의 요일(월요일부터). 아니면 `null` |
@@ -62,15 +65,15 @@
   "schedules": [
     {
       "id": 1, "kind": "REPEAT", "title": "분리수거", "date": "2026-12-24",
-      "startAt": null, "endAt": null, "allDay": true, "location": null,
+      "startAt": null, "endAt": null, "allDay": true, "location": "1층 수거장",
       "repeat": "WEEKDAYS", "cycleDays": null, "weekdays": ["TUESDAY", "THURSDAY"],
-      "category": "RECYCLING", "completedToday": false, "completedAt": null, "overdue": false, "externalId": null
+      "category": "RECYCLING", "completedToday": false, "completedAt": null, "overdue": false, "externalId": null, "repeatTime": "20:00"
     },
     {
       "id": 1, "kind": "EVENT", "title": "치과", "date": "2026-12-24",
       "startAt": "2026-12-24T05:00:00Z", "endAt": "2026-12-24T06:00:00Z", "allDay": false, "location": "강남역",
       "repeat": "NONE", "cycleDays": null, "weekdays": null,
-      "category": null, "completedToday": null, "completedAt": "2026-12-24T06:10:00Z", "overdue": false, "externalId": null
+      "category": null, "completedToday": null, "completedAt": "2026-12-24T06:10:00Z", "overdue": false, "externalId": null, "repeatTime": null
     }
   ]
 }
@@ -81,7 +84,7 @@
 - `from`과 `to`를 모두 포함한다. 하루만 볼 때는 같은 날짜를 보낸다.
 - 한 번에 62일까지다. 어느 두 달이든 들어간다.
 - 두 날짜 모두 이번 달 앞뒤 12개월 안이어야 한다. 반복도 여기까지만 펼친다. 월간 조회와 같은 범위다.
-- 순서는 날짜순이다. 같은 날이면 종일과 반복이 먼저고, 그다음은 시작 시각순이다.
+- 순서는 날짜순이다. 같은 날이면 종일과 시각이 없는 반복이 먼저고, 그다음은 일정의 `startAt`과 반복의 `repeatTime`을 섞은 시각순이다.
 
 ### 일정(`EVENT`)
 
@@ -123,33 +126,57 @@
 ```
 
 ```json
-{ "title": "분리수거", "repeat": "WEEKDAYS", "weekdays": ["TUESDAY", "THURSDAY"], "category": "RECYCLING" }
+{ "title": "분리수거", "repeat": "WEEKDAYS", "weekdays": ["TUESDAY", "THURSDAY"], "category": "RECYCLING", "repeatTime": "20:00", "location": "1층 수거장" }
 ```
 
 | 필드 | `NONE` | `CYCLE`, `WEEKDAYS` |
 | --- | --- | --- |
 | `title` | 필수, 1~100자 | 필수, 1~50자 |
 | `repeat` | 필수 | 필수 |
-| `startAt`, `endAt` | 필수. `endAt`이 `startAt`보다 앞서면 `400` | 보내면 `400` |
-| `allDay` | 기본 `false` | 늘 종일이라 값을 보지 않는다 |
-| `location` | 100자 이하 | 보내면 `400` |
+| `startAt`, `endAt` | 필수. `endAt`이 `startAt`보다 앞서면 `400` | 보내면 `400`. 시각은 `repeatTime`으로 보낸다 |
+| `repeatTime` | 보내면 `400` | 선택. `HH:mm`(한국 시각), `00:00`~`23:59` |
+| `allDay` | 기본 `false` | 값을 보지 않는다 |
+| `location` | 선택, 100자 이하 | 선택, 100자 이하 |
 | `cycleDays` | 보내면 `400` | `CYCLE`이면 필수, 1 이상 |
 | `weekdays` | 보내면 `400` | `WEEKDAYS`면 필수, 1개 이상 |
 | `category` | 값을 보지 않는다 | 기본 `OTHER`. 분리수거는 `RECYCLING`으로 보내야 주기를 바꾸자고 제안하지 않는다 |
 | `externalId` | 휴대폰 일정이면 꼭 보낸다. 연동이나 동의가 없으면 `403`이고, 같은 식별자가 있으면 갱신한다 | 보내면 `400` |
 
 - 응답은 일정 하나다. `REPEAT`의 `date`는 다음 예정일이다. `CYCLE`은 오늘부터 `cycleDays`일 뒤가 첫 예정일이다.
+- `repeatTime`이 있는 `WEEKDAYS`는 오늘이 그 요일이고 그 시각이 남았으면 오늘이 첫 예정일이다. 시각이 없으면 18:00으로 본다.
 - '마지막으로 한 날'은 지금처럼 만든 직후 `POST /v1/routines/{id}/complete`에 `completedAt`으로 보낸다.
+
+반복을 추가한 응답의 예다.
+
+```json
+{
+  "id": 1, "kind": "REPEAT", "title": "분리수거", "date": "2026-12-24",
+  "startAt": null, "endAt": null, "allDay": true, "location": "1층 수거장",
+  "repeat": "WEEKDAYS", "cycleDays": null, "weekdays": ["TUESDAY", "THURSDAY"],
+  "category": "RECYCLING", "completedToday": false, "completedAt": null, "overdue": false, "externalId": null, "repeatTime": "20:00"
+}
+```
+
+```json
+{ "status": 400, "message": "이 일정에는 startAt, endAt, externalId를 보낼 수 없습니다. 반복하는 시각은 repeatTime으로 보내 주세요." }
+```
+
+```json
+{ "status": 400, "message": "repeatTime은 반복하는 일정에만 보낼 수 있습니다." }
+```
+
+`"8시"`, `"8:00"`, `"24:00"`, `"20:00:30"`처럼 형식이 틀린 `repeatTime`도 `400`이다(`"요청 본문의 형식이 올바르지 않습니다."`).
 
 ## 4. 수정
 
 `PUT /v1/schedules/{kind}/{id}` → `200`
 
-본문과 규칙은 추가와 같다. 보낸 값으로 모두 바꾼다. `location`을 빼면 지운다. `category`와 `externalId`는 보지 않는다(반복에 `externalId`를 보내면 `400`).
+본문과 규칙은 추가와 같다. 보낸 값으로 모두 바꾼다. `location`이나 `repeatTime`을 빼면 지운다. **반복을 고칠 때는 이름만 바꿔도 지금의 `repeatTime`과 `location`을 함께 보낸다.** `category`와 `externalId`는 보지 않는다(반복에 `externalId`를 보내면 `400`).
 
 - **반복 여부는 바꿀 수 없다.** `EVENT`에 `CYCLE`이나 `WEEKDAYS`를, 반복하는 `REPEAT`에 `NONE`을 보내면 `400`이다. 지우고 새로 만든다.
 - `CYCLE`과 `WEEKDAYS`는 서로 바꿀 수 있다. 바꾸면 다음 예정일을 다시 계산한다. 반복이 그대로면 미뤄 둔 예정일을 지킨다.
-- 한 번만 할 일은 `{ "title": "...", "repeat": "NONE" }`으로 이름만 고친다. 날짜는 미루기로 옮긴다.
+- `repeatTime`만 바꾸면 다음 예정일의 날짜는 그대로고 시각만 바뀐다. 오늘 할 일을 이미 지난 시각으로 바꿔도 오늘에 남는다.
+- 한 번만 할 일은 `{ "title": "...", "repeat": "NONE" }`으로 이름만 고친다. `repeatTime`이나 `location`을 보내면 `400`이다. 날짜는 미루기로 옮긴다.
 - `REPEAT`의 응답은 다음 예정일의 항목 하나다. 화면은 목록을 다시 불러와 그린다.
 - 완료한 `EVENT`의 날짜를 뒤로 옮기면 완료가 지워질 수 있다([규칙](#날짜를-옮겼을-때)).
 
@@ -190,7 +217,7 @@ Authorization: Bearer <accessToken>
   "id": 1, "kind": "EVENT", "title": "치과", "date": "2026-12-24",
   "startAt": "2026-12-24T05:00:00Z", "endAt": "2026-12-24T06:00:00Z", "allDay": false, "location": "강남역",
   "repeat": "NONE", "cycleDays": null, "weekdays": null,
-  "category": null, "completedToday": null, "completedAt": "2026-12-24T06:10:00Z", "overdue": false, "externalId": null
+  "category": null, "completedToday": null, "completedAt": "2026-12-24T06:10:00Z", "overdue": false, "externalId": null, "repeatTime": null
 }
 ```
 
@@ -251,6 +278,22 @@ Authorization: Bearer <accessToken>
 
 `EVENT`의 `id`로 이 API를 부르면 안 된다. 같은 번호의 다른 루틴이 완료될 수 있다.
 
+### 시각을 정한 반복
+
+| 할 때 | 다음 예정 시각 |
+| --- | --- |
+| 완료 | 완료한 **날짜**로 다음 날짜를 정하고 시각은 `repeatTime`이다. 3일마다 20:00인 일을 28일 23:40에 완료하면 31일 20:00이다 |
+| 미루기 | 날짜만 옮긴다. 이미 밀렸으면 오늘부터 센다 |
+| 주기 제안 수락, 바쁜 날 앞당기기 | 날짜만 바뀐다 |
+| 예전 API(`PATCH /v1/routines/{id}`)나 말로 이름과 반복을 고침 | 시각과 장소가 남는다 |
+| 말로 한 일을 되돌리기 | 시각과 장소가 그대로거나 함께 돌아온다. 그 사이 앱에서 시각이나 장소를 바꿨으면 되돌리지 않는다 |
+
+- 할 일 알림(잔소리)은 예정 시각부터 나간다. 서버는 매시 정각에 보내므로 20:00이면 20:00에, 20:30이면 21:00에 나간다. 조용한 시간이면 그 시간이 끝난 뒤에 나가고, 하루 한도도 전과 같다. 시작하기 전에 미리 알리지 않는다.
+- 예정 시각이 지나면 오늘 브리핑이 놓친 일로 본다. 목록의 `overdue`는 전처럼 날짜로만 정하므로 오늘 안에는 `false`다.
+- 시각을 정하지 않은 반복은 전과 같다. 며칠마다면 마지막 완료 시각, 요일이면 18:00이 예정 시각이다. 정했던 시각을 지워도 이 규칙으로 돌아간다.
+- `/v1/routines`와 `/v1/calendar/month`는 시각과 장소를 받지도 주지도 않는다. `/v1/routines`의 `nextDueAt`은 정한 시각을 따른다.
+- 말로 시각이나 장소를 넣는 것은 아직 없다.
+
 ## 8. 연동 끄기, 동의 철회, 탈퇴
 
 - 연동을 끄면 휴대폰에서 온 일정만 완료 표시와 함께 지운다. 다시 연동해도 완료는 돌아오지 않는다. 앱에서 만든 일정과 반복은 남는다. V67 이전에 저장해 출처를 모르는 일정은 함께 지운다([ADR 0026](../adr/0026-calendar-event-source.md)).
@@ -259,7 +302,7 @@ Authorization: Bearer <accessToken>
 
 ## 9. 다음 단계
 
-조회와 저장(#286), 일정의 완료(#309)를 마쳤다. 아래는 앞의 것이 뒤의 것을 막으므로 이 순서로 한다.
+조회와 저장(#286), 일정의 완료(#309), 반복 일정의 시각과 장소(#312)를 마쳤다. 아래는 앞의 것이 뒤의 것을 막으므로 이 순서로 한다.
 
 1. **앱에 일정의 완료 버튼을 넣는다.** 이것이 없으면 2번에서 저장한 일정을 화면에서 완료할 수 없다. 1.0 앱은 일정에 완료 버튼을 보여 주지 않는다.
 2. **AI가 말로 넣은 할 일(#275, #276)을 일정으로 저장한다.** 지금은 반복이 없으면 `oneTime` 루틴으로 저장한다. 먼저 정할 것이 셋이다.
@@ -267,6 +310,5 @@ Authorization: Bearer <accessToken>
    - 날짜만 말한 일은 종일 일정이 된다. 지난 `oneTime` 할 일은 밀린 일로 오늘에 나오고 잔소리도 가지만, 지난 일정은 그날에 남는다. 완료하지 않은 지난 일정을 오늘로 옮길지 정한다.
    - 말로 한 미루기는 이미 일정에도 된다. 앱의 "하루 미루기"를 일정에도 둘지 정한다.
 3. **예전 `oneTime` 할 일.** 2번을 배포한 뒤 일정으로 옮길지, 끝날 때까지 그대로 둘지 정한다. 옮기면 완료한 시각은 `completed_at`에 넣고 미룬 기록을 어디에 둘지 정한다.
-4. **반복 일정의 시각과 장소.** 저장할 컬럼과 마이그레이션이 필요하다. 지금 며칠마다 하는 일의 예정 시각은 마지막 완료 시각과 같고, 요일마다 하는 일은 18:00이다. 잔소리는 예정 시각부터 나간다. 시각을 정하면 잔소리와 일정 전 알림 중 무엇을 보낼지, 완료 시각이 다음 예정 시각을 바꾸는지 정한다.
-5. **브리핑, 알림, AI 문맥.** 지금은 두 모델을 따로 읽는다. 연동하지 않은 회원이 직접 적은 일정은 브리핑과 AI에 나오지 않는다. 동의 범위를 넓힐지, 하루 알림 한도를 어떻게 나눌지 정한 뒤 합친다.
-6. **예전 API 정리.** 배포된 1.0 앱이 없어진 뒤에 한다.
+4. **브리핑, 알림, AI 문맥.** 지금은 두 모델을 따로 읽는다. 연동하지 않은 회원이 직접 적은 일정은 브리핑과 AI에 나오지 않는다. 동의 범위를 넓힐지, 하루 알림 한도를 어떻게 나눌지 정한 뒤 합친다.
+5. **예전 API 정리.** 배포된 1.0 앱이 없어진 뒤에 한다.
