@@ -60,6 +60,7 @@ class NotificationServiceImpl(
         reqDto.careEnabled?.let { setting.careEnabled = it }
         reqDto.familyEnabled?.let { setting.familyEnabled = it }
         reqDto.eventReminderEnabled?.let { setting.eventReminderEnabled = it }
+        reqDto.wakeUpProposalEnabled?.let { setting.wakeUpProposalEnabled = it }
         setting.updatedAt = Instant.now()
         return notificationSettingRepository.save(setting).toResDto()
     }
@@ -202,14 +203,7 @@ class NotificationServiceImpl(
         memberId: Long,
         dedupKey: String,
         now: Instant,
-    ): Boolean {
-        val setting = notificationSettingRepository.findByMemberId(memberId) ?: NotificationSetting(memberId = memberId)
-        if (!setting.enabled || !setting.eventReminderEnabled) return false
-        if (isPushSuppressed(memberId, setting, NotificationKind.CARE, now)) return false
-        if (sentNotificationRepository.existsByMemberIdAndDedupKey(memberId, dedupKey)) return false
-        val startOfToday = now.atZone(ZoneId.systemDefault()).truncatedTo(ChronoUnit.DAYS).toInstant()
-        return sentNotificationRepository.countByMemberIdAndSentAtAfter(memberId, startOfToday) < dailyLimitFor(setting.intensity)
-    }
+    ): Boolean = canSendOnce(memberId, dedupKey, now) { it.eventReminderEnabled }
 
     @Transactional
     override fun saveEventReminder(
@@ -218,12 +212,61 @@ class NotificationServiceImpl(
         title: String,
         body: String,
         now: Instant,
+    ): PushMessage? =
+        if (canSendEventReminder(memberId, dedupKey, now)) saveOnce(memberId, dedupKey, title, body, deepLink = null, now) else null
+
+    override fun findWakeUpProposalMemberIds(): List<Long> = notificationSettingRepository.findWakeUpProposalMemberIds()
+
+    override fun canSendWakeUpProposal(
+        memberId: Long,
+        dedupKey: String,
+        now: Instant,
+    ): Boolean = canSendOnce(memberId, dedupKey, now) { it.wakeUpProposalEnabled }
+
+    @Transactional
+    override fun saveWakeUpProposal(
+        memberId: Long,
+        dedupKey: String,
+        title: String,
+        body: String,
+        deepLink: String,
+        now: Instant,
+    ): PushMessage? = if (canSendWakeUpProposal(memberId, dedupKey, now)) saveOnce(memberId, dedupKey, title, body, deepLink, now) else null
+
+    /** 생활 알림을 받을 수 있고, 이 종류([isOn])를 켰고, 같은 키로 보낸 적이 없고, 잔소리와 함께 세는 하루 한도가 남았는지. */
+    private fun canSendOnce(
+        memberId: Long,
+        dedupKey: String,
+        now: Instant,
+        isOn: (NotificationSetting) -> Boolean,
+    ): Boolean {
+        val setting = notificationSettingRepository.findByMemberId(memberId) ?: NotificationSetting(memberId = memberId)
+        if (!setting.enabled || !isOn(setting)) return false
+        if (isPushSuppressed(memberId, setting, NotificationKind.CARE, now)) return false
+        if (sentNotificationRepository.existsByMemberIdAndDedupKey(memberId, dedupKey)) return false
+        val startOfToday = now.atZone(ZoneId.systemDefault()).truncatedTo(ChronoUnit.DAYS).toInstant()
+        return sentNotificationRepository.countByMemberIdAndSentAtAfter(memberId, startOfToday) < dailyLimitFor(setting.intensity)
+    }
+
+    private fun saveOnce(
+        memberId: Long,
+        dedupKey: String,
+        title: String,
+        body: String,
+        deepLink: String?,
+        now: Instant,
     ): PushMessage? {
-        if (!canSendEventReminder(memberId, dedupKey, now)) return null
         sentNotificationRepository.save(SentNotification(memberId = memberId, dedupKey = dedupKey, sentAt = now))
         return saveHistory(
             notificationSettingRepository.findByMemberId(memberId),
-            NotificationHistory(memberId = memberId, kind = NotificationKind.CARE, title = title, body = body, createdAt = now),
+            NotificationHistory(
+                memberId = memberId,
+                kind = NotificationKind.CARE,
+                title = title,
+                body = body,
+                deepLink = deepLink,
+                createdAt = now,
+            ),
         )
     }
 

@@ -2,6 +2,8 @@ package com.cklob.momishere.domain.ai.chat
 
 import com.cklob.momishere.domain.ai.AiStyleService
 import com.cklob.momishere.domain.ai.GetAiStyleReqDto
+import com.cklob.momishere.domain.ai.action.ActionCommand
+import com.cklob.momishere.domain.ai.action.ActionResult
 import com.cklob.momishere.domain.ai.action.ActionStatus
 import com.cklob.momishere.domain.ai.action.AiActionService
 import com.cklob.momishere.domain.ai.action.DeviceCapability
@@ -14,6 +16,7 @@ import com.cklob.momishere.domain.ai.context.isPersonal
 import com.cklob.momishere.domain.ai.memory.MemoryService
 import com.cklob.momishere.domain.ai.persona.AiPersonaIdReqDto
 import com.cklob.momishere.domain.ai.persona.AiPersonaService
+import com.cklob.momishere.domain.ai.wakeup.WakeUpProposalService
 import com.cklob.momishere.domain.auth.MemberLanguage
 import com.cklob.momishere.domain.auth.MemberService
 import com.cklob.momishere.domain.connect.ConnectService
@@ -95,6 +98,7 @@ class ChatServiceImpl(
     private val consentService: ConsentService,
     private val familyRecipeService: FamilyRecipeService,
     private val aiActionService: AiActionService,
+    private val wakeUpProposalService: WakeUpProposalService,
     private val aiServiceClient: AiServiceClient,
     private val transactionTemplate: TransactionTemplate,
     private val chatProperties: ChatProperties,
@@ -234,15 +238,24 @@ class ChatServiceImpl(
                 .orEmpty()
                 .filter { it.status == ActionStatus.NEEDS_CONFIRM }
         val state = aiActionService.findTalkState(memberId, asked.mapNotNull { it.actionId }.toSet())
+        // 깨워줄지 묻는 제안을 보고 한 말이면 "응"은 그 제안의 답이다.
+        val proposalAsk = reqDto.wakeUpProposalId?.let { wakeUpProposalService.findAsk(memberId, it) }
         val request =
             PlanRequest(
                 message = reqDto.question,
                 now = OffsetDateTime.now(KST),
                 history = toChatTurns(history),
-                pending = state.pending?.take(MAX_PENDING_LENGTH),
+                pending = (proposalAsk ?: state.pending)?.take(MAX_PENDING_LENGTH),
                 canUndo = state.canUndo,
             )
         val capabilities = reqDto.deviceCapabilities.takeIf { aiActionService.isDeviceEnabled() }
+
+        fun run(commands: List<ActionCommand>): List<ActionResult> =
+            if (reqDto.wakeUpProposalId == null || proposalAsk == null) {
+                aiActionService.execute(memberId, requestKey, commands, capabilities)
+            } else {
+                wakeUpProposalService.answer(memberId, reqDto.wakeUpProposalId, requestKey, commands, capabilities)
+            }
         return CompletableFuture.supplyAsync({
             val plan = plan(memberId, request, language, capabilities)
             val commands = plan?.commands?.take(MAX_ACTION_COMMANDS)
@@ -250,7 +263,7 @@ class ChatServiceImpl(
             when {
                 commands == null -> ({ ActionOutcome(listOf(PLAN_FAILED)) })
                 commands.isEmpty() -> ({ ActionOutcome() })
-                else -> ({ ActionOutcome(aiActionService.execute(memberId, requestKey, commands, capabilities), truncated) })
+                else -> ({ ActionOutcome(run(commands), truncated) })
             }
         }, planExecutor)
     }
