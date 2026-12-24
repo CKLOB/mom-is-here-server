@@ -570,10 +570,11 @@ AI는 회원의 목록을 몰라 "모임 미뤄줘"의 모임이 일정인지 �
 | `app` | 꼭 필요한 값 | 쓰는 값 |
 | --- | --- | --- |
 | `MAP_ROUTE` | `destination` | |
-| `MAP_SEARCH`, `VIDEO`, `SHOPPING` | `query` | |
+| `MAP_SEARCH`, `VIDEO`, `SHOPPING` | | `query` |
 | `TAXI` | | `destination` |
 | `TRAIN` | | `train`(`from`, `to`, `date`, `time`, `people` 1~10) |
 
+- `query`가 없으면 `device`에도 `query`가 없다. 폰은 그 앱의 첫 화면을 연다. `text`는 "영상 앱을 폰에서 열게요."처럼 적는다(#306).
 - 앱을 여는 것까지만 한다. 예매, 호출, 주문은 앱에서 직접 해야 한다고 `text`에 적는다.
 - 목적지의 좌표는 주지 않는다. server에 장소를 좌표로 바꾸는 기능이 없다.
 - `items`는 5가지까지, `quantity`는 1~10이고 없으면 1이다. 주문과 결제는 하지 않는다.
