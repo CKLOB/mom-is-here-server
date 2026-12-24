@@ -55,8 +55,11 @@ interface ActionHandler {
         executedAt: Instant,
     )
 
-    /** 이미 있는 것을 다룰 수 없는 이유. 다룰 수 있으면 null이다. */
-    fun blockedReason(memberId: Long): String? = null
+    /** 이미 있는 [targets]를 다룰 수 없는 이유. 다룰 수 있으면 null이다. */
+    fun blockedReason(
+        memberId: Long,
+        targets: List<ActionTarget>,
+    ): String? = null
 }
 
 /** 이름이 같은 다른 사람으로 바뀐 것도 알 수 있게 회원 ID를 함께 견준다. */

@@ -50,14 +50,23 @@ interface CalendarService {
         eventId: Long,
     ): CalendarEventResDto?
 
-    /** 연동을 켰고 동의도 했는지. 둘 다여야 AI가 일정을 쓸 수 있다. */
+    /** 연동을 켰고 동의도 했는지. AI가 일정을 쓸 수 있는지는 [canUseForAi]로 본다. */
     fun isIntegrated(memberId: Long): Boolean
+
+    /**
+     * [source]의 일정을 AI(채팅·통화·말로 바꾸기·브리핑·깨워줄지 묻는 제안)에 쓸 수 있는지.
+     * 연동과 동의가 모두 있으면 모두 쓴다. 없으면 [AiManualEventsProperties]를 켰을 때 직접 적은 일정만 쓴다.
+     */
+    fun canUseForAi(
+        memberId: Long,
+        source: CalendarEventSource,
+    ): Boolean
 
     /** 오늘 걸친 일정을 돌려준다. 휴대폰 일정은 연동·동의가 모두 있을 때만 넣는다. 날씨는 지역 설정만 있으면 항상 돌려준다. */
     fun getToday(memberId: Long): TodayResDto
 
-    /** 날씨 제공자를 부르지 않고 AI에 보낼 수 있는 오늘 일정만 돌려준다. 연동이나 동의가 없으면 직접 적은 일정도 빼고 빈 목록이다. */
-    fun getTodayEvents(memberId: Long): List<CalendarEventResDto>
+    /** 날씨 제공자를 부르지 않고 오늘 일정 중 [canUseForAi]인 것만 돌려준다. 쓸 수 있는 출처가 없으면 null이다. */
+    fun getTodayEvents(memberId: Long): List<CalendarEventResDto>?
 
     /** 두 시각 사이에 시작하는 일정의 시작 시각만 돌려준다. 제목은 읽지 않는다. 연동이나 동의가 없으면 null이다. */
     fun findEventStartTimes(
@@ -85,13 +94,13 @@ interface CalendarService {
     /** 날씨 설정(regionCode)에 사용할 수 있는 지원 지역 목록을 돌려준다. */
     fun listWeatherRegions(): List<WeatherRegionResDto>
 
-    /** 오늘에 걸친 일정부터 오늘을 포함해 [days]일 안에 시작하는 일정까지 이른 순으로 최대 50개 돌려준다. 연동이나 동의가 없으면 빈 목록이다. */
+    /** 오늘에 걸친 일정부터 오늘을 포함해 [days]일 안에 시작하는 일정까지 이른 순으로 최대 50개, [canUseForAi]인 것만 돌려준다. */
     fun getUpcomingEvents(
         memberId: Long,
         days: Long,
     ): UpcomingEventsResDto
 
-    /** 두 시각 사이에 시작하는 일정을 이른 순으로 모두 돌려준다. 연동이나 동의가 없으면 조회하지 않고 null이다. */
+    /** 두 시각 사이에 시작하는 일정을 이른 순으로 [canUseForAi]인 것만 돌려준다. 쓸 수 있는 출처가 없으면 조회하지 않고 null이다. */
     fun findEvents(
         memberId: Long,
         from: Instant,

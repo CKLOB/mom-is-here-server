@@ -1,7 +1,7 @@
 package com.cklob.momishere.domain.ai.persona
 
 import com.cklob.momishere.domain.ai.call.CallPersona
-import com.cklob.momishere.domain.ai.call.callPersonaFor
+import com.cklob.momishere.domain.ai.call.relationGroupFor
 import com.cklob.momishere.domain.ai.voice.DefaultVoiceProperties
 import com.cklob.momishere.domain.auth.MemberWithdrawnEvent
 import com.cklob.momishere.global.exception.ExpectedException
@@ -159,14 +159,20 @@ class AiPersonaServiceImpl(
         return defaultVoices.find(key)?.key ?: throw ExpectedException("고를 수 없는 목소리입니다. 목록에서 다시 골라 주세요.", HttpStatus.BAD_REQUEST)
     }
 
-    /** 엄마를 아빠로 바꿨는데 엄마 목소리가 남지 않게 한다. 같은 쪽 관계로 바꾸면 고른 목소리를 유지한다. */
+    /**
+     * 엄마를 아빠로(또는 할머니를 손주 쪽 형오빠로) 바꿨는데 안 어울리는 목소리가 남지 않게 한다.
+     * 같은 관계로 바꾸거나, 고른 목소리가 그 관계로 나눠 둔 목소리거나, 관계로 나누지 않은 목소리인데
+     * persona(엄마·아빠)가 맞으면 유지한다.
+     */
     private fun suitsNewRelation(
         voiceKey: String,
         oldLabel: String,
         newLabel: String,
     ): Boolean {
-        val group = callPersonaFor(newLabel, CallPersona.MOM)
-        return group == callPersonaFor(oldLabel, CallPersona.MOM) || defaultVoices.find(voiceKey)?.persona == group
+        val group = relationGroupFor(newLabel, CallPersona.MOM)
+        if (group == relationGroupFor(oldLabel, CallPersona.MOM)) return true
+        val option = defaultVoices.find(voiceKey) ?: return false
+        return option.relation == group || (option.relation == null && option.persona == group.persona)
     }
 
     // 다른 사용자의 페르소나는 존재 여부를 드러내지 않도록 404로 응답한다.

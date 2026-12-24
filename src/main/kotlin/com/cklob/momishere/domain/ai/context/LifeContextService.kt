@@ -59,7 +59,7 @@ class LifeContextService(
         return LifeContext(
             calendarConnected = calendar?.calendarIntegrated,
             events =
-                calendar?.takeIf { it.calendarIntegrated }?.let { upcoming ->
+                calendar?.takeIf { it.calendarIntegrated != false }?.let { upcoming ->
                     toLifeEvents(upcoming.events.filter { it.completedAt == null })
                 },
             tasks = routines?.let { toLifeTasks(it, now) },
@@ -150,7 +150,7 @@ class LifeContextService(
     }
 
     /**
-     * 캘린더 화면처럼 앞뒤 1년에서 찾는다. 더 먼 날짜를 물었으면 그날까지 넓힌다. 캘린더 연동이나 동의가 없으면 null이다.
+     * 캘린더 화면처럼 앞뒤 1년에서 찾는다. 더 먼 날짜를 물었으면 그날까지 넓힌다. AI에 쓸 수 있는 일정이 없는 회원이면 null이다.
      * AI에는 완료했다고 알릴 값이 없다. 오늘부터의 일정 중 완료한 것은 남은 일로 말하지 않게 빼고, 지난 일정은 기록이라 남긴다.
      */
     private fun findEvents(

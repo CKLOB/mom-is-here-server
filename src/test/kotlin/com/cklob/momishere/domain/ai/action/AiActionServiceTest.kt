@@ -306,14 +306,107 @@ class AiActionServiceTest {
         assertEquals(before, snapshot())
     }
 
+    // 말로 바꾸는 반복 요일 (#323)
+
+    private fun toWeekdays(
+        vararg weekdays: String,
+        title: String = "분리수거",
+        newTitle: String? = null,
+        newTime: String? = null,
+        repeatDays: Int? = null,
+    ) = ActionCommand(
+        "UPDATE_TASK",
+        title,
+        newTitle = newTitle,
+        newTime = newTime,
+        repeatDays = repeatDays,
+        weekdays = weekdays.toList(),
+    )
+
     @Test
-    fun `할 일의 요일은 말로 바꾸지 못한다고 알리고 함께 말한 값도 바꾸지 않는다`() {
+    fun `반복 요일을 바꾸면 시각과 장소는 그대로고 새 요일과 다음 예정일을 알리고 되돌린다`() {
+        sayOne(recycling())
+        val before = routines.items.single()
+
+        val result = sayOne(toWeekdays("SATURDAY", "WEDNESDAY"))
+
+        assertEquals("'분리수거' 할 일을 고쳤어요. 바뀐 값: 매주 수요일, 토요일 반복, 다음 예정일 12월 23일", result.text)
+        assertEquals(
+            before.copy(weekdays = listOf(DayOfWeek.WEDNESDAY, DayOfWeek.SATURDAY), nextDueAt = at("2026-12-23", "20:00")),
+            routines.items.single(),
+        )
+        assertEquals(ActionStatus.DONE, service.undo(ME, requireNotNull(result.actionId)).status)
+        assertEquals(before, routines.items.single())
+    }
+
+    @Test
+    fun `며칠마다 하던 일과 한 번만 할 일은 요일 반복이 되고 되돌리면 전의 반복이다`() {
+        routines.add("빨래", due = "2026-12-28")
+        routines.items[0] = routines.items[0].copy(repeatTime = LocalTime.of(20, 0), location = "지하 세탁실")
+        routines.addOneTime("세탁소 들르기", due = "2026-12-24")
+        val before = snapshot()
+
+        listOf("빨래" to "20:00", "세탁소 들르기" to "18:00").forEach { (title, time) ->
+            val result = sayOne(toWeekdays("SATURDAY", title = title))
+
+            assertEquals("'$title' 할 일을 고쳤어요. 바뀐 값: 매주 토요일 반복, 다음 예정일 12월 26일", result.text)
+            val changed = routines.items.single { it.name == title }
+            assertEquals(listOf(DayOfWeek.SATURDAY) to null, changed.weekdays to changed.cycleDays)
+            assertEquals(at("2026-12-26", time) to false, changed.nextDueAt to changed.oneTime)
+
+            assertEquals(ActionStatus.DONE, service.undo(ME, requireNotNull(result.actionId)).status)
+            assertEquals(before, snapshot())
+        }
+    }
+
+    @Test
+    fun `요일과 함께 말한 시각과 이름도 바꾸고 한 번만 할 일도 요일을 말하면 시각을 정한다`() {
+        sayOne(recycling())
+        routines.addOneTime("세탁소 들르기", due = "2026-12-24")
+        val before = snapshot()
+
+        val changed = sayOne(toWeekdays("FRIDAY", newTitle = "재활용", newTime = "21:30"))
+        val repeated = sayOne(toWeekdays("FRIDAY", title = "세탁소", newTime = "10:00"))
+
+        assertEquals("'분리수거' 할 일을 고쳤어요. 바뀐 값: 이름 '재활용', 매주 금요일 반복, 반복 시각 21:30, 다음 예정일 12월 25일", changed.text)
+        assertEquals(ActionStatus.DONE, repeated.status)
+        assertEquals(listOf(at("2026-12-25", "21:30"), at("2026-12-25", "10:00")), routines.items.map { it.nextDueAt })
+        assertEquals(listOf("1층 수거장", null), routines.items.map { it.location })
+
+        listOf(repeated, changed).forEach { assertEquals(ActionStatus.DONE, service.undo(ME, requireNotNull(it.actionId)).status) }
+        assertEquals(before, snapshot())
+    }
+
+    @Test
+    fun `바꿀 요일이 틀리거나 며칠마다와 함께 오면 INVALID이고 함께 말한 값도 바꾸지 않는다`() {
         sayOne(recycling())
         val before = snapshot()
 
-        val result = sayOne(ActionCommand("UPDATE_TASK", title = "분리수거", newTime = "21:00", weekdays = listOf("FRIDAY")))
+        listOf(
+            toWeekdays("FRIDAY", "FUNDAY", newTitle = "재활용"),
+            toWeekdays("금요일", newTime = "21:00"),
+            toWeekdays("FRIDAY", newTime = "21:00:30"),
+            toWeekdays("FRIDAY", repeatDays = 7),
+            toWeekdays(),
+        ).forEach { assertEquals(ActionStatus.INVALID, sayOne(it).status, it.toString()) }
 
-        assertEquals(ActionStatus.NOT_ALLOWED, result.status)
+        assertEquals(before, snapshot())
+    }
+
+    @Test
+    fun `다른 회원은 요일을 바꾸거나 되돌리지 못하고 캘린더 동의가 없어도 내 요일은 바꾸고 되돌린다`() {
+        sayOne(recycling())
+        val before = snapshot()
+        calendar.integrated = false
+
+        assertEquals(ActionStatus.NOT_FOUND, say(toWeekdays("FRIDAY"), memberId = OTHER).single().status)
+        assertEquals(before, snapshot())
+
+        val changed = requireNotNull(sayOne(toWeekdays("FRIDAY")).actionId)
+        val after = snapshot()
+        assertEquals(HttpStatus.NOT_FOUND, assertFailsWith<ExpectedException> { service.undo(OTHER, changed) }.status)
+        assertEquals(after, snapshot())
+        assertEquals(ActionStatus.DONE, service.undo(ME, changed).status)
         assertEquals(before, snapshot())
     }
 
@@ -1133,6 +1226,53 @@ class AiActionServiceTest {
         assertEquals("16:00", calendar.events.single().startTime())
     }
 
+    @Test
+    fun `직접 적은 일정을 AI에 쓰면 연동하지 않아도 말로 찾아 고치고 완료하고 지우고 되돌린다`() {
+        calendar.integrated = false
+        calendar.manualEvents = true
+        calendar.add("치과", "2026-12-23", "08:00")
+        val before = snapshot()
+
+        assertEquals(ActionStatus.DONE, sayOne(ActionCommand("UPDATE_EVENT", title = "치과", newTime = "16:00")).status)
+        assertEquals("16:00", calendar.events.single().startTime())
+        assertEquals(ActionStatus.DONE, sayOne(ActionCommand("UNDO")).status)
+        assertEquals("UPDATE_EVENT", sayOne(ActionCommand("POSTPONE_TASK", title = "치과", newDate = "2026-12-26")).kind)
+        assertEquals(ActionStatus.DONE, sayOne(ActionCommand("UNDO")).status)
+        assertEquals(ActionStatus.DONE, sayOne(ActionCommand("COMPLETE_TASK", title = "치과")).status)
+        assertNotNull(calendar.events.single().completedAt)
+        assertEquals(ActionStatus.DONE, sayOne(ActionCommand("UNDO")).status)
+        assertEquals(before, snapshot())
+
+        val delete = ActionCommand("DELETE_EVENT", title = "치과")
+        assertEquals(ActionStatus.NOT_FOUND, say(delete, memberId = OTHER).single().status)
+        assertEquals(ActionStatus.NEEDS_CONFIRM, sayOne(delete).status)
+        assertEquals(ActionStatus.DONE, sayOne(ActionCommand("CONFIRM")).status)
+        assertTrue(calendar.events.isEmpty())
+    }
+
+    @Test
+    fun `직접 적은 일정을 AI에 써도 휴대폰 일정은 연동 없이 찾지 못하고 동의를 철회하면 되돌리지도 못한다`() {
+        calendar.manualEvents = true
+        calendar.add("회의", "2026-12-23", "08:00", externalId = "ios-1")
+        // V67 전에 저장해 출처를 모르는 일정은 externalId 없이 DEVICE다.
+        calendar.add("옛 약속", "2026-12-23", "08:30")
+        calendar.events[1] = calendar.events[1].copy(source = CalendarEventSource.DEVICE)
+        val done = requireNotNull(sayOne(ActionCommand("COMPLETE_TASK", title = "회의")).actionId)
+        val asked = requireNotNull(sayOne(ActionCommand("DELETE_EVENT", title = "옛 약속")).actionId)
+        calendar.integrated = false
+        val before = snapshot()
+
+        listOf(service.undo(ME, done), service.confirm(ME, asked)).forEach {
+            assertEquals(ActionStatus.NOT_ALLOWED, it.status)
+            assertFalse("회의" in it.text || "옛 약속" in it.text)
+        }
+        listOf("회의", "옛 약속").forEach {
+            assertEquals(ActionStatus.NOT_FOUND, sayOne(ActionCommand("UPDATE_EVENT", title = it, newTime = "16:00")).status)
+            assertEquals(ActionStatus.NOT_FOUND, sayOne(ActionCommand("DELETE_EVENT", title = it)).status)
+        }
+        assertEquals(before, snapshot())
+    }
+
     // 중복, 켜고 끄기, 그 밖
 
     @Test
@@ -1325,6 +1465,7 @@ private class FakeCalendar(
 ) : CalendarService by base {
     val events = mutableListOf<CalendarEventResDto>()
     var integrated = true
+    var manualEvents = false
 
     fun add(
         title: String,
@@ -1342,6 +1483,11 @@ private class FakeCalendar(
 
     override fun isIntegrated(memberId: Long) = integrated
 
+    override fun canUseForAi(
+        memberId: Long,
+        source: CalendarEventSource,
+    ) = integrated || (manualEvents && source == CalendarEventSource.MANUAL)
+
     override fun findEvent(
         memberId: Long,
         eventId: Long,
@@ -1351,7 +1497,9 @@ private class FakeCalendar(
         memberId: Long,
         from: Instant,
         toExclusive: Instant,
-    ) = events.filter { memberId == ME && it.startAt >= from && it.startAt < toExclusive }.takeIf { integrated }
+    ) = events
+        .filter { memberId == ME && it.startAt >= from && it.startAt < toExclusive && canUseForAi(memberId, it.source) }
+        .takeIf { integrated || manualEvents }
 
     override fun addEvent(
         memberId: Long,
@@ -1513,6 +1661,10 @@ private class FakeRoutines(
     ) = change(routineId) {
         val named = it.copy(name = reqDto.name ?: it.name)
         val renamed = if (detail == null) named else named.copy(repeatTime = detail.time, location = detail.location).atTime(detail.time)
+        reqDto.weekdays?.let { weekdays ->
+            val due = nextWeekdayDueAt(weekdays, START.atZone(KST).toLocalDate(), KST, renamed.repeatTime ?: LocalTime.of(18, 0))
+            return@change renamed.copy(cycleDays = null, oneTime = false, weekdays = weekdays.sorted(), nextDueAt = due)
+        }
         val days = reqDto.cycleDays ?: return@change renamed
         val last = it.lastCompletedAt ?: START
         renamed.copy(cycleDays = days, oneTime = false, lastCompletedAt = last, nextDueAt = last.plus(days.toLong(), ChronoUnit.DAYS))

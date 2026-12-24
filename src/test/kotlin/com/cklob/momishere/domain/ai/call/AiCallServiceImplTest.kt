@@ -456,6 +456,57 @@ class AiCallServiceImplTest {
     }
 
     @Test
+    fun `목소리를 안 골랐어도 그 관계로 나눠 둔 첫 번째 기본 목소리로 말한다`() {
+        val withGrandpa =
+            AiCallServiceImpl(
+                aiCallRepository = aiCallRepository,
+                aiStyleService = aiStyleService,
+                routineService = routineService,
+                cloneService = cloneService,
+                aiPersonaService = aiPersonaService,
+                connectService = connectService,
+                voiceCloneService = voiceCloneService,
+                checkInCallService = checkInCallService,
+                memberService = memberService,
+                chatService = chatService,
+                lifeContextService = lifeContextService,
+                callMemoService = callMemoService,
+                memoryService = memoryService,
+                wakeUpProposalService = wakeUpProposalService,
+                webSearchService = webSearchService,
+                callTicketIssuer = callTicketIssuer,
+                properties = properties,
+                actionProperties = AiActionProperties(),
+                recordsProperties = AiRecordsProperties(),
+                transactionTemplate = transactionTemplate,
+                defaultVoices =
+                    DefaultVoiceProperties(
+                        listOf(
+                            DefaultVoiceOption(key = "mom-warm", persona = CallPersona.MOM, name = "포근한 목소리", voiceId = "MomWarm1"),
+                            DefaultVoiceOption(
+                                key = "grandpa-steady",
+                                persona = CallPersona.DAD,
+                                relation = RelationGroup.GRANDPA,
+                                name = "점잖은 할아버지 목소리",
+                                voiceId = "GrandpaSteady1",
+                            ),
+                        ),
+                    ),
+            )
+        givenBasicCall()
+        given(aiPersonaService.findOwnedForPrompt(AiPersonaIdReqDto(1L, 3L))).willReturn(
+            AiPersonaPromptData(name = "우리 할아버지", relationLabel = "할아버지", traits = null, tonePreset = null, voiceKey = null),
+        )
+
+        val res = withGrandpa.start(StartAiCallReqDto(memberId = 1L, persona = CallPersona.MOM, personaId = 3L))
+
+        assertEquals("GrandpaSteady1", claims(res).path("voiceId").asText())
+        assertEquals("default", claims(res).path("voiceSource").asText())
+        assertEquals(VoiceSource.DEFAULT, res.voiceSource)
+        assertEquals("dad", claims(res).path("persona").asText())
+    }
+
+    @Test
     fun `알람의 목소리도 통화처럼 등록한 음색, 고른 기본 목소리, 기본 음성 순서로 고른다`() {
         givenPersonaVoice("mom-warm")
         given(voiceCloneService.findCallVoiceId(1L, 20L)).willReturn("ParentVoice1", null)

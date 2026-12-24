@@ -2,6 +2,7 @@ package com.cklob.momishere.domain.ai.persona
 
 import com.cklob.momishere.domain.ai.AiStyle
 import com.cklob.momishere.domain.ai.call.CallPersona
+import com.cklob.momishere.domain.ai.call.RelationGroup
 import com.cklob.momishere.domain.ai.voice.DefaultVoiceOption
 import com.cklob.momishere.domain.ai.voice.DefaultVoiceProperties
 import com.cklob.momishere.domain.auth.MemberWithdrawnEvent
@@ -264,6 +265,42 @@ class AiPersonaServiceImplTest {
         givenSavedPersona(voiceKey = "removed-voice")
 
         assertNull(service.get(AiPersonaIdReqDto(1L, 5L)).voiceKey)
+    }
+
+    @Test
+    fun `할아버지에서 형오빠로 바꾸면 할아버지로 나눠 둔 목소리는 지운다`() {
+        val voicesWithGrandpa =
+            DefaultVoiceProperties(
+                listOf(
+                    DefaultVoiceOption(key = "dad-calm", persona = CallPersona.DAD, name = "차분한 목소리", voiceId = "DadCalm1"),
+                    DefaultVoiceOption(
+                        key = "grandpa-steady",
+                        persona = CallPersona.DAD,
+                        relation = RelationGroup.GRANDPA,
+                        name = "점잖은 할아버지 목소리",
+                        voiceId = "GrandpaSteady1",
+                    ),
+                ),
+            )
+        val serviceWithGrandpa = AiPersonaServiceImpl(personaRepository, photoRepository, voicesWithGrandpa)
+        val persona = AiPersona(memberId = 1L, name = "할아버지", relationLabel = "할아버지", voiceKey = "grandpa-steady", id = 5L)
+        given(personaRepository.findByIdAndMemberId(5L, 1L)).willReturn(persona)
+        given(personaRepository.save(persona)).willReturn(persona)
+
+        // 형오빠는 아빠 쪽(DAD)이지만 할아버지로만 나눠 둔 목소리는 안 어울려 지운다
+        assertNull(serviceWithGrandpa.update(UpdateAiPersonaReqDto(1L, 5L, relationLabel = "형")).voiceKey)
+        // 할아버지로 다시 돌아가면 나눠 둔 목소리를 다시 쓸 수 있다
+        persona.voiceKey = "grandpa-steady"
+        assertEquals(
+            "grandpa-steady",
+            serviceWithGrandpa.update(UpdateAiPersonaReqDto(1L, 5L, relationLabel = "할아버지")).voiceKey,
+        )
+        // 할아버지로 안 나눈 일반 아빠 목소리는 형오빠로 바꿔도 유지한다
+        persona.voiceKey = "dad-calm"
+        assertEquals(
+            "dad-calm",
+            serviceWithGrandpa.update(UpdateAiPersonaReqDto(1L, 5L, relationLabel = "형")).voiceKey,
+        )
     }
 
     private fun givenSavedPersona(voiceKey: String?): AiPersona {

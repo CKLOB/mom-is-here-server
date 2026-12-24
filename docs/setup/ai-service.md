@@ -16,6 +16,7 @@
 | `AI_CALL_MEMO_ENABLED` | `true`면 통화 요약과 정한 일을 90일 저장한다 (ADR 0023) | false |          |
 | `AI_MEMORY_ENABLED` | `true`면 동의한 회원이 말한 생활 사실을 기억한다 (ADR 0025) | false |          |
 | `AI_RECORDS_ENABLED` | `true`면 노하우, 고정 지출, 질문, 소식 같은 앱의 기록을 말로 물을 수 있다 (ADR 0028) | false |          |
+| `AI_MANUAL_EVENTS_ENABLED` | `true`면 캘린더를 연동하지 않은 회원의 직접 적은 일정도 채팅, 통화, 브리핑에 쓴다 (ADR 0034) | false |          |
 | `AI_WEB_SEARCH_ENABLED` | `true`면 채팅과 통화에서 웹을 찾아 답한다 (ADR 0033) | false |          |
 | `AI_WEB_SEARCH_DAILY_LIMIT` | 회원 한 명이 하루에 찾는 횟수. 한국 시각 자정에 새로 센다. 통화 하나는 3번으로 센다 | 20 |          |
 | `AI_ACTIONS_ENABLED` | `true`면 말로 시킨 일정·할 일·장보기 변경을 실행한다 (ADR 0027) | false |          |
@@ -29,24 +30,26 @@
 
 ### 통화에서 고를 목소리를 더할 때
 
-설정이 없으면 목록이 비어 있고 통화는 지금처럼 `CALL_MOM_VOICE_ID`·`CALL_DAD_VOICE_ID`로 말한다 (#230).
+설정이 없으면 목록이 비어 있고 통화는 지금처럼 `CALL_MOM_VOICE_ID`·`CALL_DAD_VOICE_ID`로 말한다 (#230, #303).
 
 - [ ] 티켓 `voiceSource`를 읽는 AI 서비스를 먼저 배포한다. 옛 AI 서비스는 고른 기본 목소리에도 "합성 음성" 안내를 한다.
-- [ ] 엄마 쪽과 아빠 쪽에 어울리는 한국어 음성을 2~3개씩 듣고 고른다. 운영 ElevenLabs 계정에서 쓸 수 있는 음성이어야 한다.
+- [ ] 엄마·아빠뿐 아니라 형오빠·누나언니·할머니·할아버지에 어울리는 한국어 음성을 듣고 고른다. 운영 ElevenLabs 계정에서 쓸 수 있는 음성이어야 한다. `eleven_flash_v2_5`로 한국어 합성이 되는지, 통지 기간(notice_period)·요금 배율(rate)을 `GET /v1/shared-voices`로 미리 확인한다.
 - [ ] 회원이 등록한 음색은 넣지 않는다. 넣으면 서버가 그 음성을 쓰지 않고 오류 로그를 남긴다.
 - [ ] 미리 듣기 파일(한국어 한두 문장, mp3)을 https로 열리는 곳에 올린다. 공급자가 주는 미리 듣기 주소를 써도 된다. 비워 두면 앱에 주소가 `null`로 간다.
-- [ ] 목소리 하나마다 `.env`에 아래 값을 넣는다. 번호는 0부터 빠짐없이 이어서 쓴다.
+- [ ] 목소리 하나마다 `.env`에 아래 값을 넣는다. 번호는 0부터 빠짐없이 이어서 쓴다. `RELATION`은 선택이다.
 
 | 변수 | 값 |
 | --- | --- |
 | `AI_VOICE_OPTIONS_0_KEY` | 소문자·숫자·`-` 40자 이하 (예: `mom-warm`). 회원이 고른 값으로 저장되므로 쓰기 시작한 뒤에는 바꾸지 않는다 |
 | `AI_VOICE_OPTIONS_0_PERSONA` | `MOM` 또는 `DAD` |
+| `AI_VOICE_OPTIONS_0_RELATION` | 선택. `MOM`·`DAD`·`OLDER_BROTHER`·`OLDER_SISTER`·`GRANDMA`·`GRANDPA` 중 하나. `PERSONA`와 같은 쪽이어야 한다(`OLDER_BROTHER`·`GRANDPA`는 `DAD`, `OLDER_SISTER`·`GRANDMA`는 `MOM`). 비우면 형오빠·누나언니·할머니·할아버지로 나누지 않고 지금처럼 `PERSONA`로만 고른다 |
 | `AI_VOICE_OPTIONS_0_NAME` | 앱에 보여 줄 이름 |
 | `AI_VOICE_OPTIONS_0_VOICEID` | ElevenLabs 음성 ID |
 | `AI_VOICE_OPTIONS_0_PREVIEWURL` | 미리 듣기 주소 (`https://`) |
 
-- [ ] 값이 빠졌거나 형식이 틀렸거나 `KEY`가 겹치면 서버가 시작하지 않는다. 시작 로그를 확인한다.
+- [ ] 값이 빠졌거나 형식이 틀렸거나 `KEY`가 겹치거나 `RELATION`이 `PERSONA`와 안 맞으면 서버가 시작하지 않는다. 시작 로그를 확인한다.
 - [ ] 목소리를 빼면 그 목소리를 고른 회원은 기본 음성으로 통화한다. 저장한 값은 지우지 않아 다시 넣으면 돌아온다.
+- [ ] `GET /v1/ai-voice/defaults`는 `relationLabel`에 맞는 `RELATION`을 가진 목소리를 먼저 주고, 그렇게 나눠 둔 목소리가 없으면 지금처럼 `PERSONA`로만 거른다.
 
 ### 통화 요약 저장을 켜기 전에
 
@@ -72,6 +75,11 @@
 - [ ] 개인정보처리방침, 앱의 안내, 스토어의 데이터 수집 항목에 AI로 보내는 기록을 적는다. 항목은 [명세 4절](../spec/ai-conversation-list.md#앱의-기록-물어보기)의 표에 있다. 다른 회원이 쓴 글(저장한 노하우, 답변, 질문, 소식)도 나간다는 것을 적는다.
 - [ ] 밖에서 `POST /internal/ai-calls/1/lookup`을 부르면 404인지 확인한다.
 - [ ] `AI_RECORDS_ENABLED=true`로 바꾸고 서버를 다시 띄운다.
+
+### 연동하지 않은 회원의 직접 적은 일정을 켜기 전에
+
+- [ ] 개인정보처리방침, 앱의 안내, 스토어의 데이터 수집 항목에서 "캘린더 연동에 동의한 경우만" 일정을 보낸다는 말을 고친다. 연동과 동의가 없어도 앱에 직접 적은 일정의 제목과 시각이 AI로 간다.
+- [ ] `AI_MANUAL_EVENTS_ENABLED=true`로 바꾸고 서버를 다시 띄운다. AI 서비스는 바꿀 것이 없다.
 
 ### 웹에서 찾아 답하기를 켜기 전에
 
