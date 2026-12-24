@@ -33,6 +33,7 @@ import com.cklob.momishere.domain.connect.RelationType
 import com.cklob.momishere.domain.routine.RoutineService
 import com.cklob.momishere.global.ai.AiServiceProperties
 import com.cklob.momishere.global.ai.CallTicketIssuer
+import com.cklob.momishere.global.ai.CallVoice
 import com.cklob.momishere.global.ai.client.infrastructure.Serializer
 import com.cklob.momishere.global.ai.client.models.ChatTurn
 import com.cklob.momishere.global.ai.client.models.LifeContext
@@ -433,6 +434,20 @@ class AiCallServiceImplTest {
         val res = service.start(StartAiCallReqDto(memberId = 1L, persona = CallPersona.MOM, personaId = 3L))
 
         assertFalse(claims(res).has("voiceId"))
+    }
+
+    @Test
+    fun `알람의 목소리도 통화처럼 등록한 음색, 고른 기본 목소리, 기본 음성 순서로 고른다`() {
+        givenPersonaVoice("mom-warm")
+        given(voiceCloneService.findCallVoiceId(1L, 20L)).willReturn("ParentVoice1", null)
+
+        assertEquals(CallVoice("ParentVoice1", VoiceSource.CLONED), service.findVoice(1L, voiceOwnerId = 20L, personaId = 3L))
+        // 부모가 동의를 철회했다.
+        assertEquals(CallVoice("MomWarm1", VoiceSource.DEFAULT), service.findVoice(1L, voiceOwnerId = 20L, personaId = 3L))
+        assertNull(service.findVoice(1L, voiceOwnerId = null, personaId = null))
+
+        given(voiceCloneService.isRegisteredVoice("MomWarm1")).willReturn(true)
+        assertNull(service.findVoice(1L, voiceOwnerId = null, personaId = 3L))
     }
 
     private fun givenPersonaVoice(voiceKey: String?) {

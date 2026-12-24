@@ -178,6 +178,19 @@ class AiCallServiceImpl(
         )
     }
 
+    // ponytail: startCall의 고르는 순서와 같다. #303이 그쪽 순서를 고치고 있어 합치지 않았다. #303이 들어오면 startCall도 이것을 부르게 한다.
+    override fun findVoice(
+        memberId: Long,
+        voiceOwnerId: Long?,
+        personaId: Long?,
+    ): CallVoice? {
+        val customPersona = personaId?.let { aiPersonaService.findOwnedForPrompt(AiPersonaIdReqDto(memberId, it)) }
+        return voiceOwnerId
+            ?.let { voiceCloneService.findCallVoiceId(memberId, it) }
+            ?.let { CallVoice(it, VoiceSource.CLONED) }
+            ?: customPersona?.voiceKey?.let(::findDefaultVoice)
+    }
+
     // 설정에 회원이 등록한 음색이 섞이면 합성 음성 안내 없이 그 목소리로 말하게 된다. 그 음성은 쓰지 않는다.
     private fun findDefaultVoice(key: String): CallVoice? {
         val option = defaultVoices.find(key) ?: return null
