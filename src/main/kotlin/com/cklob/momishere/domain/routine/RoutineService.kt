@@ -88,7 +88,7 @@ interface RoutineService {
         changedAt: Instant,
     ): RoutineResDto
 
-    /** 이름과 반복을 [before]의 값으로 되돌린다. 마지막 완료와 예정일도 되돌린다. */
+    /** 이름, 반복, 시각을 [before]의 값으로 되돌린다. 장소는 바꾸지 않는다. 마지막 완료와 예정일도 되돌린다. */
     fun restoreRepeat(
         memberId: Long,
         before: RoutineResDto,

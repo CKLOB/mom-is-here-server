@@ -179,6 +179,7 @@ class DeviceActionTest {
         assertTrue(results[2].text.endsWith("시각을 알려 주세요."))
         assertEquals(ActionStatus.WAITING_DEVICE, sayOne(ALARM_7.copy(date = "2027-01-22")).status)
         assertEquals(ActionStatus.NOT_ALLOWED, sayOne(ALARM_7.copy(repeatDays = 1)).status)
+        assertEquals(ActionStatus.NOT_ALLOWED, sayOne(ALARM_7.copy(weekdays = listOf("TUESDAY"))).status)
     }
 
     @Test

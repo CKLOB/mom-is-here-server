@@ -67,7 +67,9 @@ private fun toAlarm(
     now: Instant,
 ): DeviceCommand {
     val parsed = ParsedCommand(command)
-    if (parsed.repeatDays != null) throw ActionStop(ActionStatus.NOT_ALLOWED, "반복해서 울리는 알람은 아직 맞출 수 없어요. 한 번만 울리는 알람을 말해 주세요.")
+    if (parsed.repeatDays != null || parsed.weekdays != null) {
+        throw ActionStop(ActionStatus.NOT_ALLOWED, "반복해서 울리는 알람은 아직 맞출 수 없어요. 한 번만 울리는 알람을 말해 주세요.")
+    }
     val time = parsed.time?.toMinute() ?: invalid("알람 시각을 알려 주세요.")
     requireClearTime(time, values)
     val today = now.toKstDate()

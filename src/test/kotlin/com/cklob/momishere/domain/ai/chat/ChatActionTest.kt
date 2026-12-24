@@ -291,6 +291,20 @@ class ChatActionTest {
     }
 
     @Test
+    fun `AI가 보낸 요일과 장소도 그대로 실행에 넘긴다`() {
+        planReply = 200 to
+            """{"commands":[{"kind":"ADD_TASK","title":"분리수거","weekdays":["TUESDAY","THURSDAY"],"time":"20:00","location":"1층"}]}"""
+
+        say("매주 화요일 목요일 저녁 8시에 1층에서 분리수거 넣어줘")
+
+        val weekdays = listOf("TUESDAY", "THURSDAY")
+        assertEquals(
+            listOf(ActionCommand("ADD_TASK", title = "분리수거", time = "20:00", weekdays = weekdays, location = "1층")),
+            executed.single().commands,
+        )
+    }
+
+    @Test
     fun `시킨 일이 없으면 plan을 기다리는 동안 만든 생활 정보로 지금처럼 답한다`() {
         planReply = 200 to NO_COMMAND
         var builds = 0
