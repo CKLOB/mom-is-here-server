@@ -118,7 +118,7 @@ data class ActionCommand(
     val quantity: String? = null,
     @Schema(description = "ADD_TASK와 UPDATE_TASK에서 며칠마다 반복할지입니다. ADD_TASK에 없으면 한 번만 할 일입니다.", example = "7")
     val repeatDays: Int? = null,
-    @Schema(description = "ADD_TASK에서 매주 반복할 요일(DayOfWeek 이름)입니다. repeatDays와 함께 보내지 않습니다.", example = "[\"TUESDAY\", \"THURSDAY\"]")
+    @Schema(description = "ADD_TASK와 UPDATE_TASK에서 매주 반복할 요일 전체입니다. repeatDays와 함께 보내지 않습니다.", example = "[\"TUESDAY\", \"THURSDAY\"]")
     val weekdays: List<String>? = null,
     @Schema(description = "반복하는 ADD_TASK와 ADD_EVENT의 장소입니다. 100자 이하입니다.", example = "강남역")
     val location: String? = null,
