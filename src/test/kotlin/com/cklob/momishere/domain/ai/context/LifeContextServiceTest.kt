@@ -83,7 +83,9 @@ class LifeContextServiceTest {
     @Test
     fun `한국 날짜로 할 일을 급한 것부터 넣고 산 물건은 뺀다`() {
         val event = CalendarEventResDto(id = 1L, title = "치과\n예약", startAt = now, endAt = now.plusSeconds(3600))
-        given(calendarService.getUpcomingEvents(1L, UPCOMING_DAYS)).willReturn(UpcomingEventsResDto(true, listOf(event)))
+        given(calendarService.getUpcomingEvents(1L, UPCOMING_DAYS)).willReturn(
+            UpcomingEventsResDto(true, listOf(event.copy(id = 2L, title = "은행", completedAt = now), event)),
+        )
         given(calendarService.getWeather(1L)).willReturn(WeatherForecast("11B10101", "흐림", 3.5))
         given(routineService.listRoutines(1L)).willReturn(
             listOf(
@@ -166,6 +168,20 @@ class LifeContextServiceTest {
         val done = service.build(1L, null, "욕실 청소 마지막으로 언제 했지?")
         assertEquals(LifeLookup(completions = listOf(LifeCompletion("욕실 청소", LocalDate.of(2026, 12, 1)))), done.lookup)
         assertTrue(LifeContext(lookup = LifeLookup(events = emptyList())).isPersonal())
+    }
+
+    @Test
+    fun `완료한 일정은 지난 기록을 물을 때만 찾고 오늘부터의 일정에는 넣지 않는다`() {
+        fun done(
+            id: Long,
+            startAt: String,
+        ) = Instant.parse(startAt).let { CalendarEventResDto(id, "치과", it, it, completedAt = now) }
+        given(calendarService.findEvents(1L, yearAgo, yearLater))
+            .willReturn(listOf(done(1L, "2026-12-01T05:00:00Z"), done(2L, "2026-12-23T05:00:00Z"), done(3L, "2027-01-15T05:00:00Z")))
+
+        val events = service.build(1L, null, "치과 언제 갔지?").lookup?.events
+
+        assertEquals(listOf("2026-12-01T14:00+09:00"), events?.map { it.start.toString() })
     }
 
     @Test

@@ -5,6 +5,7 @@ import io.swagger.v3.oas.annotations.media.Schema
 import jakarta.validation.constraints.Min
 import java.time.DayOfWeek
 import java.time.Instant
+import java.time.LocalTime
 import java.time.ZoneId
 
 data class RecordCompletionReqDto(
@@ -37,6 +38,9 @@ data class PatternResDto(
     /** 한 번만 할 일인지. 루틴 응답에서만 내려준다. */
     @get:JsonIgnore
     val oneTime: Boolean = false,
+    /** 회원이 정한 예정 시각. 앱에는 `/v1/schedules`로만 준다. */
+    @get:JsonIgnore
+    val repeatTime: LocalTime? = null,
 )
 
 data class CycleSuggestionResDto(
@@ -67,4 +71,5 @@ fun ActivityPattern.toResDto(
     recentCompletedAt = recentCompletedAt,
     postponement = postponements?.let { summarizePostponements(this, it, recentCompletedAt, now, zone) },
     oneTime = isOneTime(),
+    repeatTime = repeatTime,
 )

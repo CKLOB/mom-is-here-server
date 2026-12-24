@@ -20,6 +20,7 @@ import com.cklob.momishere.global.exception.ExpectedException
 import com.fasterxml.jackson.databind.ObjectMapper
 import org.springframework.http.HttpStatus
 import java.io.BufferedReader
+import java.net.URI
 import java.nio.charset.StandardCharsets
 import java.time.Instant
 import java.util.Base64
@@ -37,6 +38,10 @@ data class ChatDoneEvent(
     val askParent: AskParent?,
     /** 회원이 이번 질문에서 말한 오래가는 생활 사실. 부탁했을 때만 온다. */
     val memories: List<MemoryFact> = emptyList(),
+    /** 웹에서 찾은 글의 출처. 앱이 열어도 되는 주소만 있다. */
+    val web: List<ChatSource> = emptyList(),
+    /** AI가 웹에서 찾았는지. 찾았지만 쓸 출처가 없거나 실패해도 true다. 하루 횟수를 센다. */
+    val searched: Boolean = false,
 )
 
 fun parseChatDone(
@@ -50,6 +55,8 @@ fun parseChatDone(
         origin: String,
         type: Class<T>,
     ) = sources.filter { it.path("origin").asText() == origin }.map { objectMapper.treeToValue(it, type) }
+    // 웹 출처는 제목과 주소만 있다. origin은 없어도 된다.
+    val web = sources.filter { it.path("origin").asText(WEB_ORIGIN) == WEB_ORIGIN }
     return ChatDoneEvent(
         common = of("common", AiChatSource::class.java),
         family = of("family", AiFamilySource::class.java),
@@ -63,6 +70,37 @@ fun parseChatDone(
                 ?.let { objectMapper.treeToValue(it, AskParent::class.java) },
         // 모양이 달라도 답변은 살린다. 틀린 값은 저장할 때 버린다.
         memories = root.path("memories").map { MemoryFact(it.path("kind").asText(""), it.path("value").asText("")) },
+        web =
+            web
+                .mapNotNull {
+                    toWebSource(
+                        it.path("title").asText(""),
+                        it.path("url").asText(""),
+                    )
+                }.distinctBy { it.url }
+                .take(MAX_WEB_SOURCES),
+        searched = web.isNotEmpty() || root.path("searched").asBoolean(false),
+    )
+}
+
+private const val WEB_ORIGIN = "web"
+private const val MAX_WEB_SOURCES = 3
+private const val MAX_WEB_TITLE_LENGTH = 200
+private const val MAX_WEB_URL_LENGTH = 2000
+
+/** 앱이 그대로 여는 주소라 http(s)가 아니거나, 너무 길거나, 다른 사이트처럼 보이게 앞에 계정을 붙인 주소는 버린다. */
+private fun toWebSource(
+    title: String,
+    url: String,
+): ChatSource? {
+    val uri = url.takeIf { it.length <= MAX_WEB_URL_LENGTH }?.let { runCatching { URI(it) }.getOrNull() } ?: return null
+    val openable = uri.scheme?.lowercase() in setOf("http", "https") && uri.userInfo == null
+    val host = uri.host?.takeIf { openable } ?: return null
+    return ChatSource(
+        title = normalizeSingleLine(title, MAX_WEB_TITLE_LENGTH).ifEmpty { host },
+        name = "",
+        url = url,
+        origin = SourceOrigin.WEB,
     )
 }
 
@@ -118,6 +156,7 @@ fun buildChatRequest(
     lifeContext: LifeContext? = null,
     remember: Boolean = false,
     acted: ActionOutcome = ActionOutcome(),
+    canSearch: Boolean = false,
 ): ChatRequest =
     ChatRequest(
         message = question,
@@ -130,6 +169,7 @@ fun buildChatRequest(
         remember = true.takeIf { remember },
         actionResults = acted.results.map { it.toAiResult() }.ifEmpty { null },
         actionsTruncated = true.takeIf { acted.truncated },
+        canSearch = true.takeIf { canSearch },
     )
 
 /** 최신순 메시지를 오래된 순 대화 이력으로 바꾼다. 이력은 사용자 질문으로 시작해야 하므로 맨 앞의 AI 답변은 뺀다. */

@@ -1,6 +1,7 @@
 package com.cklob.momishere.domain.calendar
 
 import java.time.Instant
+import java.time.LocalDate
 
 interface CalendarService {
     fun getSetting(memberId: Long): CalendarSettingResDto
@@ -33,6 +34,16 @@ interface CalendarService {
         eventId: Long,
     )
 
+    /**
+     * 본인 일정을 [completedAt]에 완료하거나, null이면 완료를 취소한다. 이미 완료했으면 처음 시각을 지킨다.
+     * 휴대폰 일정도 된다. 다만 연동이나 동의가 없으면 목록에 없는 일정이라 404를 던진다.
+     */
+    fun changeCompletion(
+        memberId: Long,
+        eventId: Long,
+        completedAt: Instant?,
+    ): CalendarEventResDto
+
     /** 본인 일정 하나. 없거나 다른 회원의 일정이면 null이다. 연동과 동의는 보지 않는다. */
     fun findEvent(
         memberId: Long,
@@ -54,6 +65,16 @@ interface CalendarService {
         from: Instant,
         toExclusive: Instant,
     ): List<Instant>?
+
+    /**
+     * 회원 본인에게 보여 줄 일정 중 [from]부터 [toExclusive] 전까지 걸친 것. 먼저 시작해 이어지는 일정도 들어간다.
+     * 직접 적은 일정은 늘 넣고 휴대폰 일정은 연동과 동의가 있을 때만 넣는다. AI에는 쓰지 않는다.
+     */
+    fun findVisibleEvents(
+        memberId: Long,
+        from: LocalDate,
+        toExclusive: LocalDate,
+    ): List<CalendarEventResDto>
 
     /** 해당 월에 걸친 일정과 루틴 기반 집안일 예정일을 날짜별로 돌려준다. 조회 범위는 현재 월 기준 전후 12개월이다. */
     fun getMonth(

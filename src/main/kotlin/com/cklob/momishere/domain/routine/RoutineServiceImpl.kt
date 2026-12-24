@@ -19,15 +19,18 @@ class RoutineServiceImpl(
     override fun createRoutine(
         memberId: Long,
         reqDto: CreateRoutineReqDto,
+        detail: RepeatDetail?,
     ): RoutineResDto {
         if (listOfNotNull(reqDto.initialCycleDays, reqDto.weekdays, reqDto.dueOn).size != 1) {
             throw ExpectedException("initialCycleDays, weekdays, dueOn 중 하나만 보내야 합니다.", HttpStatus.BAD_REQUEST)
         }
         val routine =
             routineTaskRepository.save(
-                RoutineTask(memberId = memberId, name = reqDto.name, category = reqDto.category),
+                RoutineTask(memberId = memberId, name = reqDto.name, category = reqDto.category, location = detail?.location),
             )
         val activityKey = activityKeyFor(requireNotNull(routine.id))
+        // 첫 예정일이 이 시각을 따르도록 반복보다 먼저 정한다.
+        detail?.time?.let { patternService.setRepeatTime(memberId, activityKey, it) }
         val pattern =
             reqDto.dueOn?.let { patternService.setOnce(memberId, activityKey, it) }
                 ?: reqDto.weekdays?.let { patternService.setWeekdays(memberId, activityKey, it) }
@@ -73,6 +76,7 @@ class RoutineServiceImpl(
         memberId: Long,
         routineId: Long,
         reqDto: UpdateRoutineReqDto,
+        detail: RepeatDetail?,
     ): RoutineResDto {
         if (reqDto.cycleDays != null && reqDto.weekdays != null) {
             throw ExpectedException("cycleDays와 weekdays는 함께 보낼 수 없습니다.", HttpStatus.BAD_REQUEST)
@@ -81,6 +85,10 @@ class RoutineServiceImpl(
         val activityKey = activityKeyFor(routineId)
         val current = patternService.getPattern(memberId, activityKey)
         reqDto.name?.let { routine.name = it }
+        if (detail != null) {
+            routine.location = detail.location
+            if (detail.time != current.repeatTime) patternService.setRepeatTime(memberId, activityKey, detail.time)
+        }
         // 반복이 그대로면 미뤄 둔 예정일을 지키도록 다시 계산하지 않는다.
         reqDto.cycleDays?.takeIf { it != current.cycleDays }?.let { patternService.setUserCycle(memberId, activityKey, it) }
         reqDto.weekdays?.takeIf { it != current.weekdays.toSet() }?.let { patternService.setWeekdays(memberId, activityKey, it) }
@@ -168,7 +176,13 @@ class RoutineServiceImpl(
         // 만든 시각이 바뀌면 그전 완료를 '마지막으로 한 날'로 보고 분석에서 뺀다.
         val routine =
             routineTaskRepository.save(
-                RoutineTask(memberId = memberId, name = deleted.name, category = deleted.category, createdAt = deleted.createdAt),
+                RoutineTask(
+                    memberId = memberId,
+                    name = deleted.name,
+                    category = deleted.category,
+                    createdAt = deleted.createdAt,
+                    location = deleted.location,
+                ),
             )
         val pattern =
             patternService.restorePattern(
@@ -188,6 +202,7 @@ class RoutineServiceImpl(
             nextDueAt = nextDueAt,
             weekdays = weekdays,
             notificationEnabled = notificationEnabled,
+            repeatTime = repeatTime,
         )
 
     @Transactional
@@ -213,19 +228,33 @@ class RoutineServiceImpl(
         )
     }
 
+    override fun findCompletedRoutineIds(
+        memberId: Long,
+        from: Instant,
+        to: Instant,
+    ): Set<Long> = findCompletedRoutines(memberId, from, to).map { requireNotNull(it.id) }.toSet()
+
     override fun countCompletions(
         memberId: Long,
         from: Instant,
         to: Instant,
-    ): List<RoutineCount> {
-        val routines = routineTaskRepository.findAllByMemberId(memberId).associateBy { activityKeyFor(requireNotNull(it.id)) }
-        return patternService
-            .listCompletions(memberId, from, to)
-            .mapNotNull { done -> routines[done.activityKey]?.takeIf { it.isActualCompletion(done.completedAt) }?.name }
-            .groupingBy { it }
+    ): List<RoutineCount> =
+        findCompletedRoutines(memberId, from, to)
+            .groupingBy { it.name }
             .eachCount()
             .map { (name, count) -> RoutineCount(name, count) }
             .sortedByDescending { it.count }
+
+    /** 완료 한 번에 하나씩이라 여러 번 완료한 루틴은 여러 번 나온다. */
+    private fun findCompletedRoutines(
+        memberId: Long,
+        from: Instant,
+        to: Instant,
+    ): List<RoutineTask> {
+        val routines = routineTaskRepository.findAllByMemberId(memberId).associateBy { activityKeyFor(requireNotNull(it.id)) }
+        return patternService
+            .listCompletions(memberId, from, to)
+            .mapNotNull { done -> routines[done.activityKey]?.takeIf { it.isActualCompletion(done.completedAt) } }
     }
 
     /** 분리수거는 배출일이 정해진 일이라 주기를 늘리자고 하지 않는다. */

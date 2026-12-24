@@ -18,6 +18,7 @@ import com.cklob.momishere.domain.ai.persona.AiPersonaPromptData
 import com.cklob.momishere.domain.ai.persona.AiPersonaResDto
 import com.cklob.momishere.domain.ai.persona.AiPersonaService
 import com.cklob.momishere.domain.ai.wakeup.WakeUpProposalService
+import com.cklob.momishere.domain.ai.websearch.WebSearchService
 import com.cklob.momishere.domain.auth.MemberLanguage
 import com.cklob.momishere.domain.auth.MemberService
 import com.cklob.momishere.domain.connect.ConnectService
@@ -37,6 +38,7 @@ import com.cklob.momishere.global.ai.client.models.LifeRecipe
 import com.cklob.momishere.global.ai.client.models.MemoryFact
 import com.cklob.momishere.global.exception.ExpectedException
 import com.fasterxml.jackson.databind.DeserializationFeature
+import com.fasterxml.jackson.databind.JsonNode
 import org.mockito.ArgumentCaptor
 import org.mockito.BDDMockito.given
 import org.mockito.Mockito.any
@@ -45,12 +47,14 @@ import org.mockito.Mockito.anyLong
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.never
 import org.mockito.Mockito.verify
+import org.mockito.Mockito.verifyNoInteractions
 import org.springframework.data.domain.PageRequest
 import org.springframework.data.domain.Pageable
 import org.springframework.http.HttpStatus
 import org.springframework.transaction.support.TransactionTemplate
 import org.springframework.web.client.RestClient
 import java.time.Instant
+import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 import java.util.Optional
 import kotlin.test.Test
@@ -69,6 +73,7 @@ class ChatServiceImplTest {
     private val connectService = mock(ConnectService::class.java)
     private val lifeContextService = mock(LifeContextService::class.java)
     private val memoryService = mock(MemoryService::class.java)
+    private val webSearchService = mock(WebSearchService::class.java)
     private val consentService = mock(ConsentService::class.java)
     private val familyRecipeService = mock(FamilyRecipeService::class.java)
     private val aiActionService =
@@ -93,6 +98,7 @@ class ChatServiceImplTest {
             memberService = memberService,
             lifeContextService = lifeContextService,
             memoryService = memoryService,
+            webSearchService = webSearchService,
             consentService = consentService,
             familyRecipeService = familyRecipeService,
             aiActionService = aiActionService,
@@ -374,6 +380,83 @@ class ChatServiceImplTest {
         } finally {
             server.stop(0)
         }
+    }
+
+    private val searchDay = LocalDate.of(2026, 12, 24)
+    private val webDone = """{"sources":[{"title":"남산서울타워","url":"https://tower.example.com"}],"searched":true}"""
+    private val webSource = ChatSource("남산서울타워", "", "https://tower.example.com", origin = SourceOrigin.WEB)
+
+    /** 남산타워를 물어본 요청 본문과 저장한 답변, 앱에 준 답변. */
+    private fun askTower(done: String): Triple<JsonNode, AiMessage, ChatMessageResDto> {
+        val (server, baseUrl, capturedBody) =
+            startFakeAiChatServer(
+                "event: delta\ndata: {\"text\":\"11시까지\"}\n\nevent: done\ndata: $done\n\n",
+            )
+        try {
+            given(styleService.get(GetAiStyleReqDto(1L))).willReturn(AiStyleResDto(style = AiStyle.GENTLE, label = "다정형"))
+            given(conversationRepository.save(anyConversation())).willReturn(AiConversation(memberId = 1L, id = 12L))
+            val saved = mutableListOf<AiMessage>()
+            given(messageRepository.save(any(AiMessage::class.java))).willAnswer { invocation ->
+                invocation.getArgument<AiMessage>(0).let {
+                    saved += it
+                    AiMessage(conversationId = 12L, role = it.role, content = it.content, sources = it.sources, id = 102L)
+                }
+            }
+            val req = SendChatQuestionReqDto(memberId = 1L, conversationId = null, question = "남산타워 몇 시까지 해?")
+            val res = chatServiceWithFakeAi(baseUrl).send(req)
+            return Triple(strictJson.readTree(capturedBody.toString()), saved.last(), res)
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun `찾을 수 있는 회원의 질문에만 canSearch를 넣고 출처를 답변과 함께 저장해 준다`() {
+        given(webSearchService.reserve(1L)).willReturn(searchDay)
+
+        val (body, saved, res) = askTower(webDone)
+
+        assertTrue(body.path("canSearch").asBoolean())
+        assertEquals(listOf(webSource), saved.sources)
+        assertEquals(listOf(webSource), res.sources)
+        verify(webSearchService, never()).release(1L, searchDay)
+    }
+
+    @Test
+    fun `찾을 수 없는 회원이면 요청에 canSearch가 없고 AI가 출처를 줘도 저장하지 않는다`() {
+        val (body, saved, res) = askTower(webDone)
+
+        assertFalse(body.has("canSearch"))
+        assertEquals(emptyList(), saved.sources)
+        assertEquals(emptyList(), res.sources)
+    }
+
+    @Test
+    fun `AI가 찾지 않은 답변이면 센 횟수를 돌려주고 찾았으면 출처가 없어도 센다`() {
+        given(webSearchService.reserve(1L)).willReturn(searchDay)
+
+        askTower("""{"sources":[],"searched":true}""")
+        verify(webSearchService, never()).release(1L, searchDay)
+
+        askTower("""{"sources":[]}""")
+        verify(webSearchService).release(1L, searchDay)
+    }
+
+    @Test
+    fun `답변을 받지 못하면 찾았는지 몰라 센 횟수를 돌려주지 않는다`() {
+        given(webSearchService.reserve(1L)).willReturn(searchDay)
+
+        assertFailsWith<ExpectedException> { askTower("not json") }
+
+        verify(webSearchService, never()).release(1L, searchDay)
+    }
+
+    @Test
+    fun `다른 회원의 대화에 물으면 횟수를 세지 않고 404다`() {
+        val req = SendChatQuestionReqDto(memberId = 2L, conversationId = 12L, question = "남산타워 몇 시까지 해?")
+
+        assertEquals(HttpStatus.NOT_FOUND, assertFailsWith<ExpectedException> { service.send(req) }.status)
+        verifyNoInteractions(webSearchService)
     }
 
     @Test
@@ -1159,6 +1242,7 @@ class ChatServiceImplTest {
             memberService = memberService,
             lifeContextService = lifeContextService,
             memoryService = memoryService,
+            webSearchService = webSearchService,
             consentService = consentService,
             familyRecipeService = familyRecipeService,
             aiActionService = aiActionService,

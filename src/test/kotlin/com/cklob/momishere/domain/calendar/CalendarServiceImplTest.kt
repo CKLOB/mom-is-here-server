@@ -509,6 +509,97 @@ class CalendarServiceImplTest {
         assertNull(service.findEvents(1L, start, end))
     }
 
+    @Test
+    fun `기간의 일정은 한국 시간 자정부터 자정까지 찾고 동의를 철회하거나 다른 회원이면 휴대폰 일정을 빼고 찾는다`() {
+        val from = Instant.parse("2026-12-23T15:00:00Z")
+        val toExclusive = Instant.parse("2026-12-25T15:00:00Z")
+        val phone = CalendarEvent(id = 8L, memberId = 1L, title = "회의", startAt = from, endAt = from, externalId = "ios-1")
+        given(settingRepository.findByMemberId(1L)).willReturn(CalendarSyncSetting(memberId = 1L, enabled = true))
+        given(consentService.isAgreed(1L, ConsentType.CALENDAR_INTEGRATION)).willReturn(true, false)
+        given(eventRepository.findOverlapping(1L, from, toExclusive, CalendarEventSource.entries))
+            .willReturn(listOf(manualEvent(7L, from), phone))
+        given(eventRepository.findOverlapping(1L, from, toExclusive, listOf(CalendarEventSource.MANUAL)))
+            .willReturn(listOf(manualEvent(7L, from)))
+
+        fun find(memberId: Long) = service.findVisibleEvents(memberId, LocalDate.of(2026, 12, 24), LocalDate.of(2026, 12, 26)).map { it.id }
+
+        assertEquals(listOf(7L, 8L), find(1L))
+        assertEquals(listOf(7L), find(1L))
+        assertEquals(emptyList(), find(2L))
+        verify(eventRepository).findOverlapping(2L, from, toExclusive, listOf(CalendarEventSource.MANUAL))
+    }
+
+    @Test
+    fun `여러 번 완료해도 처음 시각을 지키고 취소도 여러 번 할 수 있으며 다른 회원의 일정은 404다`() {
+        val first = Instant.parse("2026-12-18T01:00:00Z")
+        val event = manualEvent(7L, first)
+        given(eventRepository.findByIdAndMemberId(7L, 1L)).willReturn(event)
+
+        assertEquals(first, service.changeCompletion(1L, 7L, first).completedAt)
+        assertEquals(first, service.changeCompletion(1L, 7L, first.plusSeconds(60)).completedAt)
+        assertEquals(
+            HttpStatus.NOT_FOUND,
+            assertFailsWith<ExpectedException> { service.changeCompletion(2L, 7L, null) }.status,
+        )
+        assertEquals(first, event.completedAt)
+        repeat(2) { assertNull(service.changeCompletion(1L, 7L, null).completedAt) }
+    }
+
+    @Test
+    fun `휴대폰 일정도 완료하지만 연동을 끄거나 동의를 철회하면 목록처럼 없는 것으로 본다`() {
+        val start = Instant.parse("2026-12-18T01:00:00Z")
+        val phone = CalendarEvent(id = 8L, memberId = 1L, title = "회의", startAt = start, endAt = start, externalId = "ios-1")
+        given(eventRepository.findByIdAndMemberId(8L, 1L)).willReturn(phone)
+        val setting = CalendarSyncSetting(memberId = 1L, enabled = true)
+        given(settingRepository.findByMemberId(1L)).willReturn(setting)
+        given(consentService.isAgreed(1L, ConsentType.CALENDAR_INTEGRATION)).willReturn(true, false, true)
+
+        fun assertHidden() =
+            assertEquals(HttpStatus.NOT_FOUND, assertFailsWith<ExpectedException> { service.changeCompletion(1L, 8L, null) }.status)
+
+        assertEquals(start, service.changeCompletion(1L, 8L, start).completedAt)
+        assertHidden()
+        setting.enabled = false
+        assertHidden()
+        assertEquals(start, phone.completedAt)
+    }
+
+    @Test
+    fun `다시 동기화해도 완료가 남고 완료한 날보다 뒤로 옮겼을 때만 지운다`() {
+        val store = mutableListOf<CalendarEvent>()
+        stubStatefulEventStore(store) { 1L }
+        given(settingRepository.findByMemberId(1L)).willReturn(CalendarSyncSetting(memberId = 1L, enabled = true))
+        given(consentService.isAgreed(1L, ConsentType.CALENDAR_INTEGRATION)).willReturn(true)
+        val completedAt = Instant.parse("2026-12-18T01:00:00Z")
+
+        fun sync(
+            startAt: String,
+            title: String = "치과",
+        ) = Instant.parse(startAt).let {
+            service.addEvent(1L, CreateCalendarEventReqDto(title, it, it.plusSeconds(3600), externalId = "ios-1")).completedAt
+        }
+
+        sync("2026-12-18T00:00:00Z")
+        store.single().completedAt = completedAt
+        assertEquals(completedAt, sync("2026-12-18T00:00:00Z"))
+        assertEquals(completedAt, sync("2026-12-18T05:00:00Z", title = "치과 검진"))
+        // 한국 시간으로 17일이다. 완료한 날보다 앞이면 날짜를 바로잡은 것으로 본다.
+        assertEquals(completedAt, sync("2026-12-16T15:00:00Z"))
+        assertNull(sync("2026-12-18T15:00:00Z"))
+    }
+
+    @Test
+    fun `앞당겨 완료한 일정은 날짜를 옮기지 않으면 완료가 남고 다시 앞날로 옮기면 지운다`() {
+        val event = manualEvent(7L, Instant.parse("2026-12-24T01:00:00Z")).apply { completedAt = Instant.parse("2026-12-18T01:00:00Z") }
+        given(eventRepository.findByIdAndMemberId(7L, 1L)).willReturn(event)
+
+        fun move(startAt: String) =
+            Instant.parse(startAt).let { service.updateEvent(1L, 7L, UpdateCalendarEventReqDto("장보기", it, it)).completedAt }
+
+        assertEquals(event.completedAt, move("2026-12-24T05:00:00Z"))
+        assertNull(move("2026-12-23T05:00:00Z"))
+    }
+
     private fun manualEvent(
         id: Long,
         start: Instant,
@@ -545,6 +636,7 @@ class CalendarServiceImplTest {
                         location = entity.location,
                         source = entity.source,
                         createdAt = entity.createdAt,
+                        completedAt = entity.completedAt,
                     )
                 store.add(persisted)
                 persisted

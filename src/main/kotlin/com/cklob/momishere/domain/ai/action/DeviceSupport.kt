@@ -115,7 +115,7 @@ private fun toOpenApp(values: DeviceValues): DeviceCommand {
         DeviceApp.MAP_ROUTE -> command.copy(destination = text(values.destination) ?: invalid("어디로 가는지 알려 주세요."))
         DeviceApp.TAXI -> command.copy(destination = text(values.destination))
         DeviceApp.TRAIN -> command.copy(train = values.train?.let(::toTrain))
-        else -> command.copy(query = text(values.query) ?: invalid("무엇을 찾을지 알려 주세요."))
+        DeviceApp.MAP_SEARCH, DeviceApp.VIDEO, DeviceApp.SHOPPING -> command.copy(query = text(values.query))
     }
 }
 

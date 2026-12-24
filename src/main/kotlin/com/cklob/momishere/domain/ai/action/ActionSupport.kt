@@ -89,9 +89,10 @@ fun <T> matchByTitle(
 private fun normalizeTitle(text: String): String =
     Normalizer.normalize(text, Normalizer.Form.NFC).lowercase().filterNot { it.isWhitespace() }
 
-fun CalendarEventResDto.toTarget() = ActionTarget(event = this)
+/** 완료한 시각은 일정의 JSON에 들어가지 않아 따로 남긴다. */
+fun CalendarEventResDto.toTarget() = ActionTarget(event = copy(completedAt = null), eventCompletedAt = completedAt?.toDbPrecision())
 
-/** 기록에서 계산한 값은 회원이 바꾼 것이 아니어도 달라지므로 뺀다. */
+/** 기록에서 계산한 값은 회원이 바꾼 것이 아니어도 달라지므로 뺀다. 시각과 장소는 루틴의 JSON에 들어가지 않아 따로 남긴다. */
 fun RoutineResDto.toTarget() =
     ActionTarget(
         task =
@@ -101,7 +102,11 @@ fun RoutineResDto.toTarget() =
                 createdAt = createdAt.toDbPrecision(),
                 recordedCycleDays = null,
                 cycleSuggestion = null,
+                repeatTime = null,
+                location = null,
             ),
+        taskRepeatTime = repeatTime,
+        taskLocation = location,
     )
 
 fun ShoppingItemResDto.toTarget() = ActionTarget(shopping = copy(createdAt = createdAt.toDbPrecision()))
@@ -173,6 +178,7 @@ class ActionText(
             }
             ActionKind.UPDATE_EVENT -> "$what ${names(after)}으로 바꿨어요."
             ActionKind.COMPLETE_TASK -> "$what 오늘 한 것으로 표시했어요."
+            ActionKind.COMPLETE_EVENT -> "$what 완료한 것으로 표시했어요."
             ActionKind.POSTPONE_TASK -> "$what ${due(after)}로 미뤘어요."
             ActionKind.CHECK_SHOPPING -> "$what 샀다고 표시했어요."
             ActionKind.ADD_TIP, ActionKind.ADD_FAMILY_RECIPE -> "$what 올렸어요. ${detail.audience}"
@@ -213,6 +219,7 @@ class ActionText(
                 "$what 바꿀까요? 바꿀 값: ${changes.joinToString()}"
             }
             ActionKind.COMPLETE_TASK -> "$what 오늘 한 것으로 표시할까요?"
+            ActionKind.COMPLETE_EVENT -> "$what 완료한 것으로 표시할까요?"
             ActionKind.POSTPONE_TASK -> "$what ${date(requireNotNull(command.newDate))}로 미룰까요?"
             ActionKind.CHECK_SHOPPING -> "$what 샀다고 표시할까요?"
             // 받는 쪽이 글의 뒤를 자를 수 있어 누가 보는지를 내용보다 먼저 적는다.
@@ -361,7 +368,7 @@ class ActionText(
 
     private fun work(kind: ActionKind): String =
         when (kind) {
-            ActionKind.COMPLETE_TASK -> "완료 표시를"
+            ActionKind.COMPLETE_TASK, ActionKind.COMPLETE_EVENT -> "완료 표시를"
             ActionKind.POSTPONE_TASK -> "미루기를"
             ActionKind.CHECK_SHOPPING -> "구매 표시를"
             ActionKind.PAY_BILL -> "납부 표시를"

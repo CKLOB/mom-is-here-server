@@ -85,13 +85,29 @@ class VoiceCloneController(
         @Valid @RequestBody reqDto: ClonedSpeechReqDto,
     ): ResponseEntity<ByteArray> {
         val speech = voiceCloneService.synthesize(SynthesizeClonedSpeechReqDto(memberId, ownerId, reqDto.text, reqDto.aiMessageId))
-        return ResponseEntity
-            .ok()
-            .contentType(MediaType.parseMediaType("audio/mpeg"))
-            .header(SYNTHETIC_VOICE_HEADER, speech.synthetic.toString())
-            .header(VOICE_SOURCE_HEADER, speech.source.name)
-            .body(speech.audio)
+        return speech.toResponse()
     }
+
+    @Operation(
+        summary = "연결된 사람의 음색을 쓸 수 있는지 조회",
+        description =
+            "본인이나 연결된 사람의 등록한 음색을 지금 쓸 수 있는지 돌려줍니다. 합성 횟수에 세지 않습니다. " +
+                "앱은 등록한 음색으로 만든 음성을 저장했으면 이 값으로 지울지 정합니다.",
+    )
+    @GetMapping("/{ownerId}")
+    fun findUsage(
+        @AuthenticationPrincipal memberId: Long,
+        @PathVariable ownerId: Long,
+    ): VoiceCloneUsageResDto = voiceCloneService.findUsage(memberId, ownerId)
 }
+
+/** 합성 음성임을 헤더로 표시한 mp3 응답. */
+fun SynthesizedSpeechResDto.toResponse(): ResponseEntity<ByteArray> =
+    ResponseEntity
+        .ok()
+        .contentType(MediaType.parseMediaType("audio/mpeg"))
+        .header(SYNTHETIC_VOICE_HEADER, synthetic.toString())
+        .header(VOICE_SOURCE_HEADER, source.name)
+        .body(audio)
 
 private const val VOICE_SOURCE_HEADER = "X-Voice-Source"

@@ -76,7 +76,7 @@ class WakeUpProposalService(
         val event =
             calendarService
                 .findEvents(memberId, day.atStartOfDay(KST).toInstant(), day.plusDays(1).atStartOfDay(KST).toInstant())
-                ?.firstOrNull(::hasTime) ?: return
+                ?.firstOrNull(::needsWakeUp) ?: return
         val wakeAt = wakeUpTime(event.startAt) ?: return
         val language = memberService.findLanguage(memberId)
         // 푸시를 기다리는 동안 DB 커넥션을 잡지 않는다.
@@ -233,7 +233,7 @@ class WakeUpProposalService(
             notificationService.getSetting(memberId).wakeUpProposalEnabled &&
             calendarService.isIntegrated(memberId) &&
             calendarService.findEvent(memberId, proposal.eventId)?.let {
-                hasTime(it) && it.title == proposal.eventTitle && it.startAt == proposal.eventStartAt
+                needsWakeUp(it) && it.title == proposal.eventTitle && it.startAt == proposal.eventStartAt
             } == true &&
             findAlarm(memberId, proposal.eventStartAt) == null
     }
@@ -241,8 +241,9 @@ class WakeUpProposalService(
     private fun findAccepted(proposal: WakeUpProposal): AiAction? =
         if (proposal.declinedAt == null) findAlarm(proposal.memberId, proposal.eventStartAt) else null
 
-    /** 예전 앱은 종일 일정을 표시 없이 0시 시작으로 보낸다. */
-    private fun hasTime(event: CalendarEventResDto): Boolean = !event.allDay && event.startAt.toKstTime() != LocalTime.MIDNIGHT
+    /** 시각이 있고 아직 완료하지 않은 일정인지. 예전 앱은 종일 일정을 표시 없이 0시 시작으로 보낸다. */
+    private fun needsWakeUp(event: CalendarEventResDto): Boolean =
+        event.completedAt == null && !event.allDay && event.startAt.toKstTime() != LocalTime.MIDNIGHT
 
     /**
      * 그날 0시부터 [startAt] 앞에 울리도록 말로 맞췄거나 폰이 맞추고 있는 알람.

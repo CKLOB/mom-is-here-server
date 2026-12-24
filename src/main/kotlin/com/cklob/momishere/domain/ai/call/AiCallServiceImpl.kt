@@ -21,6 +21,7 @@ import com.cklob.momishere.domain.ai.voice.DefaultVoiceProperties
 import com.cklob.momishere.domain.ai.voiceclone.VoiceCloneService
 import com.cklob.momishere.domain.ai.voiceclone.VoiceSource
 import com.cklob.momishere.domain.ai.wakeup.WakeUpProposalService
+import com.cklob.momishere.domain.ai.websearch.WebSearchService
 import com.cklob.momishere.domain.auth.MemberService
 import com.cklob.momishere.domain.checkincall.CheckInCallService
 import com.cklob.momishere.domain.connect.ConnectService
@@ -43,6 +44,12 @@ import java.time.Instant
 // 통화 기록의 model 열 값. 음성·대화 모델은 AI 서비스가 고르므로 server는 알지 못한다.
 private const val AI_CALL_MODEL = "ai-service"
 
+/**
+ * 웹에서 찾을 수 있는 통화 하나를 하루 한도에서 몇 번으로 셀지. 통화를 시작할 때 센다.
+ * ponytail: 실제로 찾은 횟수가 아니다. AI가 통화가 끝난 뒤 횟수를 알려 주는 길이 생기면 그 값으로 바꾼다.
+ */
+const val SEARCHES_PER_CALL = 3
+
 @Service
 class AiCallServiceImpl(
     private val aiCallRepository: AiCallRepository,
@@ -59,6 +66,7 @@ class AiCallServiceImpl(
     private val callMemoService: CallMemoService,
     private val memoryService: MemoryService,
     private val wakeUpProposalService: WakeUpProposalService,
+    private val webSearchService: WebSearchService,
     private val callTicketIssuer: CallTicketIssuer,
     private val properties: AiServiceProperties,
     private val actionProperties: AiActionProperties,
@@ -155,6 +163,8 @@ class AiCallServiceImpl(
                                 },
                             // 비밀값이 없으면 통화에서 온 요청을 모두 거절한다.
                             canLookup = recordsProperties.enabled && actionProperties.token.isNotBlank(),
+                            // 티켓을 못 만들면 센 횟수도 되돌린다.
+                            canSearch = webSearchService.reserve(reqDto.memberId, SEARCHES_PER_CALL) != null,
                         )
                 },
             )
@@ -185,6 +195,20 @@ class AiCallServiceImpl(
     /** 회원이 목소리를 따로 안 골랐으면, 그 관계로 나눠 둔 첫 번째 기본 목소리를 쓴다. 없으면 null이라 엄마·아빠 기본 음성으로 이어진다. */
     private fun findFirstDefaultVoice(group: RelationGroup): CallVoice? =
         defaultVoices.options.firstOrNull { it.relation == group }?.let(::toCallVoiceIfNotRegistered)
+
+    // startCall과 같은 순서다. 페르소나 통화는 앱이 늘 MOM을 보내므로(line 102 참고) requested도 MOM으로 둔다.
+    override fun findVoice(
+        memberId: Long,
+        voiceOwnerId: Long?,
+        personaId: Long?,
+    ): CallVoice? {
+        val customPersona = personaId?.let { aiPersonaService.findOwnedForPrompt(AiPersonaIdReqDto(memberId, it)) }
+        return voiceOwnerId
+            ?.let { voiceCloneService.findCallVoiceId(memberId, it) }
+            ?.let { CallVoice(it, VoiceSource.CLONED) }
+            ?: customPersona?.voiceKey?.let(::findDefaultVoice)
+            ?: customPersona?.let { findFirstDefaultVoice(relationGroupFor(it.relationLabel, CallPersona.MOM)) }
+    }
 
     // 설정에 회원이 등록한 음색이 섞이면 합성 음성 안내 없이 그 목소리로 말하게 된다. 그 음성은 쓰지 않는다.
     private fun toCallVoiceIfNotRegistered(option: DefaultVoiceOption): CallVoice? {

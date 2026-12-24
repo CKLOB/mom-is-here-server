@@ -24,6 +24,7 @@ import com.cklob.momishere.domain.ai.voiceclone.VoiceCloneService
 import com.cklob.momishere.domain.ai.voiceclone.VoiceSource
 import com.cklob.momishere.domain.ai.wakeup.CallWakeUpProposal
 import com.cklob.momishere.domain.ai.wakeup.WakeUpProposalService
+import com.cklob.momishere.domain.ai.websearch.WebSearchService
 import com.cklob.momishere.domain.auth.MemberLanguage
 import com.cklob.momishere.domain.auth.MemberService
 import com.cklob.momishere.domain.checkincall.CheckInCallService
@@ -33,10 +34,12 @@ import com.cklob.momishere.domain.connect.RelationType
 import com.cklob.momishere.domain.routine.RoutineService
 import com.cklob.momishere.global.ai.AiServiceProperties
 import com.cklob.momishere.global.ai.CallTicketIssuer
+import com.cklob.momishere.global.ai.CallVoice
 import com.cklob.momishere.global.ai.client.infrastructure.Serializer
 import com.cklob.momishere.global.ai.client.models.ChatTurn
 import com.cklob.momishere.global.ai.client.models.LifeContext
 import com.cklob.momishere.global.exception.ExpectedException
+import com.fasterxml.jackson.databind.JsonNode
 import org.mockito.BDDMockito.given
 import org.mockito.Mockito.any
 import org.mockito.Mockito.anyLong
@@ -50,6 +53,7 @@ import org.springframework.transaction.support.TransactionTemplate
 import java.security.MessageDigest
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.util.Base64
 import java.util.HexFormat
@@ -84,6 +88,7 @@ class AiCallServiceImplTest {
     private val callMemoService = mock(CallMemoService::class.java)
     private val memoryService = mock(MemoryService::class.java)
     private val wakeUpProposalService = mock(WakeUpProposalService::class.java)
+    private val webSearchService = mock(WebSearchService::class.java)
     private val callTicketIssuer = CallTicketIssuer(properties)
     private val transactionTemplate =
         object : TransactionTemplate() {
@@ -109,6 +114,7 @@ class AiCallServiceImplTest {
         callMemoService = callMemoService,
         memoryService = memoryService,
         wakeUpProposalService = wakeUpProposalService,
+        webSearchService = webSearchService,
         callTicketIssuer = callTicketIssuer,
         properties = properties,
         actionProperties = actionProperties,
@@ -231,6 +237,20 @@ class AiCallServiceImplTest {
         assertTrue(canLookup(enabled = true, token = "secret"))
         assertFalse(canLookup(enabled = true, token = " "))
         assertFalse(canLookup(enabled = false, token = "secret"))
+    }
+
+    @Test
+    fun `통화 하나를 정해 둔 횟수로 세고 셀 수 있을 때만 티켓에 canSearch를 넣는다`() {
+        givenBasicCall()
+        given(webSearchService.reserve(1L, SEARCHES_PER_CALL)).willReturn(LocalDate.of(2026, 12, 24), null)
+
+        fun claims(): JsonNode {
+            val ticket = service.start(StartAiCallReqDto(memberId = 1L, persona = CallPersona.MOM)).ticket
+            return Serializer.jacksonObjectMapper.readTree(Base64.getUrlDecoder().decode(ticket.split(".")[1]))
+        }
+
+        assertTrue(claims().path("canSearch").asBoolean())
+        assertFalse(claims().has("canSearch"))
     }
 
     @Test
@@ -453,6 +473,7 @@ class AiCallServiceImplTest {
                 callMemoService = callMemoService,
                 memoryService = memoryService,
                 wakeUpProposalService = wakeUpProposalService,
+                webSearchService = webSearchService,
                 callTicketIssuer = callTicketIssuer,
                 properties = properties,
                 actionProperties = AiActionProperties(),
@@ -483,6 +504,20 @@ class AiCallServiceImplTest {
         assertEquals("default", claims(res).path("voiceSource").asText())
         assertEquals(VoiceSource.DEFAULT, res.voiceSource)
         assertEquals("dad", claims(res).path("persona").asText())
+    }
+
+    @Test
+    fun `알람의 목소리도 통화처럼 등록한 음색, 고른 기본 목소리, 기본 음성 순서로 고른다`() {
+        givenPersonaVoice("mom-warm")
+        given(voiceCloneService.findCallVoiceId(1L, 20L)).willReturn("ParentVoice1", null)
+
+        assertEquals(CallVoice("ParentVoice1", VoiceSource.CLONED), service.findVoice(1L, voiceOwnerId = 20L, personaId = 3L))
+        // 부모가 동의를 철회했다.
+        assertEquals(CallVoice("MomWarm1", VoiceSource.DEFAULT), service.findVoice(1L, voiceOwnerId = 20L, personaId = 3L))
+        assertNull(service.findVoice(1L, voiceOwnerId = null, personaId = null))
+
+        given(voiceCloneService.isRegisteredVoice("MomWarm1")).willReturn(true)
+        assertNull(service.findVoice(1L, voiceOwnerId = null, personaId = 3L))
     }
 
     private fun givenPersonaVoice(voiceKey: String?) {

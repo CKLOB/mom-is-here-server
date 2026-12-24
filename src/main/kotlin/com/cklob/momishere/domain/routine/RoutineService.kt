@@ -7,6 +7,7 @@ interface RoutineService {
     fun createRoutine(
         memberId: Long,
         reqDto: CreateRoutineReqDto,
+        detail: RepeatDetail? = null,
     ): RoutineResDto
 
     /** 끝낸 한 번만 할 일은 뺀다. */
@@ -26,11 +27,12 @@ interface RoutineService {
         routineId: Long,
     ): RoutineResDto?
 
-    /** 이름, 반복(며칠마다 또는 요일), 알림을 보낸 것만 바꾼다. */
+    /** 이름, 반복(며칠마다 또는 요일), 알림을 보낸 것만 바꾼다. [detail]이 null이면 시각과 장소를 그대로 둔다. */
     fun updateRoutine(
         memberId: Long,
         routineId: Long,
         reqDto: UpdateRoutineReqDto,
+        detail: RepeatDetail? = null,
     ): RoutineResDto
 
     /** 완료 기록이나 미룬 기록으로 만든 주기 제안을 수락해 주기와 다음 예정일을 바꾼다. 이미 그 주기면 그대로 돌려준다. */
@@ -72,7 +74,7 @@ interface RoutineService {
         routineId: Long,
     )
 
-    /** 지운 루틴을 새 ID로 다시 만든다. 주기, 예정일, 알림 여부와 완료 기록이 돌아오고 미룬 기록은 돌아오지 않는다. */
+    /** 지운 루틴을 새 ID로 다시 만든다. 주기, 예정일, 알림 여부, 시각, 장소와 완료 기록이 돌아오고 미룬 기록은 돌아오지 않는다. */
     fun restoreRoutine(
         memberId: Long,
         deleted: RoutineResDto,
@@ -91,6 +93,13 @@ interface RoutineService {
         memberId: Long,
         before: RoutineResDto,
     ): RoutineResDto
+
+    /** 두 시각 사이에 완료한 루틴의 ID. 지운 루틴과 '마지막으로 한 날'은 뺀다. */
+    fun findCompletedRoutineIds(
+        memberId: Long,
+        from: Instant,
+        to: Instant,
+    ): Set<Long>
 
     /** 두 시각 사이에 완료한 루틴을 이름별 횟수로, 많이 한 순서로 돌려준다. 지운 루틴과 '마지막으로 한 날'은 뺀다. */
     fun countCompletions(
