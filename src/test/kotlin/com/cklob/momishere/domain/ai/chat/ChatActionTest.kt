@@ -23,6 +23,7 @@ import com.cklob.momishere.domain.ai.memory.MemoryService
 import com.cklob.momishere.domain.ai.persona.AiPersonaIdReqDto
 import com.cklob.momishere.domain.ai.persona.AiPersonaPromptData
 import com.cklob.momishere.domain.ai.persona.AiPersonaService
+import com.cklob.momishere.domain.ai.wakeup.WakeUpProposalService
 import com.cklob.momishere.domain.auth.MemberLanguage
 import com.cklob.momishere.domain.auth.MemberService
 import com.cklob.momishere.domain.connect.ConnectService
@@ -78,6 +79,7 @@ class ChatActionTest {
     private val personaService = mock(AiPersonaService::class.java)
     private val lifeContextService = mock(LifeContextService::class.java)
     private val actionService = mock(AiActionService::class.java)
+    private val proposalService = mock(WakeUpProposalService::class.java)
     private val conversations = mock(AiConversationRepository::class.java)
     private val messageRepository = mock(AiMessageRepository::class.java)
 
@@ -118,6 +120,7 @@ class ChatActionTest {
             consentService = mock(ConsentService::class.java),
             familyRecipeService = mock(FamilyRecipeService::class.java),
             aiActionService = actionService,
+            wakeUpProposalService = proposalService,
             aiServiceClient =
                 AiServiceClient(
                     RestClient.builder(),
@@ -167,7 +170,10 @@ class ChatActionTest {
         cloneId: Long? = null,
         personaId: Long? = null,
         deviceCapabilities: Set<DeviceCapability>? = null,
-    ) = service.send(SendChatQuestionReqDto(ME, conversationId, question, cloneId, personaId, requestId, deviceCapabilities))
+        wakeUpProposalId: Long? = null,
+    ) = service.send(
+        SendChatQuestionReqDto(ME, conversationId, question, cloneId, personaId, requestId, deviceCapabilities, wakeUpProposalId),
+    )
 
     @Test
     fun `꺼져 있으면 plan을 부르지 않고 지금처럼 답한다`() {
@@ -198,6 +204,33 @@ class ChatActionTest {
         assertFalse(told.has("device"))
         assertEquals(listOf(waiting.copy(device = null)), messages.last().actions)
         assertEquals(103L, answer.actions.single().actionId)
+    }
+
+    @Test
+    fun `깨워주기 제안을 보고 한 말은 물어본 글을 plan에 넘기고 제안의 답으로 실행한다`() {
+        given(actionService.isDeviceEnabled()).willReturn(true)
+        given(actionService.findTalkState(anyLong(), anyArg(emptySet()))).willReturn(TalkState(pending = "우유를 지울까요?", canUndo = false))
+        given(proposalService.findAsk(ME, 5L)).willReturn("07:00에 깨워 줄까요?")
+        planReply = 200 to """{"commands":[{"kind":"CONFIRM"}]}"""
+        val alarm = setOf(DeviceCapability.ALARM)
+        val waiting = ActionResult("SET_ALARM", ActionStatus.WAITING_DEVICE, "맞출게요.", actionId = 201L)
+        given(proposalService.answer(ME, 5L, "chat:r1", listOf(ActionCommand("CONFIRM")), alarm)).willReturn(listOf(waiting))
+
+        val answer = say("응", requestId = "r1", deviceCapabilities = alarm, wakeUpProposalId = 5L)
+
+        assertEquals("07:00에 깨워 줄까요?", planBodies.single().path("pending").asText())
+        assertEquals(listOf(waiting), answer.actions)
+        assertTrue(executed.isEmpty())
+    }
+
+    @Test
+    fun `지났거나 본인 것이 아닌 제안이면 없는 것처럼 답한다`() {
+        given(proposalService.findAsk(ME, 5L)).willReturn(null)
+
+        say("우유 추가해줘", wakeUpProposalId = 5L)
+
+        assertFalse(planBodies.single().has("pending"))
+        assertEquals(ME, executed.single().memberId)
     }
 
     @Test

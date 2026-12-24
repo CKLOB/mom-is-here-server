@@ -632,6 +632,35 @@ class NotificationServiceImplTest {
     }
 
     @Test
+    fun `깨워주기 제안은 기본으로 꺼져 있고 보낸 값으로만 바꾼다`() {
+        val existing = NotificationSetting(memberId = 1L, id = 10L)
+        given(settingRepository.findByMemberId(1L)).willReturn(existing)
+        given(settingRepository.save(existing)).willReturn(existing)
+        val req = UpdateNotificationSettingReqDto(enabled = true, intensity = NotificationIntensity.MEDIUM)
+
+        assertFalse(service.updateSetting(1L, req).wakeUpProposalEnabled)
+        assertTrue(service.updateSetting(1L, req.copy(wakeUpProposalEnabled = true)).wakeUpProposalEnabled)
+        assertTrue(service.updateSetting(1L, req).wakeUpProposalEnabled)
+    }
+
+    @Test
+    fun `깨워주기 제안은 켠 회원에게만 보내고 하루 한도에 세며 링크를 넣는다`() {
+        val now = Instant.now()
+
+        fun save() = service.saveWakeUpProposal(1L, "WAKE_UP:2026-12-25", "엄빠", "깨워 줄까요?", "/wake-up-proposals/3", now)
+        givenNaggingTarget(awakeSetting(memberId = 1L))
+        assertNull(save())
+        verify(sentRepository, never()).save(anySent())
+
+        givenNaggingTarget(awakeSetting(memberId = 1L).apply { wakeUpProposalEnabled = true })
+        assertEquals("/wake-up-proposals/3", save()?.data?.get("deepLink"))
+        verify(sentRepository).save(anySent())
+
+        given(sentRepository.countByMemberIdAndSentAtAfter(anyLong(), anyInstant())).willReturn(2L)
+        assertNull(save())
+    }
+
+    @Test
     fun `일정 알림은 하루 한도에 세도록 기록하고 이력과 푸시를 만든다`() {
         givenNaggingTarget(awakeSetting(memberId = 1L))
         val now = Instant.now()

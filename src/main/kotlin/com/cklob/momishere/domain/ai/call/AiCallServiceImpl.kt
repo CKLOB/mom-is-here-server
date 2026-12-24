@@ -3,6 +3,7 @@ package com.cklob.momishere.domain.ai.call
 import com.cklob.momishere.domain.ai.AiStyleService
 import com.cklob.momishere.domain.ai.GetAiStyleReqDto
 import com.cklob.momishere.domain.ai.action.AiActionProperties
+import com.cklob.momishere.domain.ai.action.DeviceCapability
 import com.cklob.momishere.domain.ai.action.toDeviceCapabilities
 import com.cklob.momishere.domain.ai.chat.ChatService
 import com.cklob.momishere.domain.ai.chat.FindCallHistoryReqDto
@@ -18,6 +19,7 @@ import com.cklob.momishere.domain.ai.persona.AiPersonaService
 import com.cklob.momishere.domain.ai.voice.DefaultVoiceProperties
 import com.cklob.momishere.domain.ai.voiceclone.VoiceCloneService
 import com.cklob.momishere.domain.ai.voiceclone.VoiceSource
+import com.cklob.momishere.domain.ai.wakeup.WakeUpProposalService
 import com.cklob.momishere.domain.auth.MemberService
 import com.cklob.momishere.domain.checkincall.CheckInCallService
 import com.cklob.momishere.domain.connect.ConnectService
@@ -55,6 +57,7 @@ class AiCallServiceImpl(
     private val lifeContextService: LifeContextService,
     private val callMemoService: CallMemoService,
     private val memoryService: MemoryService,
+    private val wakeUpProposalService: WakeUpProposalService,
     private val callTicketIssuer: CallTicketIssuer,
     private val properties: AiServiceProperties,
     private val actionProperties: AiActionProperties,
@@ -141,6 +144,13 @@ class AiCallServiceImpl(
                             remember = remember,
                             canAct = actionProperties.usableInCalls,
                             deviceCapabilities = capabilities,
+                            // 티켓을 못 만들면 꺼낸 것으로 남지 않게 같은 트랜잭션에서 꺼낸다.
+                            wakeUpProposal =
+                                if (DeviceCapability.ALARM in capabilities.orEmpty()) {
+                                    wakeUpProposalService.takeForCall(reqDto.memberId)
+                                } else {
+                                    null
+                                },
                             // 비밀값이 없으면 통화에서 온 요청을 모두 거절한다.
                             canLookup = recordsProperties.enabled && actionProperties.token.isNotBlank(),
                         )

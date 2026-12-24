@@ -77,6 +77,26 @@ interface NotificationService {
         now: Instant,
     ): PushMessage?
 
+    /** 내일 일정에 맞춰 깨워줄지 묻는 제안을 켠 회원. */
+    fun findWakeUpProposalMemberIds(): List<Long>
+
+    /** 지금 깨워줄지 물어도 되는지. [canSendEventReminder]와 같고 설정만 다르다. */
+    fun canSendWakeUpProposal(
+        memberId: Long,
+        dedupKey: String,
+        now: Instant,
+    ): Boolean
+
+    /** [canSendWakeUpProposal]을 통과하면 [saveEventReminder]처럼 저장하고 푸시를 돌려준다. */
+    fun saveWakeUpProposal(
+        memberId: Long,
+        dedupKey: String,
+        title: String,
+        body: String,
+        deepLink: String,
+        now: Instant,
+    ): PushMessage?
+
     fun listNotifications(
         memberId: Long,
         reqDto: QueryNotificationHistoryReqDto,

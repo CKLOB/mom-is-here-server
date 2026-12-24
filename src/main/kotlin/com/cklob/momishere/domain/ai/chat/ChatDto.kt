@@ -29,6 +29,8 @@ data class SendChatMessageReqDto(
     )
     @field:Size(max = 20, message = "deviceCapabilities는 20개 이하여야 합니다.")
     val deviceCapabilities: List<String>? = null,
+    @Schema(description = "화면에 답할 수 있는(OPEN) 깨워주기 제안을 보여 주는 동안 한 말이면 그 제안의 ID입니다. \"응\"을 제안의 답으로 알아듣습니다. 본인 제안이 아니거나 지났으면 무시합니다.")
+    val wakeUpProposalId: Long? = null,
 ) {
     fun toServiceReqDto(
         memberId: Long,
@@ -41,6 +43,7 @@ data class SendChatMessageReqDto(
         personaId = personaId,
         requestId = requestId?.takeIf { it.isNotBlank() },
         deviceCapabilities = toDeviceCapabilities(deviceCapabilities),
+        wakeUpProposalId = wakeUpProposalId,
     )
 }
 
@@ -53,6 +56,7 @@ data class SendChatQuestionReqDto(
     val personaId: Long? = null,
     val requestId: String? = null,
     val deviceCapabilities: Set<DeviceCapability>? = null,
+    val wakeUpProposalId: Long? = null,
 )
 
 data class QueryConversationsReqDto(

@@ -7,6 +7,9 @@ import org.springframework.data.jpa.repository.Query
 interface NotificationSettingRepository : JpaRepository<NotificationSetting, Long> {
     fun findByMemberId(memberId: Long): NotificationSetting?
 
+    @Query("SELECT s.memberId FROM NotificationSetting s WHERE s.enabled = true AND s.wakeUpProposalEnabled = true")
+    fun findWakeUpProposalMemberIds(): List<Long>
+
     /** 두 번 눌러 동시에 들어와도 회원당 한 행만 남도록, 없을 때만 기본값 행을 한 문장으로 만든다. */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query(
