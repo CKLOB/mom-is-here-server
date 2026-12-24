@@ -550,6 +550,17 @@ class AiActionService(
         actionId: Long,
     ): ActionResult = devices.result(findGiven(memberId, actionId))
 
+    /** 깨우는 말을 만들 알람인지 확인한다. 폰에 준 본인의 알람이고 아직 울리지 않았어야 한다. 아니면 이유를 가리지 않고 404다. */
+    fun requireAlarm(
+        memberId: Long,
+        actionId: Long,
+    ) {
+        val action = actionRepository.findByIdAndMemberId(actionId, memberId)
+        if (!properties.deviceUsable || action == null || !isKept(action) || !devices.isUpcomingAlarm(action)) {
+            throw ExpectedException("맞춘 알람을 찾을 수 없습니다.", HttpStatus.NOT_FOUND)
+        }
+    }
+
     private fun findGiven(
         memberId: Long,
         actionId: Long,

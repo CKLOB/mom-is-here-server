@@ -22,10 +22,12 @@ import org.mockito.Mockito.anyString
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.never
 import org.mockito.Mockito.verify
+import org.mockito.Mockito.verifyNoInteractions
 import org.springframework.http.HttpStatus
 import org.springframework.transaction.support.TransactionTemplate
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 
 class VoiceCloneServiceImplTest {
     private val voiceCloneRepository = mock(VoiceCloneRepository::class.java)
@@ -139,5 +141,30 @@ class VoiceCloneServiceImplTest {
         assertEquals(VoiceSource.DEFAULT, service.synthesize(SynthesizeClonedSpeechReqDto(10L, 20L, null, 5L)).source)
         // 본인은 자기 음색을 계속 들을 수 있다.
         assertEquals("voice_abc", service.findCallVoiceId(20L, 20L))
+    }
+
+    @Test
+    fun `저장한 음성을 지울지 알 수 있게 음색을 쓸 수 있는지 알려 주고 횟수는 세지 않는다`() {
+        val clone = VoiceClone(memberId = 20L, providerVoiceId = "voice_abc", id = 1L)
+        given(voiceCloneRepository.findByMemberId(20L)).willReturn(clone)
+        given(consentService.isAgreed(20L, ConsentType.VOICE_CLONE)).willReturn(true)
+        val connection = Connection(10L, 20L, RelationType.PARENT, parentMemberId = 20L)
+        given(connectionRepository.findByMemberLowIdAndMemberHighId(10L, 20L)).willReturn(connection)
+        val unusable = VoiceCloneUsageResDto(usable = false, createdAt = null)
+
+        assertEquals(VoiceCloneUsageResDto(usable = true, createdAt = clone.createdAt), service.findUsage(10L, 20L))
+
+        given(cloneService.findPausedParentIds(10L)).willReturn(setOf(20L))
+        assertEquals(unusable, service.findUsage(10L, 20L))
+
+        given(cloneService.findPausedParentIds(10L)).willReturn(emptySet())
+        given(consentService.isAgreed(20L, ConsentType.VOICE_CLONE)).willReturn(false)
+        assertEquals(unusable, service.findUsage(10L, 20L))
+        assertEquals(null, service.findCallVoiceId(10L, 20L))
+
+        // 연결을 끊었거나 소유자가 탈퇴했다.
+        given(connectionRepository.findByMemberLowIdAndMemberHighId(10L, 20L)).willReturn(null)
+        assertEquals(HttpStatus.FORBIDDEN, assertFailsWith<ExpectedException> { service.findUsage(10L, 20L) }.status)
+        verifyNoInteractions(voiceCloneSynthesisRepository, aiSpeechClient)
     }
 }

@@ -232,6 +232,43 @@ class DeviceActionTest {
     }
 
     @Test
+    fun `깨우는 말은 울리기 전인 내 알람에만 만든다`() {
+        val alarm = sayOne(ALARM_7)
+        val alarmId = requireNotNull(alarm.actionId)
+        service.requireAlarm(ME, alarmId)
+        report(alarm)
+        service.requireAlarm(ME, alarmId)
+
+        assertNotFound { service.requireAlarm(OTHER, alarmId) }
+        assertNotFound { service.requireAlarm(ME, 999) }
+        assertNotFound { service(device = false).requireAlarm(ME, alarmId) }
+
+        val undo = service.undo(ME, alarmId)
+        // 알람을 지우는 일은 알람이 아니다.
+        assertNotFound { service.requireAlarm(ME, requireNotNull(undo.actionId)) }
+        report(undo)
+        assertNotFound { service.requireAlarm(ME, alarmId) }
+    }
+
+    @Test
+    fun `폰이 맞추지 못했거나 이미 울렸거나 기록이 지난 알람의 깨우는 말은 만들지 않는다`() {
+        val failed = sayOne(ALARM_7)
+        report(failed, DeviceResultReqDto(DeviceResult.NO_PERMISSION))
+        assertNotFound { service.requireAlarm(ME, requireNotNull(failed.actionId)) }
+
+        val sms = sayOne(SMS)
+        assertNotFound { service.requireAlarm(ME, requireNotNull(sms.actionId)) }
+
+        val soon = sayOne(ActionCommand("SET_ALARM", time = "10:00"))
+        val far = sayOne(ALARM_7.copy(date = "2026-12-30"))
+        now = now.plus(Duration.ofHours(2))
+        assertNotFound { service.requireAlarm(ME, requireNotNull(soon.actionId)) }
+        service.requireAlarm(ME, requireNotNull(far.actionId))
+        now = now.plus(Duration.ofHours(23))
+        assertNotFound { service.requireAlarm(ME, requireNotNull(far.actionId)) }
+    }
+
+    @Test
     fun `되돌리기가 실패하면 알람은 남고 다시 되돌릴 수 있다`() {
         val alarm = sayOne(ALARM_7)
         report(alarm)

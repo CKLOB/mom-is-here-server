@@ -39,6 +39,13 @@ data class VoiceCloneResDto(
     val createdAt: Instant?,
 )
 
+data class VoiceCloneUsageResDto(
+    @Schema(description = "등록한 음색을 지금 쓸 수 있는지입니다. 음색이 없거나 동의를 철회했거나 클론을 껐으면 false입니다.")
+    val usable: Boolean,
+    @Schema(description = "음색을 등록한 시각입니다. 지우고 다시 등록하면 바뀝니다. 쓸 수 없으면 null입니다.")
+    val createdAt: Instant?,
+)
+
 /** 합성한 mp3와 사용한 음색. 컨트롤러가 헤더로 합성 음성임을 표시한다. */
 class SynthesizedSpeechResDto(
     val audio: ByteArray,
