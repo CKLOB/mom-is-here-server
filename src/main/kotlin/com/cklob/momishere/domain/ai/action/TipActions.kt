@@ -88,7 +88,7 @@ class TipActions(
         target: ActionTarget,
     ): () -> ActionStep {
         if (command.newTitle == null && command.body == null) {
-            throw ActionStop(ActionStatus.INVALID, "무엇을 어떻게 바꿀지 알려 주세요.")
+            throw nothingToChange()
         }
         val reqDto = validated(CreateTipReqDto(command.newTitle ?: tip.title, command.body ?: tip.body.orEmpty(), tip.source))
         return { ActionStep(target, tipService.update(UpdateTipCommand(tip.id, memberId, reqDto)).toMine()) }
@@ -109,7 +109,9 @@ class TipActions(
     override fun audience(
         memberId: Long,
         kind: ActionKind,
-    ) = "검토를 거쳐 모든 사용자에게 공개돼요.".takeIf { kind == ActionKind.ADD_TIP || kind == ActionKind.UPDATE_TIP }
+        command: ParsedCommand,
+        target: ActionTarget?,
+    ) = ActionAudience("검토를 거쳐 모든 사용자에게 공개돼요.").takeIf { kind == ActionKind.ADD_TIP || kind == ActionKind.UPDATE_TIP }
 
     override fun revert(
         memberId: Long,

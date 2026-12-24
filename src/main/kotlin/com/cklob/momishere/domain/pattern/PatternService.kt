@@ -93,6 +93,12 @@ interface PatternService {
         changedAt: Instant,
     ): PatternResDto
 
+    /** 반복, 마지막 완료, 예정일을 [before]의 값으로 되돌린다. */
+    fun restoreRepeat(
+        memberId: Long,
+        before: PatternResDto,
+    ): PatternResDto
+
     /** 두 시각 사이의 완료 기록을 돌려준다. */
     fun listCompletions(
         memberId: Long,

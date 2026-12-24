@@ -241,6 +241,20 @@ class PatternServiceImpl(
         return save(pattern)
     }
 
+    @Transactional
+    override fun restoreRepeat(
+        memberId: Long,
+        before: PatternResDto,
+    ): PatternResDto {
+        val pattern = findOrCreatePattern(memberId, before.activityKey)
+        pattern.source = before.source
+        pattern.cycleDays = before.cycleDays
+        pattern.weekdays = before.weekdays.toSet().ifEmpty { null }
+        pattern.lastCompletedAt = before.lastCompletedAt
+        pattern.nextDueAt = before.nextDueAt
+        return save(pattern)
+    }
+
     private fun findOrCreatePattern(
         memberId: Long,
         activityKey: String,

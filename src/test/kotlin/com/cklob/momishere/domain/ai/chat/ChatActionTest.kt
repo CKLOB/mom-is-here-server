@@ -136,6 +136,7 @@ class ChatActionTest {
         given(conversations.findByIdAndMemberId(30L, ME)).willReturn(AiConversation(memberId = ME, id = 30L))
         given(conversations.save(anyArg(AiConversation(memberId = ME)))).willReturn(AiConversation(memberId = ME, id = 30L))
         given(messageRepository.findTop20ByConversationIdOrderByIdDesc(30L)).willAnswer { messages.reversed().take(20) }
+        given(messageRepository.findFirstByConversationIdOrderByIdDesc(30L)).willAnswer { messages.lastOrNull() }
         given(messageRepository.findAllByConversationIdOrderByIdAsc(30L)).willAnswer { messages.toList() }
         given(messageRepository.save(any(AiMessage::class.java))).willAnswer { call ->
             call.getArgument<AiMessage>(0).also {
@@ -422,6 +423,38 @@ class ChatActionTest {
         assertEquals(results, say("빨래 완료해줘").actions)
         results = listOf(missing, completed, postponed)
         assertEquals(listOf(completed, postponed), say("빨래 했어").actions)
+    }
+
+    @Test
+    fun `확인을 기다리는 긴 글은 이모지를 반으로 자르지 않고 1000자까지만 보낸다`() {
+        results = listOf(ActionResult("ADD_TIP", ActionStatus.NEEDS_CONFIRM, "노하우를 올릴까요?", actionId = 103L))
+        say("노하우 올려줘")
+        given(
+            actionService.findTalkState(ME, setOf(103L)),
+        ).willReturn(TalkState(pending = "가".repeat(999) + "🍲".repeat(500), canUndo = false))
+        results = listOf(ActionResult("CONFIRM", ActionStatus.DONE, "노하우를 올렸어요.", actionId = 103L))
+
+        assertEquals(results, say("응").actions)
+        assertEquals("가".repeat(999) + "🍲", planBodies.last().path("pending").asText())
+    }
+
+    @Test
+    fun `가족의 질문이 든 답변은 AI에 다시 보내지 않지만 그 답변이 물어본 일에는 답할 수 있다`() {
+        val asked =
+            ActionResult("ANSWER_PARENT", ActionStatus.NEEDS_CONFIRM, "'민지'의 질문 '된장찌개 간은?'에 답을 보낼까요?", actionId = 103L)
+        results = listOf(asked)
+        say("민지 질문에 국간장 넣으라고 답해 줘")
+        assertEquals(listOf(0L), messages.last().familyItemIds)
+        given(actionService.findTalkState(ME, setOf(103L))).willReturn(TalkState(pending = asked.text, canUndo = false))
+        results = listOf(ActionResult("CONFIRM", ActionStatus.DONE, "'민지'에게 답을 보냈어요.", actionId = 103L))
+
+        say("응")
+
+        assertEquals(asked.text, planBodies.last().path("pending").asText())
+        listOf(planBodies.last(), chatBodies.last()).forEach { body ->
+            assertEquals(listOf("USER"), body.path("history").map { it.path("role").asText().uppercase() })
+        }
+        assertEquals(emptyList(), messages.last().familyItemIds)
     }
 
     @Test

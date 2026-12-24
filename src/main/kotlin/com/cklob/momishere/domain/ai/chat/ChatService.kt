@@ -8,11 +8,14 @@ import com.cklob.momishere.domain.ai.action.ActionStatus
 import com.cklob.momishere.domain.ai.action.AiActionService
 import com.cklob.momishere.domain.ai.action.DeviceCapability
 import com.cklob.momishere.domain.ai.action.MAX_ACTION_COMMANDS
+import com.cklob.momishere.domain.ai.action.quotesFamily
 import com.cklob.momishere.domain.ai.clone.CloneService
 import com.cklob.momishere.domain.ai.clone.FindUsableProfileReqDto
 import com.cklob.momishere.domain.ai.context.KST
 import com.cklob.momishere.domain.ai.context.LifeContextService
+import com.cklob.momishere.domain.ai.context.UNTRACKED_FAMILY_ITEM_ID
 import com.cklob.momishere.domain.ai.context.isPersonal
+import com.cklob.momishere.domain.ai.context.toLifeText
 import com.cklob.momishere.domain.ai.memory.MemoryService
 import com.cklob.momishere.domain.ai.persona.AiPersonaIdReqDto
 import com.cklob.momishere.domain.ai.persona.AiPersonaService
@@ -151,6 +154,7 @@ class ChatServiceImpl(
             familyItemIds.clear()
             lifeContext = buildLifeContext()
         }
+        if (actions.quotesFamily()) familyItemIds += UNTRACKED_FAMILY_ITEM_ID
         val request = buildChatRequest(reqDto.question, history, style, parent, persona?.toCustomPersona(), lifeContext, remember, acted)
         val result = answer(reqDto.memberId, request, language, acted)
         val family = parent?.profile.orEmpty()
@@ -231,9 +235,10 @@ class ChatServiceImpl(
         val memberId = reqDto.memberId
         val requestKey = toActionRequestKey(reqDto, history.firstOrNull()?.id)
         aiActionService.findResults(memberId, requestKey)?.let { done -> return CompletableFuture.completedFuture { ActionOutcome(done) } }
+        // 가족의 글이 든 답변은 history에서 빠지지만 그 답변이 물어본 일에도 답할 수 있어야 한다.
         val asked =
-            history
-                .firstOrNull()
+            reqDto.conversationId
+                ?.let(aiMessageRepository::findFirstByConversationIdOrderByIdDesc)
                 ?.actions
                 .orEmpty()
                 .filter { it.status == ActionStatus.NEEDS_CONFIRM }
@@ -245,7 +250,7 @@ class ChatServiceImpl(
                 message = reqDto.question,
                 now = OffsetDateTime.now(KST),
                 history = toChatTurns(history),
-                pending = (proposalAsk ?: state.pending)?.take(MAX_PENDING_LENGTH),
+                pending = (proposalAsk ?: state.pending)?.let { toLifeText(it, MAX_PENDING_LENGTH) },
                 canUndo = state.canUndo,
             )
         val capabilities = reqDto.deviceCapabilities.takeIf { aiActionService.isDeviceEnabled() }

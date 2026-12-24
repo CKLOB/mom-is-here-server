@@ -1,5 +1,7 @@
 package com.cklob.momishere.domain.bill
 
+import java.time.LocalDate
+
 interface BillService {
     fun list(memberId: Long): List<BillResDto>
 
@@ -25,4 +27,12 @@ interface BillService {
         memberId: Long,
         billId: Long,
     )
+
+    /** 말로 바꾼 값과 낸 기록을 되돌린다. 지웠으면 새 ID로 다시 만든다. */
+    fun restore(
+        memberId: Long,
+        billId: Long,
+        before: SaveBillReqDto,
+        paidThrough: LocalDate?,
+    ): BillResDto
 }

@@ -1,6 +1,5 @@
 package com.cklob.momishere.domain.ai.action
 
-import com.cklob.momishere.domain.ai.context.toLifeText
 import com.cklob.momishere.domain.knowhow.family.CreateFamilyRecipeReqDto
 import com.cklob.momishere.domain.knowhow.family.FamilyRecipeResDto
 import com.cklob.momishere.domain.knowhow.family.FamilyRecipeService
@@ -11,8 +10,6 @@ import org.springframework.stereotype.Component
 import java.time.Instant
 
 private const val MAX_STEP_LENGTH = 500
-private const val MAX_FAMILY_NAMES = 3
-private const val MAX_FAMILY_NAME_LENGTH = 10
 
 /** 가족과 나누는 레시피와 팁. */
 @Component
@@ -85,7 +82,7 @@ class FamilyRecipeActions(
         command: ParsedCommand,
     ): CreateFamilyRecipeReqDto {
         if (listOf(command.newTitle, command.body, command.ingredients, command.steps).all { it == null }) {
-            throw ActionStop(ActionStatus.INVALID, "무엇을 어떻게 바꿀지 알려 주세요.")
+            throw nothingToChange()
         }
         return validated(
             CreateFamilyRecipeReqDto(
@@ -116,16 +113,12 @@ class FamilyRecipeActions(
     override fun audience(
         memberId: Long,
         kind: ActionKind,
-    ): String? {
+        command: ParsedCommand,
+        target: ActionTarget?,
+    ): ActionAudience? {
         if (kind.isDelete()) return null
         val family = familyRecipeService.findAudience(memberId)
-        if (family.isEmpty()) return "지금은 연결된 가족이 없어 나만 봐요."
-        val names =
-            family.take(MAX_FAMILY_NAMES).joinToString {
-                it.displayName?.let { name -> toLifeText(name, MAX_FAMILY_NAME_LENGTH) } ?: "이름 없는 가족"
-            }
-        val rest = if (family.size > MAX_FAMILY_NAMES) " 외 ${family.size - MAX_FAMILY_NAMES}명" else ""
-        return "연결된 가족도 볼 수 있어요: $names$rest."
+        return family.toAudience(if (family.isEmpty()) "지금은 연결된 가족이 없어 나만 봐요." else "연결된 가족도 볼 수 있어요: ${family.names()}.")
     }
 
     override fun revert(

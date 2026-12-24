@@ -51,6 +51,13 @@ interface ShoppingService {
         reqDto: CreateOwnedItemReqDto,
     ): OwnedItemResDto
 
+    /** 이름과 보낸 수량을 바꾼다. 같은 이름의 다른 물품이 있으면 409다. */
+    fun updateOwnedItem(
+        memberId: Long,
+        ownedItemId: Long,
+        reqDto: CreateOwnedItemReqDto,
+    ): OwnedItemResDto
+
     fun updateOwnedItemExpiry(
         memberId: Long,
         ownedItemId: Long,

@@ -1,5 +1,6 @@
 package com.cklob.momishere.domain.bill
 
+import com.fasterxml.jackson.annotation.JsonIgnore
 import io.swagger.v3.oas.annotations.media.Schema
 import jakarta.validation.constraints.Max
 import jakarta.validation.constraints.Min
@@ -40,6 +41,9 @@ data class BillResDto(
     val remindDaysBefore: Int,
     @Schema(description = "아직 내지 않은 가장 가까운 납부일입니다.")
     val nextDueOn: LocalDate,
+    /** 이 납부일까지는 냈다. 말로 시킨 일을 되돌릴 때 쓴다. */
+    @get:JsonIgnore
+    val paidThrough: LocalDate? = null,
 )
 
 fun Bill.toResDto(today: LocalDate) =
@@ -50,4 +54,5 @@ fun Bill.toResDto(today: LocalDate) =
         dayOfMonth = dayOfMonth,
         remindDaysBefore = remindDaysBefore,
         nextDueOn = nextDueOn(dayOfMonth, today, paidThrough),
+        paidThrough = paidThrough,
     )

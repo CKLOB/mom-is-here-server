@@ -40,11 +40,13 @@ interface ActionHandler {
         target: ActionTarget?,
     ): () -> ActionStep
 
-    /** 남에게 보이는 일이면 누가 볼 수 있는지 적은 글. 있으면 먼저 묻는다. */
+    /** 남에게 보이는 일이면 누가 받거나 볼 수 있는지. 있으면 먼저 묻고, 그 뒤에 달라졌거나 [ActionStop]으로 멈추면 하지 않는다. */
     fun audience(
         memberId: Long,
         kind: ActionKind,
-    ): String? = null
+        command: ParsedCommand,
+        target: ActionTarget?,
+    ): ActionAudience? = null
 
     /** [executedAt]에 한 일 하나를 원래 값으로 되돌린다. */
     fun revert(
@@ -56,6 +58,14 @@ interface ActionHandler {
     /** 이미 있는 것을 다룰 수 없는 이유. 다룰 수 있으면 null이다. */
     fun blockedReason(memberId: Long): String? = null
 }
+
+/** 이름이 같은 다른 사람으로 바뀐 것도 알 수 있게 회원 ID를 함께 견준다. */
+data class ActionAudience(
+    val text: String,
+    val memberIds: Set<Long> = emptySet(),
+)
+
+fun nothingToChange() = ActionStop(ActionStatus.INVALID, "무엇을 어떻게 바꿀지 알려 주세요.")
 
 /** 요청 DTO의 제약을 컨트롤러와 똑같이 확인한다. */
 fun <T : Any> Validator.requireValid(reqDto: T): T {
