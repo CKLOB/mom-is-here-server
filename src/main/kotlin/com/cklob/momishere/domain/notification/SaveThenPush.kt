@@ -2,17 +2,34 @@ package com.cklob.momishere.domain.notification
 
 import com.cklob.momishere.domain.auth.MemberLanguage
 import org.slf4j.LoggerFactory
+import org.springframework.transaction.support.TransactionSynchronization
+import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.transaction.support.TransactionTemplate
 
 private val log = LoggerFactory.getLogger("com.cklob.momishere.domain.notification.OperatorAlert")
 
-/** 저장과 알림 이력을 함께 커밋한 뒤 트랜잭션 밖에서 푸시한다. 저장이 실패하면 푸시하지 않는다. 부르는 메서드는 NOT_SUPPORTED여야 한다. */
+/**
+ * 저장과 알림 이력을 함께 커밋한 뒤 트랜잭션 밖에서 푸시한다. 저장이 실패하면 푸시하지 않는다.
+ * 부르는 메서드는 NOT_SUPPORTED여야 한다. 부른 쪽 트랜잭션에 함께 저장하려면 SUPPORTS로 두고, 그때는 그 커밋이 끝난 뒤 푸시한다.
+ */
 fun <T : Any> TransactionTemplate.saveThenPush(
     notificationService: NotificationService,
     save: () -> Pair<T, List<PushMessage>>,
 ): T {
+    val joined = TransactionSynchronizationManager.isActualTransactionActive()
     val (result, pushes) = requireNotNull(execute { save() })
-    pushes.forEach(notificationService::sendPush)
+    if (!joined) {
+        pushes.forEach(notificationService::sendPush)
+    } else if (pushes.isNotEmpty()) {
+        TransactionSynchronizationManager.registerSynchronization(
+            object : TransactionSynchronization {
+                // 이 스레드는 뒷정리가 끝날 때까지 DB 연결을 잡고 있어 다른 스레드에서 보낸다.
+                override fun afterCommit() {
+                    Thread.startVirtualThread { pushes.forEach(notificationService::sendPush) }
+                }
+            },
+        )
+    }
     return result
 }
 

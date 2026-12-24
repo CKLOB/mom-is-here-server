@@ -1,7 +1,12 @@
 package com.cklob.momishere.domain.knowhow.family
 
+import com.cklob.momishere.domain.connect.ConnectionResDto
+
 interface FamilyRecipeService {
-    /** 등록하면 대기 상태가 된다. 연결된 가족이 승인해야 추천에 쓰인다. */
+    /** 회원이 올린 글을 볼 수 있는 연결된 가족. 친구는 뺀다. */
+    fun findAudience(memberId: Long): List<ConnectionResDto>
+
+    /** 등록하면 대기 상태가 된다. 연결된 가족이 승인해야 추천에 쓰인다. 부른 쪽 트랜잭션이 있으면 함께 커밋되고, 알림은 커밋한 뒤 보낸다. */
     fun register(
         memberId: Long,
         reqDto: CreateFamilyRecipeReqDto,
@@ -25,7 +30,7 @@ interface FamilyRecipeService {
         recipeId: Long,
     ): FamilyRecipeResDto
 
-    /** 본인 글의 내용을 모두 바꾼다. 바뀌면 승인을 거두고 색인에서 뺀 뒤 다시 승인받는다. 존재하지 않거나 본인 글이 아니면 404다. */
+    /** 트랜잭션과 알림은 [register]와 같다. 본인 글의 내용을 모두 바꾼다. 바뀌면 승인을 거두고 색인에서 뺀 뒤 다시 승인받는다. 존재하지 않거나 본인 글이 아니면 404다. */
     fun update(
         memberId: Long,
         recipeId: Long,
