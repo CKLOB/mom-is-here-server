@@ -163,6 +163,25 @@ class FamilyActionTest {
 
     private fun undo(): ActionResult = sayOne(ActionCommand("UNDO"))
 
+    @Test
+    fun `빠진 값은 AI가 되물을 수 있게 정한 말로 끝나는 글로 알린다`() {
+        connect(connection(MOM, "엄마"), connection(CHILD, "민지", parentId = ME))
+        questions.receive(CHILD, "된장찌개 간은?")
+
+        mapOf(
+            ActionCommand("ADD_BILL", amount = 500_000, dayOfMonth = 25) to "이름을 알려 주세요.",
+            ActionCommand("ADD_BILL", title = "월세", dayOfMonth = 25) to "금액을 알려 주세요.",
+            ActionCommand("ADD_BILL", title = "월세", amount = 500_000) to "내는 날을 알려 주세요.",
+            ActionCommand("ASK_PARENT") to "내용을 알려 주세요.",
+            ActionCommand("ANSWER_PARENT") to "내용을 알려 주세요.",
+            ActionCommand("ADD_POST") to "내용을 알려 주세요.",
+        ).forEach { (command, end) ->
+            val result = sayOne(command)
+            assertEquals(ActionStatus.INVALID, result.status)
+            assertTrue(result.text.endsWith(end), result.text)
+        }
+    }
+
     // 고정 지출
 
     @Test

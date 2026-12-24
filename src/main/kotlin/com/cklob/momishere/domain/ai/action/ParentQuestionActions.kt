@@ -74,11 +74,11 @@ class ParentQuestionActions(
     ): () -> ActionStep {
         val question = target?.question
         if (question == null) {
-            val body = command.body ?: throw ActionStop(ActionStatus.INVALID, "무엇을 물어볼지 알려 주세요.")
+            val body = command.body ?: throw ActionStop(ActionStatus.INVALID, "물어볼 내용을 알려 주세요.")
             val reqDto = validator.requireValid(AskParentReqDto(findParent(memberId, command).counterpartMemberId, body))
             return { ActionStep(after = parentQuestionService.ask(memberId, reqDto).toTarget(asker = null)) }
         }
-        val body = command.body ?: throw ActionStop(ActionStatus.INVALID, "뭐라고 답할지 알려 주세요.")
+        val body = command.body ?: throw ActionStop(ActionStatus.INVALID, "답할 내용을 알려 주세요.")
         // 답을 가족 지식에 넣는 것은 따로 동의할 일이라 말로 하지 않는다.
         val reqDto = validator.requireValid(AnswerParentQuestionReqDto(body, addToFamilyKnowledge = false))
         return { ActionStep(target, parentQuestionService.answer(memberId, question.id, reqDto).toTarget(question.asker)) }

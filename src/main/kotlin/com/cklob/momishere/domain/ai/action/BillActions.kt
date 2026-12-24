@@ -50,7 +50,7 @@ class BillActions(
             bill == null -> {
                 val name = command.requireTitle()
                 command.amount ?: throw ActionStop(ActionStatus.INVALID, "얼마를 내는지 금액을 알려 주세요.")
-                command.dayOfMonth ?: throw ActionStop(ActionStatus.INVALID, "매달 며칠에 내는지 알려 주세요.")
+                command.dayOfMonth ?: throw ActionStop(ActionStatus.INVALID, "매달 내는 날을 알려 주세요.")
                 val reqDto = validated(SaveBillReqDto(name, command.amount, command.dayOfMonth))
                 ({ ActionStep(after = billService.create(memberId, reqDto).toTarget()) })
             }
