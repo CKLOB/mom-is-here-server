@@ -277,6 +277,7 @@ class PatternServiceImpl(
         pattern.source = before.source
         pattern.cycleDays = before.cycleDays
         pattern.weekdays = before.weekdays.toSet().ifEmpty { null }
+        pattern.repeatTime = before.repeatTime
         pattern.lastCompletedAt = before.lastCompletedAt
         pattern.nextDueAt = before.nextDueAt
         return save(pattern)

@@ -18,14 +18,19 @@ import com.cklob.momishere.domain.shopping.OwnedItemResDto
 import com.cklob.momishere.domain.shopping.ShoppingItemResDto
 import java.text.Normalizer
 import java.time.DateTimeException
+import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
+import java.time.format.TextStyle
 import java.time.temporal.ChronoUnit
+import java.util.Locale
 
 private const val MAX_NAMES = 5
 
 private const val MAX_QUESTION_LENGTH = 30
+
+private const val MAX_LOCATION_LENGTH = 100
 
 /** 명령을 하지 않고 멈춘다. 그 명령이 바꾼 것은 모두 되돌아가고 이 상태와 글로 답한다. */
 class ActionStop(
@@ -47,6 +52,15 @@ class ParsedCommand(
     val newTime: LocalTime? = parse(command.newTime, LocalTime::parse)
     val quantity: String? = text(command.quantity)
     val repeatDays: Int? = command.repeatDays
+    val weekdays: Set<DayOfWeek>? =
+        command.weekdays
+            ?.map(::weekday)
+            ?.toSet()
+            ?.ifEmpty { null }
+    val location: String? =
+        text(command.location)?.also {
+            if (it.length > MAX_LOCATION_LENGTH) throw ActionStop(ActionStatus.INVALID, "장소는 ${MAX_LOCATION_LENGTH}자 이하여야 해요.")
+        }
     val body: String? = text(command.body)
     val ingredients: List<FamilyRecipeIngredientDto>? = command.ingredients?.ifEmpty { null }
     val steps: List<String>? = command.steps?.mapNotNull(::text)?.ifEmpty { null }
@@ -59,6 +73,9 @@ class ParsedCommand(
     fun recipeKind(): FamilyRecipeKind = if (ingredients == null && steps == null) FamilyRecipeKind.TIP else FamilyRecipeKind.RECIPE
 
     fun requireTitle(): String = title ?: throw ActionStop(ActionStatus.INVALID, "이름을 알려 주세요.")
+
+    private fun weekday(name: String): DayOfWeek =
+        DayOfWeek.entries.find { it.name == name } ?: throw ActionStop(ActionStatus.INVALID, "반복할 요일이 올바르지 않아요.")
 
     private fun text(value: String?): String? = value?.trim()?.takeIf { it.isNotEmpty() }
 
@@ -168,14 +185,11 @@ class ActionText(
         val after = detail.steps.mapNotNull { it.after }
         return when (kind) {
             ActionKind.ADD_TASK -> {
-                val repeat =
-                    after
-                        .single()
-                        .task
-                        ?.cycleDays
-                        ?.let { "${every(it)} 반복하고 다음" } ?: "한 번만 하고"
-                "$what 추가했어요. $repeat 예정일은 ${due(after)}이에요."
+                val added = after.single()
+                val repeat = repeat(added)?.let { "$it 반복하고 다음" } ?: "한 번만 하고"
+                "$what 추가했어요. $repeat 예정일은 ${due(after)}이에요.${place(added.taskLocation)}"
             }
+            ActionKind.ADD_EVENT -> "$what 추가했어요.${place(after.single().event?.location)}"
             ActionKind.UPDATE_EVENT -> "$what ${names(after)}으로 바꿨어요."
             ActionKind.COMPLETE_TASK -> "$what 오늘 한 것으로 표시했어요."
             ActionKind.COMPLETE_EVENT -> "$what 완료한 것으로 표시했어요."
@@ -285,7 +299,11 @@ class ActionText(
         val values =
             when (kind) {
                 ActionKind.UPDATE_TASK ->
-                    listOf(command.repeatDays?.let { "${every(it)} 반복" }, command.repeatDays?.let { "다음 예정일 ${due(after)}" })
+                    listOf(
+                        command.repeatDays?.let { "${every(it)} 반복" },
+                        command.newTime?.let { "반복 시각 $it" },
+                        command.repeatDays?.let { "다음 예정일 ${due(after)}" },
+                    )
                 ActionKind.UPDATE_BILL ->
                     listOf(command.amount?.let { "금액 ${won(it)}" }, command.dayOfMonth?.let { "매달 ${it}일" })
                 else -> listOf(command.quantity?.let { "수량 ${short(it)}" })
@@ -358,6 +376,22 @@ class ActionText(
         val names = names(targets(kind, detail))
         return "$place${if (kind.isAdd()) "에" else "에서"} $names${objectParticle(names)}"
     }
+
+    /** "매주 화요일, 목요일 20:00에", "3일마다". 반복하지 않으면 null이다. */
+    private fun repeat(target: ActionTarget): String? {
+        val task = target.task ?: return null
+        val days = task.weekdays.joinToString { it.getDisplayName(TextStyle.FULL, Locale.KOREAN) }
+        val every = if (days.isEmpty()) task.cycleDays?.let(::every) ?: return null else "매주 $days"
+        val time = target.taskRepeatTime
+        return when {
+            time != null -> "$every ${time}에"
+            days.isEmpty() -> every
+            else -> "${every}에"
+        }
+    }
+
+    /** 이름이 아니라 따옴표로 감싸지 않는다. */
+    private fun place(location: String?): String = location?.let { " 장소: ${full(it)}" }.orEmpty()
 
     private fun every(days: Int): String =
         when (days) {

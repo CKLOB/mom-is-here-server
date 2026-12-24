@@ -121,7 +121,7 @@ class EventActions(
         val time = command.time ?: throw ActionStop(ActionStatus.INVALID, "시각을 알려 주세요.")
         val startAt = instantAt(date, time)
         val endAt = command.endTime?.let { instantAt(date, it) } ?: (startAt + DEFAULT_EVENT_LENGTH)
-        val reqDto = validator.requireValid(CreateCalendarEventReqDto(title, startAt, endAt))
+        val reqDto = validator.requireValid(CreateCalendarEventReqDto(title, startAt, endAt, location = command.location))
         return { ActionStep(after = calendarService.addEvent(memberId, reqDto).toTarget()) }
     }
 

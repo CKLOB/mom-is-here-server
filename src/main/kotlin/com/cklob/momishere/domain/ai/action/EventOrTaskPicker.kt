@@ -12,7 +12,8 @@ class EventOrTaskPicker(
 ) {
     /**
      * AI는 회원의 목록을 몰라 "모임 미뤄 줘"의 모임이 일정인지 할 일인지 자주 틀린다. 실제로 있는 쪽의 종류를 고른다.
-     * 할 일의 이름은 UPDATE_TASK로 바꾸므로, 여기서 시각이나 새 이름을 말했으면 일정이다. 캘린더 동의가 없으면 일정은 없는 것으로 본다.
+     * 할 일의 이름은 UPDATE_TASK로 바꾸므로, 여기서 시각이나 새 이름을 말했으면 일정이다. 시각만 바꾸라는 말은 [pickTimeChange]가 고른다.
+     * 캘린더 동의가 없으면 일정은 없는 것으로 본다.
      */
     fun pick(
         memberId: Long,
@@ -21,6 +22,9 @@ class EventOrTaskPicker(
     ): ActionKind {
         val title = command.title
         if (kind == ActionKind.COMPLETE_TASK && title != null) return pickCompletion(memberId, title, command)
+        if (title != null && command.changesOnlyTime() && (kind == ActionKind.UPDATE_EVENT || kind == ActionKind.UPDATE_TASK)) {
+            return pickTimeChange(memberId, title, kind, command)
+        }
         if (title == null || (kind != ActionKind.UPDATE_EVENT && kind != ActionKind.POSTPONE_TASK)) return kind
         val onlyDate = listOf(command.time, command.newTime, command.endTime, command.newTitle).all { it == null }
         if (kind == ActionKind.UPDATE_EVENT && (!onlyDate || command.newDate == null)) return kind
@@ -42,6 +46,26 @@ class EventOrTaskPicker(
                     ActionText(clock.nowMillis().toKstDate()).candidates(dueTasks + events),
                 )
             }
+        }
+    }
+
+    /** 날짜를 말했으면 하루만 바꾸라는 말일 수 있어, 모든 날이 바뀌는 반복으로 보지 않는다. */
+    private fun ParsedCommand.changesOnlyTime() =
+        newTime != null && listOf(date, time, newDate, endTime, newTitle, repeatDays, weekdays).all { it == null }
+
+    /** 시킨 종류에 있으면 그대로 두고, 없을 때만 다른 종류를 본다. 한 번만 할 일은 시각이 없어 반복만 본다. */
+    private fun pickTimeChange(
+        memberId: Long,
+        title: String,
+        kind: ActionKind,
+        command: ParsedCommand,
+    ): ActionKind {
+        val hasEvent = matchByTitle(title, eventActions.findEvents(memberId, command).orEmpty()) { it.name() }.isNotEmpty()
+        val tasks = matchByTitle(title, taskActions.findTasks(memberId)) { it.name() }
+        return when {
+            kind == ActionKind.UPDATE_EVENT && !hasEvent && tasks.any { it.task?.oneTime == false } -> ActionKind.UPDATE_TASK
+            kind == ActionKind.UPDATE_TASK && tasks.isEmpty() && hasEvent -> ActionKind.UPDATE_EVENT
+            else -> kind
         }
     }
 

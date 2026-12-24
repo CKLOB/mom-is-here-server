@@ -149,6 +149,20 @@ class RoutineRepeatTimeTest {
     }
 
     @Test
+    fun `바꾼 시각을 되돌리면 전의 시각과 미뤄 둔 예정일로 돌아온다`() {
+        listOf(EVENING, null).forEach { time ->
+            val created = createCycle(3, time)
+            val before = service.postponeRoutine(MEMBER_ID, created.id, 1)
+            service.updateRoutine(MEMBER_ID, created.id, UpdateRoutineReqDto(), RepeatDetail(LocalTime.of(8, 30), created.location))
+
+            assertEquals(before, service.restoreRepeat(MEMBER_ID, before))
+
+            val completed = complete(before, "2026-12-28T23:40").nextDueAt
+            assertEquals(if (time == null) at("2026-12-31T23:40") else at("2026-12-31T20:00"), completed)
+        }
+    }
+
+    @Test
     fun `다른 회원은 시각과 장소를 바꿀 수 없다`() {
         val created = createCycle(3, EVENING)
 
