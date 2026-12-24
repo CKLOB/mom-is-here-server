@@ -39,10 +39,7 @@ class BillServiceImpl(
         reqDto: SaveBillReqDto,
     ): BillResDto {
         val bill = find(memberId, billId)
-        bill.name = reqDto.name.trim()
-        bill.amount = reqDto.amount
-        bill.dayOfMonth = requireNotNull(reqDto.dayOfMonth)
-        bill.remindDaysBefore = reqDto.remindDaysBefore
+        bill.change(reqDto)
         return billRepository.save(bill).toResDto(today())
     }
 
@@ -70,6 +67,28 @@ class BillServiceImpl(
         memberId: Long,
         billId: Long,
     ) = billRepository.delete(find(memberId, billId))
+
+    @Transactional
+    override fun restore(
+        memberId: Long,
+        billId: Long,
+        before: SaveBillReqDto,
+        paidThrough: LocalDate?,
+    ): BillResDto {
+        val bill =
+            billRepository.findByIdAndMemberId(billId, memberId)
+                ?: Bill(memberId = memberId, name = before.name, dayOfMonth = requireNotNull(before.dayOfMonth))
+        bill.change(before)
+        bill.paidThrough = paidThrough
+        return billRepository.save(bill).toResDto(today())
+    }
+
+    private fun Bill.change(reqDto: SaveBillReqDto) {
+        name = reqDto.name.trim()
+        amount = reqDto.amount
+        dayOfMonth = requireNotNull(reqDto.dayOfMonth)
+        remindDaysBefore = reqDto.remindDaysBefore
+    }
 
     private fun today(): LocalDate = LocalDate.now(clock)
 

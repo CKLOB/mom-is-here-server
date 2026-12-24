@@ -174,18 +174,30 @@ class RoutineServiceImpl(
             patternService.restorePattern(
                 memberId = memberId,
                 activityKey = activityKeyFor(requireNotNull(routine.id)),
-                deleted =
-                    PatternResDto(
-                        activityKey = activityKeyFor(deleted.id),
-                        cycleDays = deleted.cycleDays,
-                        source = deleted.source,
-                        lastCompletedAt = deleted.lastCompletedAt,
-                        nextDueAt = deleted.nextDueAt,
-                        weekdays = deleted.weekdays,
-                        notificationEnabled = deleted.notificationEnabled,
-                    ),
+                deleted = deleted.toPattern(),
             )
         return routine.toResDto(pattern)
+    }
+
+    private fun RoutineResDto.toPattern() =
+        PatternResDto(
+            activityKey = activityKeyFor(id),
+            cycleDays = cycleDays,
+            source = source,
+            lastCompletedAt = lastCompletedAt,
+            nextDueAt = nextDueAt,
+            weekdays = weekdays,
+            notificationEnabled = notificationEnabled,
+        )
+
+    @Transactional
+    override fun restoreRepeat(
+        memberId: Long,
+        before: RoutineResDto,
+    ): RoutineResDto {
+        val routine = findOwnedRoutine(memberId, before.id)
+        routine.name = before.name
+        return routine.toResDto(patternService.restoreRepeat(memberId, before.toPattern()))
     }
 
     @Transactional

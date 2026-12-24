@@ -342,6 +342,34 @@ class PantryServiceTest {
         assertNull(purchases.getValue(purchaseId).repurchaseAnsweredOn)
     }
 
+    @Test
+    fun `보유 물품은 보낸 값만 바꾸고 되돌리면 이름까지 돌아온다`() {
+        val tofu = requireNotNull(saveOwned(OwnedItem(MEMBER_ID, "두부", now, LocalDate.parse("2026-12-20"), "반 모")).id)
+        val before = service.listOwnedItems(MEMBER_ID).single()
+        now = now.plusSeconds(60)
+
+        val renamed = service.updateOwnedItem(MEMBER_ID, tofu, CreateOwnedItemReqDto("순두부"))
+
+        assertEquals(before.copy(name = "순두부", confirmedAt = now), renamed)
+        assertEquals("한 모", service.updateOwnedItem(MEMBER_ID, tofu, CreateOwnedItemReqDto("순두부", quantity = "한 모")).quantity)
+        assertEquals(before, service.restoreOwnedItem(MEMBER_ID, before))
+    }
+
+    @Test
+    fun `이미 있는 이름으로는 바꾸지 못하고 다른 회원의 보유 물품은 바꾸지 못한다`() {
+        val tofu = requireNotNull(saveOwned(OwnedItem(MEMBER_ID, "두부")).id)
+        saveOwned(OwnedItem(MEMBER_ID, "순두부"))
+
+        fun status(
+            memberId: Long,
+            name: String,
+        ) = assertFailsWith<ExpectedException> { service.updateOwnedItem(memberId, tofu, CreateOwnedItemReqDto(name)) }.status
+
+        assertEquals(HttpStatus.CONFLICT, status(MEMBER_ID, "순두부"))
+        assertEquals(HttpStatus.FORBIDDEN, status(2L, "연두부"))
+        assertEquals("두부", owned.getValue(tofu).name)
+    }
+
     /** 10일마다 네 번 샀고 마지막으로 산 지 12일 됐다. 마지막 구매의 ID를 돌려준다. */
     private fun buyEveryTenDays(
         name: String,

@@ -39,7 +39,7 @@ class ShareServiceImpl(
 ) : ShareService {
     private val log = LoggerFactory.getLogger(javaClass)
 
-    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    @Transactional(propagation = Propagation.SUPPORTS)
     override fun createPost(
         memberId: Long,
         reqDto: CreatePostReqDto,

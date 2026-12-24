@@ -18,7 +18,7 @@ class OwnedItem(
     @Column(nullable = false)
     val memberId: Long,
     @Column(nullable = false, length = 100)
-    val name: String,
+    var name: String,
     @Column(nullable = false)
     var confirmedAt: Instant = Instant.now(),
     @Column
