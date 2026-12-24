@@ -13,6 +13,7 @@ import com.cklob.momishere.global.ai.withLanguage
 import com.cklob.momishere.global.exception.ExpectedException
 import org.springframework.data.domain.Page
 import org.springframework.data.domain.PageRequest
+import org.springframework.data.repository.findByIdOrNull
 import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Propagation
@@ -24,6 +25,8 @@ private const val ROUTINE_NAME_LENGTH = 50
 
 /** AI 서비스 GuideRequest.question 최대 길이. */
 private const val MAX_QUESTION_LENGTH = 500
+
+private const val MAX_LISTED_GUIDES = 100
 
 @Service
 @Transactional(readOnly = true)
@@ -98,6 +101,53 @@ class GuideServiceImpl(
         lifeGuideRepository
             .findByMemberIdOrderByIdDesc(memberId, PageRequest.of(reqDto.page, reqDto.size))
             .map { it.toSummaryResDto() }
+
+    // ponytail: 최근 100개만 본다. 더 많이 만드는 회원이 생기면 제목으로 찾는 쿼리를 만든다.
+    override fun listGuides(memberId: Long): List<GuideResDto> {
+        val guides = lifeGuideRepository.findByMemberIdOrderByIdDesc(memberId, PageRequest.of(0, MAX_LISTED_GUIDES)).content
+        if (guides.isEmpty()) return emptyList()
+        val ids = guides.mapNotNull { it.id }
+        val items = lifeGuideItemRepository.findAllByGuideIdInOrderByPosition(ids).groupBy { it.guideId }
+        val sources = lifeGuideSourceRepository.findAllByGuideIdInOrderByPosition(ids).groupBy { it.guideId }
+        return guides.map { it.toResDto(items[it.id].orEmpty(), sources[it.id].orEmpty()) }
+    }
+
+    override fun findGuide(
+        memberId: Long,
+        guideId: Long,
+    ): GuideResDto? = lifeGuideRepository.findByIdOrNull(guideId)?.takeIf { it.memberId == memberId }?.let(::toResDto)
+
+    @Transactional
+    override fun restoreGuide(
+        memberId: Long,
+        deleted: GuideResDto,
+    ): GuideResDto {
+        val routineId = deleted.routineTaskId?.takeIf { routineService.findRoutine(memberId, it) != null }
+        val guide =
+            lifeGuideRepository.save(
+                LifeGuide(memberId = memberId, title = deleted.title, routineTaskId = routineId, createdAt = deleted.createdAt),
+            )
+        val guideId = requireNotNull(guide.id)
+        val drafts =
+            listOf(
+                GuideItemKind.SUPPLY to deleted.supplies,
+                GuideItemKind.STEP to deleted.steps,
+                GuideItemKind.CHECKLIST to deleted.checklist,
+            ).flatMap { (kind, items) -> items.map { kind to it } }
+        val items =
+            lifeGuideItemRepository.saveAll(
+                drafts.mapIndexed { index, (kind, item) ->
+                    LifeGuideItem(guideId = guideId, kind = kind, position = index, content = item.content, checked = item.checked)
+                },
+            )
+        val sources =
+            lifeGuideSourceRepository.saveAll(
+                deleted.sources.mapIndexed { index, source ->
+                    LifeGuideSource(guideId, index, source.title, source.category, source.sourceName, source.sourceUrl)
+                },
+            )
+        return guide.toResDto(items, sources)
+    }
 
     // 항목과 출처는 ON DELETE CASCADE로 함께 지워진다.
     @Transactional

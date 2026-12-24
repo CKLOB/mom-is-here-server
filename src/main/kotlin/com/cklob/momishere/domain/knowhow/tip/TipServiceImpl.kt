@@ -16,6 +16,9 @@ import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
 import org.springframework.transaction.support.TransactionTemplate
 
+/** 제목으로 찾을 때 돌려주는 팁 수. */
+private const val MAX_TITLE_MATCHES = 50
+
 @Service
 @Transactional(readOnly = true)
 class TipServiceImpl(
@@ -69,6 +72,16 @@ class TipServiceImpl(
     }
 
     override fun get(tipId: Long): TipResDto = findPublic(tipId).toResDto()
+
+    override fun findPublicByTitle(title: String): List<TipResDto> {
+        val asked = title.filterNot { it.isWhitespace() }
+        if (asked.isEmpty()) return emptyList()
+        return tipRepository
+            .findAllByTitle(TipReviewStatus.PUBLISHED, likePattern(asked), PageRequest.of(0, MAX_TITLE_MATCHES))
+            .map { it.toResDto() }
+    }
+
+    override fun findPublicTip(tipId: Long): TipResDto? = findPublicOrNull(tipId)?.toResDto()
 
     override fun querySaved(command: QuerySavedTipCommand): Page<TipResDto> =
         tipRepository
@@ -155,15 +168,11 @@ class TipServiceImpl(
             tip.toResDto() to listOfNotNull(push)
         }
 
-    private fun requireNoPersonalData(reqDto: CreateTipReqDto) {
-        if (listOfNotNull(reqDto.title, reqDto.body, reqDto.source).any(::containsPersonalData)) {
-            throw ExpectedException("전화번호나 이메일 주소는 팁에 올릴 수 없습니다.", HttpStatus.BAD_REQUEST)
-        }
-    }
-
     private fun trimmedSource(reqDto: CreateTipReqDto): String? = reqDto.source?.trim()?.takeIf { it.isNotEmpty() }
 
-    private fun findPublic(tipId: Long): Tip = tipRepository.findByIdOrNull(tipId)?.takeIf { it.isPublic() } ?: throw notFound()
+    private fun findPublic(tipId: Long): Tip = findPublicOrNull(tipId) ?: throw notFound()
+
+    private fun findPublicOrNull(tipId: Long): Tip? = tipRepository.findByIdOrNull(tipId)?.takeIf { it.isPublic() }
 
     private fun notFound() = ExpectedException("팁을 찾을 수 없습니다.", HttpStatus.NOT_FOUND)
 }

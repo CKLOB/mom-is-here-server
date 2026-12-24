@@ -5,9 +5,17 @@ import com.cklob.momishere.domain.notification.NotificationKind
 import com.cklob.momishere.domain.notification.NotificationService
 import com.cklob.momishere.domain.notification.PushMessage
 import com.cklob.momishere.domain.notification.defaultNotificationTitle
+import com.cklob.momishere.global.exception.ExpectedException
+import org.springframework.http.HttpStatus
 
 /** 신고가 이만큼 쌓일 때마다 다시 판정한다. 한 회원은 같은 팁을 한 번만 신고할 수 있다. */
 const val REPORTS_PER_RECHECK = 3
+
+fun requireNoPersonalData(reqDto: CreateTipReqDto) {
+    if (listOfNotNull(reqDto.title, reqDto.body, reqDto.source).any(::containsPersonalData)) {
+        throw ExpectedException("전화번호나 이메일 주소는 팁에 올릴 수 없습니다.", HttpStatus.BAD_REQUEST)
+    }
+}
 
 /** 게시되거나 숨겨졌다고 글쓴이의 언어로 알림을 저장한다. 검토 대기면 알리지 않는다. 돌려준 푸시는 커밋한 뒤 보낸다. */
 fun NotificationService.saveTipReviewed(
