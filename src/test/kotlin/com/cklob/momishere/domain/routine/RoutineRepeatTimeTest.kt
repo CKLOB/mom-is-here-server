@@ -16,6 +16,7 @@ import org.springframework.http.HttpStatus
 import java.time.Clock
 import java.time.DayOfWeek
 import java.time.Instant
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
@@ -159,6 +160,22 @@ class RoutineRepeatTimeTest {
 
             val completed = complete(before, "2026-12-28T23:40").nextDueAt
             assertEquals(if (time == null) at("2026-12-31T23:40") else at("2026-12-31T20:00"), completed)
+        }
+    }
+
+    @Test
+    fun `며칠마다 하던 일과 한 번만 할 일을 요일 반복으로 바꿨다가 되돌리면 반복과 시각과 미뤄 둔 예정일과 장소가 돌아온다`() {
+        val once = CreateRoutineReqDto("세탁소", RoutineCategory.OTHER, dueOn = LocalDate.of(2026, 12, 24))
+        val cycles = listOf(EVENING, null).map { service.postponeRoutine(MEMBER_ID, createCycle(3, it).id, 1) }
+        val weekly = UpdateRoutineReqDto(name = "재활용", weekdays = setOf(DayOfWeek.WEDNESDAY, DayOfWeek.SATURDAY))
+
+        (cycles + service.createRoutine(MEMBER_ID, once)).forEach { before ->
+            val detail = RepeatDetail(LocalTime.of(8, 30), before.location)
+            val changed = service.updateRoutine(MEMBER_ID, before.id, weekly, detail)
+            assertEquals(at("2026-12-26T08:30") to false, changed.nextDueAt to changed.oneTime)
+
+            assertEquals(before, service.restoreRepeat(MEMBER_ID, before))
+            assertEquals(before, service.getRoutine(MEMBER_ID, before.id))
         }
     }
 
