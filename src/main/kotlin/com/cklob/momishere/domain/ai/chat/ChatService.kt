@@ -20,6 +20,7 @@ import com.cklob.momishere.domain.ai.memory.MemoryService
 import com.cklob.momishere.domain.ai.persona.AiPersonaIdReqDto
 import com.cklob.momishere.domain.ai.persona.AiPersonaService
 import com.cklob.momishere.domain.ai.wakeup.WakeUpProposalService
+import com.cklob.momishere.domain.ai.websearch.WebSearchService
 import com.cklob.momishere.domain.auth.MemberLanguage
 import com.cklob.momishere.domain.auth.MemberService
 import com.cklob.momishere.domain.connect.ConnectService
@@ -98,6 +99,7 @@ class ChatServiceImpl(
     private val memberService: MemberService,
     private val lifeContextService: LifeContextService,
     private val memoryService: MemoryService,
+    private val webSearchService: WebSearchService,
     private val consentService: ConsentService,
     private val familyRecipeService: FamilyRecipeService,
     private val aiActionService: AiActionService,
@@ -155,7 +157,20 @@ class ChatServiceImpl(
             lifeContext = buildLifeContext()
         }
         if (actions.quotesFamily()) familyItemIds += UNTRACKED_FAMILY_ITEM_ID
-        val request = buildChatRequest(reqDto.question, history, style, parent, persona?.toCustomPersona(), lifeContext, remember, acted)
+        // 먼저 세어 두고, AI가 찾지 않았다고 알려 준 답변만 저장할 때 돌려준다. 답변을 받지 못하면 찾았는지 몰라 센 채로 둔다.
+        val searchDay = webSearchService.reserve(reqDto.memberId)
+        val request =
+            buildChatRequest(
+                reqDto.question,
+                history,
+                style,
+                parent,
+                persona?.toCustomPersona(),
+                lifeContext,
+                remember,
+                acted,
+                canSearch = searchDay != null,
+            )
         val result = answer(reqDto.memberId, request, language, acted)
         val family = parent?.profile.orEmpty()
 
@@ -191,6 +206,7 @@ class ChatServiceImpl(
                         ),
                     )
                 val conversationId = requireNotNull(conversation.id)
+                if (searchDay != null && result.byAi && !result.done.searched) webSearchService.release(reqDto.memberId, searchDay)
                 aiMessageRepository.save(
                     AiMessage(conversationId = conversationId, role = ChatRole.USER, content = reqDto.question, createdAt = now),
                 )
@@ -200,7 +216,14 @@ class ChatServiceImpl(
                             conversationId = conversationId,
                             role = ChatRole.ASSISTANT,
                             content = result.answer,
-                            sources = (toChatSources(result.done) + toRecipeSources(request.lifeContext.takeIf { result.byAi })).distinct(),
+                            sources =
+                                (
+                                    toChatSources(result.done) +
+                                        toRecipeSources(request.lifeContext.takeIf { result.byAi }) +
+                                        result.done.web
+                                            .takeIf { searchDay != null }
+                                            .orEmpty()
+                                ).distinct(),
                             familySources = citedFamilySources(family, result.done),
                             cloneId = usedCloneId,
                             suggestedTasks = result.done.taskCandidates.map { SuggestedTask(it.title, it.dueHint) },

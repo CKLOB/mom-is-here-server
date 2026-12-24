@@ -19,6 +19,7 @@ import com.cklob.momishere.domain.ai.voice.DefaultVoiceProperties
 import com.cklob.momishere.domain.ai.voiceclone.VoiceCloneService
 import com.cklob.momishere.domain.ai.voiceclone.VoiceSource
 import com.cklob.momishere.domain.ai.wakeup.WakeUpProposalService
+import com.cklob.momishere.domain.ai.websearch.WebSearchService
 import com.cklob.momishere.domain.auth.MemberLanguage
 import com.cklob.momishere.domain.auth.MemberService
 import com.cklob.momishere.domain.checkincall.CheckInCallResDto
@@ -97,6 +98,7 @@ class AiCallServiceImplCheckInCallTest {
             callMemoService = callMemoService,
             memoryService = memoryService,
             wakeUpProposalService = mock(WakeUpProposalService::class.java),
+            webSearchService = mock(WebSearchService::class.java),
             callTicketIssuer = callTicketIssuer,
             properties = properties,
             actionProperties = AiActionProperties(),

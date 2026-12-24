@@ -24,6 +24,7 @@ import com.cklob.momishere.domain.ai.persona.AiPersonaIdReqDto
 import com.cklob.momishere.domain.ai.persona.AiPersonaPromptData
 import com.cklob.momishere.domain.ai.persona.AiPersonaService
 import com.cklob.momishere.domain.ai.wakeup.WakeUpProposalService
+import com.cklob.momishere.domain.ai.websearch.WebSearchService
 import com.cklob.momishere.domain.auth.MemberLanguage
 import com.cklob.momishere.domain.auth.MemberService
 import com.cklob.momishere.domain.connect.ConnectService
@@ -42,12 +43,15 @@ import org.mockito.BDDMockito.given
 import org.mockito.Mockito.any
 import org.mockito.Mockito.anyLong
 import org.mockito.Mockito.mock
+import org.mockito.Mockito.never
+import org.mockito.Mockito.verify
 import org.springframework.http.HttpStatus
 import org.springframework.test.util.ReflectionTestUtils
 import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.transaction.support.TransactionTemplate
 import org.springframework.web.client.RestClient
 import java.net.InetSocketAddress
+import java.time.LocalDate
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -80,6 +84,7 @@ class ChatActionTest {
     private val lifeContextService = mock(LifeContextService::class.java)
     private val actionService = mock(AiActionService::class.java)
     private val proposalService = mock(WakeUpProposalService::class.java)
+    private val webSearchService = mock(WebSearchService::class.java)
     private val conversations = mock(AiConversationRepository::class.java)
     private val messageRepository = mock(AiMessageRepository::class.java)
 
@@ -117,6 +122,7 @@ class ChatActionTest {
             memberService = mock(MemberService::class.java).apply { given(findLanguage(anyLong())).willReturn(MemberLanguage.KO) },
             lifeContextService = lifeContextService,
             memoryService = mock(MemoryService::class.java),
+            webSearchService = webSearchService,
             consentService = mock(ConsentService::class.java),
             familyRecipeService = mock(FamilyRecipeService::class.java),
             aiActionService = actionService,
@@ -337,6 +343,8 @@ class ChatActionTest {
     @Test
     fun `실행한 뒤 답변 생성이 실패하면 결과의 글을 답으로 저장하고 돌려준다`() {
         chatStatus = 503
+        val searchDay = LocalDate.of(2026, 12, 24)
+        given(webSearchService.reserve(ME)).willReturn(searchDay)
         results =
             listOf(MILK, ActionResult("COMPLETE_TASK", ActionStatus.AMBIGUOUS, "어느 것인지 알려 주세요.", candidates = listOf("이불 빨래", "수건 빨래")))
 
@@ -346,6 +354,8 @@ class ChatActionTest {
         assertEquals(results, answer.actions)
         assertEquals(answer.content, messages.last().content)
         assertTrue(messages.last().personal)
+        // 찾았는지 모르므로 센 횟수를 돌려주지 않는다.
+        verify(webSearchService, never()).release(ME, searchDay)
     }
 
     @Test
