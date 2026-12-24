@@ -26,7 +26,7 @@ interface AiCallMemoRepository : JpaRepository<AiCallMemo, Long> {
     @Query(
         """
         UPDATE AiCallMemo m
-        SET m.summary = :summary, m.decisions = :decisions, m.familyItemIds = :familyItemIds
+        SET m.summary = :summary, m.decisions = :decisions
         WHERE m.callId = :callId AND m.summary IS NULL
         """,
     )
@@ -34,7 +34,21 @@ interface AiCallMemoRepository : JpaRepository<AiCallMemo, Long> {
         callId: Long,
         summary: String,
         decisions: List<String>,
-        familyItemIds: List<Long>?,
+    ): Int
+
+    /** [ids]는 JSON 배열이다. 한 통화에서 여러 번 불러도 서로 덮어쓰지 않게 이어 붙인다. 저장된 근거나 [ids]를 모르면(null) null이 된다. */
+    @Modifying
+    @Query(
+        value = """
+        UPDATE ai_call_memo
+        SET family_item_ids = family_item_ids || CAST(:ids AS jsonb)
+        WHERE call_id = :callId AND summary IS NULL
+        """,
+        nativeQuery = true,
+    )
+    fun addFamilyItemIds(
+        callId: Long,
+        ids: String?,
     ): Int
 
     @Modifying

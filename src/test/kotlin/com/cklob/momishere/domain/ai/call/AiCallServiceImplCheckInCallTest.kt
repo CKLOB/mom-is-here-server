@@ -11,6 +11,7 @@ import com.cklob.momishere.domain.ai.clone.CloneService
 import com.cklob.momishere.domain.ai.clone.CloneStatus
 import com.cklob.momishere.domain.ai.clone.FindUsableProfileReqDto
 import com.cklob.momishere.domain.ai.clone.ParentLabel
+import com.cklob.momishere.domain.ai.context.AiRecordsProperties
 import com.cklob.momishere.domain.ai.context.LifeContextService
 import com.cklob.momishere.domain.ai.memory.MemoryService
 import com.cklob.momishere.domain.ai.persona.AiPersonaService
@@ -97,6 +98,7 @@ class AiCallServiceImplCheckInCallTest {
             callTicketIssuer = callTicketIssuer,
             properties = properties,
             actionProperties = AiActionProperties(),
+            recordsProperties = AiRecordsProperties(),
             transactionTemplate = transactionTemplate,
             defaultVoices = DefaultVoiceProperties(),
         )

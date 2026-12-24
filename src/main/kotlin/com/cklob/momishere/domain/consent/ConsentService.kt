@@ -16,6 +16,12 @@ interface ConsentService {
         consentType: ConsentType,
     ): Boolean
 
+    /** 마지막으로 철회한 상태인지. 한 번도 고르지 않았으면 false다. */
+    fun hasWithdrawn(
+        memberId: Long,
+        consentType: ConsentType,
+    ): Boolean
+
     /** 지금 동의한 상태면 마지막으로 동의한 시각, 아니면 null이다. */
     fun agreedAt(
         memberId: Long,

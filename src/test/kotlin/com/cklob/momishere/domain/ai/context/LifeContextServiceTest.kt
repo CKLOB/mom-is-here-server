@@ -2,6 +2,8 @@ package com.cklob.momishere.domain.ai.context
 
 import com.cklob.momishere.domain.ai.call.AiCallMemo
 import com.cklob.momishere.domain.ai.call.CallMemoService
+import com.cklob.momishere.domain.ai.context.RecordTopic.BILL
+import com.cklob.momishere.domain.ai.context.RecordTopic.RECEIVED_POST
 import com.cklob.momishere.domain.ai.memory.MemoryService
 import com.cklob.momishere.domain.calendar.CalendarEventResDto
 import com.cklob.momishere.domain.calendar.CalendarService
@@ -24,10 +26,13 @@ import com.cklob.momishere.global.ai.client.models.LifeCompletion
 import com.cklob.momishere.global.ai.client.models.LifeContext
 import com.cklob.momishere.global.ai.client.models.LifeLookup
 import com.cklob.momishere.global.ai.client.models.LifePurchase
+import com.cklob.momishere.global.ai.client.models.LifeRecords
 import org.mockito.BDDMockito.given
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.never
+import org.mockito.Mockito.times
 import org.mockito.Mockito.verify
+import org.mockito.Mockito.verifyNoInteractions
 import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
@@ -48,7 +53,10 @@ class LifeContextServiceTest {
 
     // UTC로는 22일이지만 한국은 23일이다.
     private val now = Instant.parse("2026-12-22T16:00:00Z")
-    private val service =
+    private val lifeRecordService = mock(LifeRecordService::class.java)
+    private val service = service(recordsEnabled = false)
+
+    private fun service(recordsEnabled: Boolean) =
         LifeContextService(
             calendarService = calendarService,
             routineService = routineService,
@@ -56,6 +64,8 @@ class LifeContextServiceTest {
             familyRecipeService = familyRecipeService,
             callMemoService = callMemoService,
             memoryService = memoryService,
+            lifeRecordService = lifeRecordService,
+            recordsProperties = AiRecordsProperties(recordsEnabled),
             clock = Clock.fixed(now, ZoneOffset.UTC),
         )
 
@@ -201,6 +211,51 @@ class LifeContextServiceTest {
     }
 
     @Test
+    fun `기록 묻기를 켰을 때만 찾고 꺼져 있으면 전과 같다`() {
+        val question = "이번 달 고정 지출 얼마야?"
+        val bills = LifeRecords("고정 지출", listOf("월세"))
+        givenRecords(1L, question, BILL, bills)
+
+        assertNull(service.build(1L, null, question).lookup?.records)
+        verifyNoInteractions(lifeRecordService)
+
+        val on = service(recordsEnabled = true)
+        assertEquals(LifeLookup(records = listOf(bills)), on.build(1L, null, question).lookup)
+        // 기록을 물었으면 기간이 있어도 묻지 않은 일정은 찾지 않는다. 한 번은 꺼져 있을 때 찾은 것이다.
+        verify(calendarService, times(1)).findEvents(1L, yearAgo, yearLater)
+        assertNull(on.build(1L, null, "안녕").lookup)
+        assertNull(on.build(1L, null).lookup)
+        // 통화도 같은 것을 찾는다.
+        assertEquals(LifeLookup(records = listOf(bills)), on.lookUp(1L, question, null))
+        // 찾기가 실패하면 없다고 하지 않는다.
+        given(lifeRecordService.find(2L, RecordAsk(BILL), LifeQuestion(question, null, today))).willThrow(IllegalStateException("down"))
+        assertNull(on.lookUp(2L, question, null))
+    }
+
+    @Test
+    fun `다른 사람의 글을 넣은 답변은 다시 쓰지 못하게 없는 근거를 남긴다`() {
+        val on = service(recordsEnabled = true)
+        val received = "엄마가 올린 소식 있어?"
+        givenRecords(1L, received, RECEIVED_POST, LifeRecords("받은 소식", listOf("김장했다"), byOthers = true))
+        givenRecords(1L, "공과금 언제 내야 해?", BILL, LifeRecords("고정 지출", listOf("월세")))
+
+        val mine = mutableSetOf<Long>()
+        on.build(1L, null, "공과금 언제 내야 해?", familyItemIds = mine)
+        assertEquals(emptySet(), mine)
+
+        val others = mutableSetOf<Long>()
+        on.build(1L, null, received, familyItemIds = others)
+        assertEquals(setOf(0L), others)
+    }
+
+    private fun givenRecords(
+        memberId: Long,
+        question: String,
+        topic: RecordTopic,
+        records: LifeRecords,
+    ) = given(lifeRecordService.find(memberId, RecordAsk(topic), LifeQuestion(question, null, today))).willReturn(records)
+
+    @Test
     fun `캘린더 동의가 없거나 조회가 실패하면 없다고 하지 않고 비워 둔다`() {
         given(calendarService.findEvents(1L, yearAgo, yearLater)).willReturn(null)
         given(shoppingService.findPurchases(1L)).willThrow(IllegalStateException("down"))
@@ -240,6 +295,8 @@ class LifeContextServiceTest {
         nextDueAt = nextDueAt,
         createdAt = now,
     )
+
+    private val today = LocalDate.of(2026, 12, 23)
 
     // 한국 날짜 12월 23일의 1년 전 0시와, 1년 뒤 날의 다음 날 0시
     private val yearAgo = Instant.parse("2025-12-22T15:00:00Z")

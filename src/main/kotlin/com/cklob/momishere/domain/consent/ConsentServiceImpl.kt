@@ -52,6 +52,11 @@ class ConsentServiceImpl(
         consentType: ConsentType,
     ): Boolean = currentlyAgreed(latestLog(memberId, consentType))
 
+    override fun hasWithdrawn(
+        memberId: Long,
+        consentType: ConsentType,
+    ): Boolean = latestLog(memberId, consentType)?.agreed == false
+
     override fun agreedAt(
         memberId: Long,
         consentType: ConsentType,
