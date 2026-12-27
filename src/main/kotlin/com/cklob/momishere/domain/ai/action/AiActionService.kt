@@ -75,11 +75,12 @@ class AiActionService(
     private val eventOrTaskPicker: EventOrTaskPicker,
     private val transactionTemplate: TransactionTemplate,
     private val properties: AiActionProperties,
+    phoneCall: PhoneCallProperties = PhoneCallProperties(),
     private val clock: Clock = Clock.systemUTC(),
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
     private val handlers = handlers.associateBy { it.type }
-    private val devices = DeviceActions(actionRepository, properties, clock)
+    private val devices = DeviceActions(actionRepository, properties, phoneCall, clock)
 
     /**
      * 명령을 순서대로 실행하고 결과를 돌려준다. 설정이 꺼져 있으면 아무것도 하지 않고 빈 목록이다.
@@ -545,6 +546,19 @@ class AiActionService(
         actionId: Long,
         reqDto: DeviceResultReqDto,
     ): ActionResult = locked(memberId) { devices.report(findGiven(memberId, actionId), reqDto) }
+
+    /** AI가 거는 전화를 바꾼다. 이미 끝났거나 탈퇴해 기록이 없으면 null이다. */
+    fun updatePhoneCall(
+        memberId: Long,
+        actionId: Long,
+        change: (PhoneCall) -> PhoneCall,
+    ): ActionResult? =
+        locked<ActionResult?>(memberId) {
+            actionRepository
+                .findByIdAndMemberId(actionId, memberId)
+                ?.takeIf { it.state == AiActionState.CALLING }
+                ?.let { devices.updateCall(it, change) }
+        }
 
     /** 폰에 준 일의 지금 결과. */
     fun findDeviceResult(

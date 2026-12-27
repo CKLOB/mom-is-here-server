@@ -1802,6 +1802,13 @@ class FakeActions(
         state: AiActionState,
     ) = rows.filter { it.memberId == memberId && it.state == state }
 
+    override fun findAllByStateOrderById(state: AiActionState) = rows.filter { it.state == state }
+
+    override fun findAllByMemberIdAndKind(
+        memberId: Long,
+        kind: ActionKind,
+    ) = rows.filter { it.memberId == memberId && it.kind == kind }
+
     override fun findAllByMemberIdAndIdIn(
         memberId: Long,
         ids: Collection<Long>,

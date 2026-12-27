@@ -21,6 +21,7 @@
 | `AI_WEB_SEARCH_DAILY_LIMIT` | 회원 한 명이 하루에 찾는 횟수. 한국 시각 자정에 새로 센다. 통화 하나는 3번으로 센다 | 20 |          |
 | `AI_ACTIONS_ENABLED` | `true`면 말로 시킨 일정·할 일·장보기 변경을 실행한다 (ADR 0027) | false |          |
 | `AI_DEVICE_ACTIONS_ENABLED` | `true`면 알람, 문자, 전화, 앱 열기, 배달 담기를 폰에 맡긴다 (ADR 0029). `AI_ACTIONS_ENABLED`도 켜야 한다 | false |          |
+| `AI_PHONE_CALL_*` | AI가 대신 거는 전화 (ADR 0035). [준비 계획서](ai-phone-call.md)를 따른다 | 꺼짐 | 키는 **비밀** |
 | `AI_ACTION_TOKEN` | AI 서비스가 통화 중에 서버의 `/internal/**`을 부를 때 쓰는 값. AI 서비스의 `AI_ACTION_TOKEN`과 같다. 비어 있으면 서버가 항상 401로 거절한다 | 없음 | **비밀** |
 
 - [ ] `AI_SERVICE_TOKEN`과 `CALL_TICKET_SECRET`은 서로 다른 값으로 만든다 (예: `openssl rand -base64 48`).

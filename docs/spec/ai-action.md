@@ -1,7 +1,7 @@
 # 말로 시킨 일 명세
 
-- 이슈: #275, #276, #278, #281, #283, #287, #288, #290, #301, #309, #317, #323
-- 결정: [ADR 0027](../adr/0027-ai-action-execution.md), [ADR 0029](../adr/0029-device-actions.md), [ADR 0032](../adr/0032-event-completion.md)
+- 이슈: #275, #276, #278, #281, #283, #287, #288, #290, #291, #301, #309, #317, #323
+- 결정: [ADR 0027](../adr/0027-ai-action-execution.md), [ADR 0029](../adr/0029-device-actions.md), [ADR 0032](../adr/0032-event-completion.md), [ADR 0035](../adr/0035-ai-phone-call.md)
 
 `AI_ACTIONS_ENABLED=true`일 때만 동작한다. 기본은 `false`이고, 그때 통화용 내부 API와 앱 API는 모두 `404`이고 채팅은 지금처럼 답만 한다.
 
@@ -563,6 +563,7 @@ AI는 회원의 목록을 몰라 "모임 미뤄줘"의 모임이 일정인지 �
 | `ALARM` | `SET_ALARM`, `CANCEL_ALARM` |
 | `SMS` | `SEND_SMS` |
 | `CALL` | `CALL_CONTACT` |
+| `AI_CALL` | `AI_CALL` |
 | `OPEN_APP` | `OPEN_APP` |
 | `DELIVERY_CART` | `FILL_DELIVERY_CART` |
 
@@ -618,6 +619,7 @@ AI는 회원의 목록을 몰라 "모임 미뤄줘"의 모임이 일정인지 �
 | `CANCEL_ALARM` | | `date`, `time`, `all`, `device.amPmUnclear` | 바로. `all`이면 확인 뒤 | 안 됨 |
 | `SEND_SMS` | `device.name`, `device.body` | | 확인 뒤 | 안 됨 |
 | `CALL_CONTACT` | `device.name` | | 확인 뒤 | 안 됨 |
+| `AI_CALL` | `device.name`, `device.body` | | 확인 뒤 | 안 됨 |
 | `OPEN_APP` | `device.app` | 아래 표 | 바로 | 안 됨 |
 | `FILL_DELIVERY_CART` | `device.store`, `device.items` | | 확인 뒤 | 안 됨 |
 
@@ -665,6 +667,7 @@ AI는 회원의 목록을 몰라 "모임 미뤄줘"의 모임이 일정인지 �
 | `CANCEL_ALARM` | `alarmActionId`가 있으면 그 `actionId`로 맞춘 알람 하나. 없으면 `date`와 `time`(한국 시각), `all`에 맞는 것 |
 | `SEND_SMS` | `name`, `body` |
 | `CALL_CONTACT` | `name` |
+| `AI_CALL` | `name`, `body`(전할 말) |
 | `OPEN_APP` | `app`, `destination`, `query`, `train` |
 | `FILL_DELIVERY_CART` | `store`, `items` |
 
@@ -686,7 +689,7 @@ AI는 회원의 목록을 몰라 "모임 미뤄줘"의 모임이 일정인지 �
 | `FAILED` | 하지 못했다 | `FAILED`. `reason`에 따라 다르다 |
 | `UNKNOWN` | 앱은 열었지만 끝까지 했는지 폰도 모른다. Android의 문자 앱이 그렇다 | `FAILED` |
 
-`reason`은 `FAILED`일 때만 쓰는 선택 값이다. `CONTACT_NOT_FOUND`, `NUMBER_BLOCKED`, `NO_SIM`, `APP_NOT_INSTALLED`, `ALARM_NOT_FOUND`, `MANY_ALARMS`, `STORE_NOT_FOUND`, `MENU_NOT_FOUND`, `SOLD_OUT`, `OPTION_REQUIRED`, `OTHER_STORE_IN_CART`, `STOPPED` 중 하나다. 다른 값은 버린다. 번호, 연락처, 화면 내용은 보내지 않는다.
+`reason`은 `FAILED`일 때만 쓰는 선택 값이다. `CONTACT_NOT_FOUND`, `NUMBER_BLOCKED`, `NO_SIM`, `APP_NOT_INSTALLED`, `ALARM_NOT_FOUND`, `MANY_ALARMS`, `STORE_NOT_FOUND`, `MENU_NOT_FOUND`, `SOLD_OUT`, `OPTION_REQUIRED`, `OTHER_STORE_IN_CART`, `STOPPED` 중 하나다. 다른 값은 버린다. 번호, 연락처, 화면 내용은 보내지 않는다. [`AI_CALL`](#ai가-대신-거는-전화)의 번호만 예외다.
 
 - 응답은 `200`과 ActionResult 하나다. `text`에 이유와 할 일이 있다. 앱은 이 글을 보여 준다.
 - 처음 알린 결과만 남는다. 다시 알리면 바꾸지 않고 그 결과를 준다. 응답을 받지 못했으면 같은 결과를 다시 보낸다.
@@ -759,6 +762,28 @@ X-Voice-Source: CLONED
 4. 로그아웃하거나 탈퇴하면 저장한 음성을 모두 지운다.
 
 철회한 뒤 앱을 열지 않았거나 인터넷이 없으면 지우기 전에 그 목소리로 울릴 수 있다. `DEFAULT` 음성은 확인하지 않아도 된다.
+
+### AI가 대신 거는 전화
+
+"민수한테 전화해서 늦는다고 전해 줘"(`AI_CALL`)는 폰이 번호만 찾고 전화는 server가 건다([ADR 0035](../adr/0035-ai-phone-call.md)). `AI_PHONE_CALL_ENABLED`와 업체 값이 모두 있을 때만 동작하고, 아니면 `INVALID`다. 준비는 [계획서](../setup/ai-phone-call.md)에 있다.
+
+1. 누구에게 무엇을 전할지 묻는다(`NEEDS_CONFIRM`).
+2. 확인하면 `WAITING_DEVICE`와 `device`(`kind`, `name`, `body`)를 준다.
+3. 앱은 연락처에서 번호를 찾는다. 여럿이면 고르게 한다. `expiresAt` 전에 번호를 보낸다. **앱이 전화를 걸지 않는다.**
+
+   ```json
+   { "result": "SUCCESS", "phoneNumber": "010-1234-5678" }
+   ```
+
+4. 응답은 `WAITING_DEVICE`이고 `device`가 없다. AI가 걸고 있다는 뜻이다. 앱은 더 할 일이 없다.
+5. 끝나면 알림을 보내고, 대화를 다시 열면 결과가 보인다. 통화했으면 `DONE`과 상대가 한 말, 아니면 `FAILED`와 이유다.
+
+- 찾지 못했거나 사용자가 취소하면 다른 명령처럼 `FAILED`와 `CONTACT_NOT_FOUND`, `REJECTED`를 알린다. 이때 번호를 보내지 않는다.
+- 번호는 휴대폰, 지역번호, 070만 받는다. 아니면 `NUMBER_BLOCKED`, 허용한 번호가 아니면 `NUMBER_NOT_ALLOWED`, 하루 횟수를 넘으면 `DAILY_LIMIT`의 글로 답하고 걸지 않는다. 뒤의 둘은 server만 쓴다.
+- 다른 폰 명령과 달리 2분이 지나 온 번호에는 걸지 않는다.
+- 건 뒤에는 취소하거나 되돌릴 수 없다. 15분 안에 끝을 알 수 없으면 확인하지 못했다고 알린다.
+- 상대의 말은 300자까지 그대로 옮긴다. 말이 없었으면 들었는지 확인하지 못했다고 한다.
+- 번호와 전할 말은 전화가 끝나면 지운다. 상대가 한 말은 실행 기록과 함께 24시간 뒤 지우고, 알림 목록에는 다른 알림처럼 남는다. 로그에는 기록 ID와 결과만 남긴다.
 
 ### 통화
 

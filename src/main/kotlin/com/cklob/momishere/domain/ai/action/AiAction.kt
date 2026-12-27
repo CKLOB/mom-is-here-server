@@ -26,6 +26,9 @@ enum class AiActionState {
 
     /** 폰에 맡기고 결과를 기다린다. */
     WAITING,
+
+    /** AI가 전화하고 있다. */
+    CALLING,
     DONE,
     UNDONE,
 

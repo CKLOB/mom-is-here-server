@@ -28,7 +28,7 @@ private const val PHONE_DIGITS = 7
 
 /** 다른 사람에게 닿거나 장바구니를 바꾸는 일, 알람을 모두 지우는 일은 먼저 묻는다. */
 fun DeviceCommand.needsConfirm(): Boolean =
-    kind == ActionKind.SEND_SMS || kind == ActionKind.CALL_CONTACT || kind == ActionKind.FILL_DELIVERY_CART || all == true
+    kind in setOf(ActionKind.SEND_SMS, ActionKind.CALL_CONTACT, ActionKind.AI_CALL, ActionKind.FILL_DELIVERY_CART) || all == true
 
 /** 값을 확인해 폰이 할 일로 바꾼다. 값이 없거나 틀렸으면 [ActionStop]으로 멈춘다. */
 fun toDeviceCommand(
@@ -49,6 +49,10 @@ fun toDeviceCommand(
             DeviceCommand(kind, name = name, body = values.body?.trim()?.ifEmpty { null } ?: invalid("보낼 내용을 알려 주세요."))
         }
         ActionKind.CALL_CONTACT -> DeviceCommand(kind, name = contactName(values))
+        ActionKind.AI_CALL -> {
+            val name = contactName(values)
+            DeviceCommand(kind, name = name, body = values.body?.trim()?.ifEmpty { null } ?: invalid("전할 말을 알려 주세요."))
+        }
         ActionKind.OPEN_APP -> toOpenApp(values)
         ActionKind.FILL_DELIVERY_CART -> {
             val items = values.items.orEmpty().map(::toItem)
@@ -153,6 +157,7 @@ fun ActionText.askDevice(command: DeviceCommand): String {
             when (command.kind) {
                 ActionKind.SEND_SMS -> "보낼까요? 내용: ${toLifeText(command.body.orEmpty(), MAX_ASK_LENGTH + 1)}"
                 ActionKind.CALL_CONTACT -> "걸까요?"
+                ActionKind.AI_CALL -> "전할까요? 내용: ${toLifeText(command.body.orEmpty(), MAX_ASK_LENGTH + 1)}"
                 ActionKind.FILL_DELIVERY_CART -> "담을까요? 주문과 결제는 하지 않아요."
                 else -> "지울까요?"
             }
@@ -167,6 +172,7 @@ fun ActionText.giveDevice(command: DeviceCommand): String =
         ActionKind.CANCEL_ALARM -> "${deviceObject(command)} 폰에서 지울게요."
         ActionKind.SEND_SMS -> "${deviceObject(command)} 폰에서 보낼게요. 아직 보내지 않았어요."
         ActionKind.CALL_CONTACT -> "'${command.name}' 전화 화면을 폰에서 열게요. 아직 걸지 않았어요."
+        ActionKind.AI_CALL -> "폰에서 '${command.name}' 번호를 찾아 AI가 전화할게요. 아직 걸지 않았어요."
         ActionKind.OPEN_APP ->
             listOfNotNull(
                 (command.destination ?: command.query)?.let { "'$it'" },
@@ -179,11 +185,13 @@ fun ActionText.giveDevice(command: DeviceCommand): String =
 /** 폰이 알린 결과의 글. [DeviceState.result]가 없으면 시간 안에 알리지 않은 것이라 했는지 모른다. */
 fun ActionText.toldByDevice(device: DeviceState): String {
     val command = device.command
+    if (device.call != null) return toldByCall(command, device.call)
     val (did, not) =
         when (command.kind) {
             ActionKind.SET_ALARM -> "맞췄" to "맞추지"
             ActionKind.CANCEL_ALARM -> "지웠" to "지우지"
             ActionKind.SEND_SMS -> "보냈" to "보내지"
+            ActionKind.AI_CALL -> "전했" to "전하지"
             ActionKind.FILL_DELIVERY_CART -> "담았" to "담지"
             else -> "열었" to "열지"
         }
@@ -199,11 +207,26 @@ fun ActionText.toldByDevice(device: DeviceState): String {
     return "$what $not 못했어요. $why"
 }
 
+/** AI가 건 전화의 글. 상대의 말은 요약하지 않고 그대로 옮긴다. 들었다는 말이 없으면 전했다고 하지 않는다. */
+private fun toldByCall(
+    command: DeviceCommand,
+    call: PhoneCall,
+): String {
+    val who = "'${command.name}'"
+    return when {
+        call.outcome == null -> "$who 전화를 AI가 걸고 있어요. 끝나면 알려 드릴게요."
+        call.outcome != PhoneCallOutcome.ANSWERED -> "$who: ${call.outcome.text}"
+        call.said == null -> "$who: 전화는 연결됐지만 상대의 말이 없었어요. 들었는지 확인하지 못했어요."
+        else -> "$who: ${call.outcome.text} 상대가 한 말: \"${call.said}\""
+    }
+}
+
 fun ActionText.cancelDevice(command: DeviceCommand): String =
     deviceObject(command) +
         when (command.kind) {
             ActionKind.SEND_SMS -> " 보내지"
             ActionKind.CALL_CONTACT -> " 걸지"
+            ActionKind.AI_CALL -> " 전하지"
             ActionKind.FILL_DELIVERY_CART -> " 담지"
             else -> " 지우지"
         } + " 않기로 했어요."
@@ -222,6 +245,7 @@ private fun ActionText.deviceObject(command: DeviceCommand): String =
         }
         ActionKind.SEND_SMS -> "'${command.name}'에게 문자를"
         ActionKind.CALL_CONTACT -> "'${command.name}'에게 전화를"
+        ActionKind.AI_CALL -> "'${command.name}'에게 AI가 전화해서"
         ActionKind.OPEN_APP -> "${command.app?.label}을"
         else -> {
             val items =
