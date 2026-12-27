@@ -18,6 +18,7 @@ fun AiAction.isGiven(): Boolean = detail?.device?.requestedAt != null
 class DeviceActions(
     private val actionRepository: AiActionRepository,
     private val properties: AiActionProperties,
+    private val phoneCall: PhoneCallProperties,
     private val clock: Clock,
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
@@ -32,7 +33,7 @@ class DeviceActions(
         val link = DEVICE_SETTINGS_LINK.takeIf { needed != DeviceCapability.ALARM }
         return when {
             needed == null -> null
-            !properties.deviceUsable -> refused(asked, OFF, ActionStatus.INVALID)
+            !usable(kind) -> refused(asked, OFF, ActionStatus.INVALID)
             capabilities == null -> refused(asked, "이 폰에서는 아직 할 수 없는 일이에요. 앱을 최신 버전으로 바꿔 주세요.").copy(deepLink = link)
             needed in capabilities -> null
             link == null -> refused(asked, "이 폰에서는 알람을 맞출 수 없어요. 폰의 알람 권한을 확인해 주세요.")
@@ -56,7 +57,7 @@ class DeviceActions(
     fun confirm(
         action: AiAction,
         requestedAt: Instant,
-    ): ActionResult = if (properties.deviceUsable) give(action, ActionKind.CONFIRM, requestedAt) else refused(ActionKind.CONFIRM, OFF)
+    ): ActionResult = if (usable(action.kind)) give(action, ActionKind.CONFIRM, requestedAt) else refused(ActionKind.CONFIRM, OFF)
 
     private fun give(
         action: AiAction,
@@ -76,9 +77,56 @@ class DeviceActions(
         action: AiAction,
         reqDto: DeviceResultReqDto,
     ): ActionResult {
-        if (action.state == AiActionState.WAITING) settle(action, requireNotNull(reqDto.result), reqDto.reason)
+        val result = requireNotNull(reqDto.result)
+        when {
+            action.state != AiActionState.WAITING -> Unit
+            action.kind == ActionKind.AI_CALL && result == DeviceResult.SUCCESS -> call(action, reqDto.phoneNumber)
+            else -> settle(action, result, reqDto.reason)
+        }
         return result(action)
     }
+
+    /** 폰이 찾은 번호로 걸 수 있으면 [PhoneCallWorker]에 넘긴다. 늦게 온 번호에는 걸지 않는다. 회원이 이미 포기했을 수 있다. */
+    private fun call(
+        action: AiAction,
+        phoneNumber: String?,
+    ) {
+        val number = toPhoneNumber(phoneNumber)
+        val blocked =
+            when {
+                !usable(action.kind) || !isWaiting(action) -> DeviceReason.STOPPED
+                number == null -> DeviceReason.NUMBER_BLOCKED
+                !phoneCall.allows(number) -> DeviceReason.NUMBER_NOT_ALLOWED
+                countCalls(action.memberId) >= phoneCall.dailyLimit -> DeviceReason.DAILY_LIMIT
+                else -> null
+            }
+        if (blocked != null) return settle(action, DeviceResult.FAILED, blocked.name)
+        val detail = requireNotNull(action.detail)
+        action.state = AiActionState.CALLING
+        action.detail = detail.copy(device = requireNotNull(detail.device).copy(call = PhoneCall(number, now())))
+    }
+
+    /** 실행 기록을 24시간 두므로 남은 것이 하루에 건 것이다. */
+    private fun countCalls(memberId: Long): Int =
+        actionRepository.findAllByMemberIdAndKind(memberId, ActionKind.AI_CALL).count { it.detail?.device?.call != null }
+
+    /** 거는 중인 전화를 바꾼다. 결과가 정해지면 닫고 전할 말을 지운다. */
+    fun updateCall(
+        action: AiAction,
+        change: (PhoneCall) -> PhoneCall,
+    ): ActionResult {
+        val detail = requireNotNull(action.detail)
+        val device = requireNotNull(detail.device)
+        val call = change(requireNotNull(device.call))
+        val done = call.outcome != null
+        val command = if (done) device.command.copy(body = null) else device.command
+        action.detail = detail.copy(device = device.copy(command = command, call = call))
+        if (done) action.state = if (call.outcome == PhoneCallOutcome.ANSWERED) AiActionState.DONE else AiActionState.CANCELED
+        if (action.state == AiActionState.DONE) action.executedAt = device.requestedAt
+        return result(action)
+    }
+
+    private fun usable(kind: ActionKind): Boolean = properties.deviceUsable && (kind != ActionKind.AI_CALL || phoneCall.usable)
 
     private fun settle(
         action: AiAction,
@@ -111,20 +159,26 @@ class DeviceActions(
         val device = requireNotNull(action.detail?.device)
         val waiting = isWaiting(action)
         val undoable = action.state == AiActionState.DONE && action.kind.undoable && !isPast(device.command)
+        val calling = action.state == AiActionState.CALLING
         val status =
             when (device.result) {
                 DeviceResult.SUCCESS -> ActionStatus.DONE
                 DeviceResult.REJECTED, DeviceResult.NO_PERMISSION -> ActionStatus.NOT_ALLOWED
                 DeviceResult.FAILED -> device.reason?.status ?: ActionStatus.FAILED
                 DeviceResult.UNKNOWN -> ActionStatus.FAILED
-                null -> if (waiting) ActionStatus.WAITING_DEVICE else ActionStatus.FAILED
+                null ->
+                    when {
+                        waiting || calling -> ActionStatus.WAITING_DEVICE
+                        action.state == AiActionState.DONE -> ActionStatus.DONE
+                        else -> ActionStatus.FAILED
+                    }
             }
         val needsSetting = device.result == DeviceResult.NO_PERMISSION && action.kind.capability != DeviceCapability.ALARM
         return ActionResult(
             kind = kind,
             status = status,
             text = if (waiting) text().giveDevice(device.command) else text().toldByDevice(device),
-            actionId = action.id.takeIf { waiting || undoable },
+            actionId = action.id.takeIf { waiting || calling || undoable },
             undoable = undoable,
             device = device.command.takeIf { waiting },
             deepLink = DEVICE_SETTINGS_LINK.takeIf { needsSetting },

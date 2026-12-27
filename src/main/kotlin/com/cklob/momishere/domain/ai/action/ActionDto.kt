@@ -75,6 +75,9 @@ enum class ActionKind(
     CANCEL_ALARM(ActionTargetType.DEVICE, undoable = false),
     SEND_SMS(ActionTargetType.DEVICE, undoable = false),
     CALL_CONTACT(ActionTargetType.DEVICE, undoable = false),
+
+    /** AI가 대신 전화해 말을 전한다. 폰은 번호만 찾아 주고 전화는 server가 건다 (ADR 0035). */
+    AI_CALL(ActionTargetType.DEVICE, undoable = false),
     OPEN_APP(ActionTargetType.DEVICE, undoable = false),
     FILL_DELIVERY_CART(ActionTargetType.DEVICE, undoable = false),
     CONFIRM,
