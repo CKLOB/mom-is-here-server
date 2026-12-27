@@ -3,6 +3,7 @@ package com.cklob.momishere.domain.ai.action
 import com.fasterxml.jackson.annotation.JsonInclude
 import io.swagger.v3.oas.annotations.media.Schema
 import jakarta.validation.constraints.NotNull
+import jakarta.validation.constraints.Size
 import java.time.Instant
 
 /** 앱이 이 폰에서 할 수 있다고 알린 일. 사용자가 앱 설정에서 켠 것만 온다 (docs/spec/ai-action.md). */
@@ -10,6 +11,9 @@ enum class DeviceCapability {
     ALARM,
     SMS,
     CALL,
+
+    /** AI가 대신 전화하게 번호를 찾아 준다. */
+    AI_CALL,
     OPEN_APP,
     DELIVERY_CART,
 }
@@ -25,6 +29,7 @@ val ActionKind.capability: DeviceCapability?
             ActionKind.SET_ALARM, ActionKind.CANCEL_ALARM -> DeviceCapability.ALARM
             ActionKind.SEND_SMS -> DeviceCapability.SMS
             ActionKind.CALL_CONTACT -> DeviceCapability.CALL
+            ActionKind.AI_CALL -> DeviceCapability.AI_CALL
             ActionKind.OPEN_APP -> DeviceCapability.OPEN_APP
             ActionKind.FILL_DELIVERY_CART -> DeviceCapability.DELIVERY_CART
             else -> null
@@ -65,7 +70,7 @@ data class DeviceValues(
     val train: DeviceTrain? = null,
     @Schema(description = "문자나 전화를 받을 사람의 이름입니다. 전화번호는 받지 않습니다.")
     val name: String? = null,
-    @Schema(description = "보낼 문자 내용입니다.")
+    @Schema(description = "보낼 문자 내용이나 전화로 전할 말입니다.")
     val body: String? = null,
     val store: String? = null,
     val items: List<DeliveryItem>? = null,
@@ -91,7 +96,7 @@ data class DeviceCommand(
     val all: Boolean? = null,
     @Schema(description = "CANCEL_ALARM에서 지울 알람을 맞춘 명령의 actionId입니다. 있으면 이것만 봅니다.")
     val alarmActionId: Long? = null,
-    @Schema(description = "SEND_SMS와 CALL_CONTACT에서 폰의 연락처로 찾을 이름입니다.")
+    @Schema(description = "SEND_SMS, CALL_CONTACT, AI_CALL에서 폰의 연락처로 찾을 이름입니다.")
     val name: String? = null,
     val body: String? = null,
     val app: DeviceApp? = null,
@@ -131,6 +136,8 @@ enum class DeviceReason(
     OPTION_REQUIRED(ActionStatus.FAILED, "꼭 골라야 하는 옵션이 있어요. 배달 앱에서 골라 주세요."),
     OTHER_STORE_IN_CART(ActionStatus.FAILED, "장바구니에 다른 가게 메뉴가 있어요."),
     STOPPED(ActionStatus.FAILED, "중간에 멈췄어요."),
+    NUMBER_NOT_ALLOWED(ActionStatus.NOT_ALLOWED, "아직 허용한 번호에만 걸 수 있어요."),
+    DAILY_LIMIT(ActionStatus.NOT_ALLOWED, "하루에 걸 수 있는 횟수를 다 썼어요."),
 }
 
 data class DeviceResultReqDto(
@@ -138,7 +145,12 @@ data class DeviceResultReqDto(
     val result: DeviceResult?,
     @Schema(description = "FAILED의 이유입니다. 정해진 값이 아니면 무시합니다.", example = "CONTACT_NOT_FOUND")
     val reason: String? = null,
-)
+    @field:Size(max = 30, message = "phoneNumber는 30자 이하여야 합니다.")
+    @Schema(description = "AI_CALL의 SUCCESS에서만 보냅니다. 폰이 연락처에서 찾은 번호이고 전화가 끝나면 지웁니다.", example = "010-1234-5678")
+    val phoneNumber: String? = null,
+) {
+    override fun toString() = "DeviceResultReqDto(result=$result)"
+}
 
 /** 폰에 맡기는 일의 기록. [requestedAt]이 있으면 폰에 준 것이고, 그 값은 끝난 뒤 되돌릴 순서([AiAction.executedAt])가 된다. */
 data class DeviceState(
@@ -148,4 +160,6 @@ data class DeviceState(
     val reason: DeviceReason? = null,
     /** 알람 되돌리기면 그 알람을 맞춘 기록의 ID. */
     val undoOf: Long? = null,
+    /** AI_CALL에서 폰이 번호를 알려 준 뒤부터 있다. */
+    val call: PhoneCall? = null,
 )
